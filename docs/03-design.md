@@ -1,0 +1,181 @@
+# 3. Design
+
+Sections marked **[new]** are outlines, to be designed in detail when implemented.
+
+## 3.1. Planner interface (sans-I/O)
+
+```python
+class Planner:
+    def submit(self, job: Job, now_ns: int) -> Admission         # admit or reject, with reason
+    def on_result(self, result: WorkerResult, now_ns: int) -> None
+    def step(self, now_ns: int) -> list[Command]                 # commands for idle workers
+```
+
+- Inputs are events with explicit timestamps; the planner never reads a clock, so a run can be replayed from its event log in tests.
+- Commands: `Load(worker, model)`, `Evict(worker, model)`, `Run(worker, model, tasks)`. A worker runs one command at a time.
+- Results: `RunDone(timing, peak_bytes, outputs)`, `RunOom(tasks)`, `Loaded(bytes)`, `WorkerDied`.
+- Children of a finished task (regions from layout, lines from det) are created through the workflow (§3.12); the planner tracks the page DAG without encoding the pipeline.
+
+## 3.2. State
+
+- Per job: pages, deadline, pages left.
+- Per page: tasks outstanding by kind, results gathered so far.
+- Per kind: ready queue.
+- Per worker: budget, resident models, running command, kinds it may run (placement).
+- Learned: fan-out per (parent kind, child kind); per-input memory floors after OOM; per-kind batch-time and per-task-time averages; output-length model (§3.8).
+
+## 3.3. Cost model
+
+Per model, linear in the batch:
+
+- weights: `weights_bytes`; load time `load_ns`;
+- activations: `act_base + act_per_item × n + act_per_px × padded_px`;
+- run time: `run_base + run_per_item × n + run_per_px × padded_px + run_per_out × max_out`.
+
+`padded_px` follows the model's resize rule (e.g. text lines to height 48, padded to the widest line in the batch). `max_out` is the longest output in the batch (tokens), which dominates autoregressive models. Coefficients come from a profiling run (sweep of batch sizes and input sizes, peak memory from Paddle's allocator stats), then calibrated on real runs. Profiles are versioned YAML files; a run records which one it used.
+
+## 3.4. Ordering: EDF
+
+- Deadline per job = arrival + 10 s + 5 s × pages.
+- Among ready tasks of a kind, the planner takes them in order of their job's deadline (ties: arrival).
+- The kind to run next on an idle worker is the one holding the task with the earliest deadline among the kinds that worker may run, preferring a resident model when deadlines are close (within one model load time).
+- Why not group all pages of a kind across jobs: it saves model switches but makes short jobs wait behind long ones.
+
+## 3.5. Batching: memory-aware
+
+- Batch size = the largest `n ≤ max_batch` whose activation estimate fits the worker's free budget (budget − context − resident weights), respecting per-input floors.
+- Batch mates are chosen with similar input sizes (padding waste is real memory and time).
+- After an OOM, a per-kind cap halves and recovers gradually on successes.
+
+## 3.6. Residency
+
+- Load on demand when the chosen kind is not resident.
+- If the budget is short, evict the resident model needed furthest in the future given the queues and expected fan-out (Belady-like lookahead), never one with a running batch.
+
+## 3.7. OOM recovery
+
+- Batch OOM (n > 1): halve the kind's cap, requeue all tasks, no retry counted.
+- Single-input OOM: record the memory that was free as that input's floor (grown ×1.25 on repeat, capped at an empty worker's room unless it already failed with that room); count one retry.
+- An input whose floor exceeds an empty worker's room fails its job, with the reason in the event log. The run continues.
+- All pages of a job are registered before any of its tasks are queued, so failing a job mid-submit cannot orphan pages.
+
+## 3.8. Output-length prediction **[new]** (C4)
+
+- Target: the number of output tokens of a task of an autoregressive kind (formula, table with the default adapters).
+- Features available before running: region width, height, aspect ratio, layout class and score, page source type; optionally cheap image statistics (ink density).
+- Model: start with a quantile regressor (e.g. gradient-boosted trees) trained offline on OmniDocBench regions with tokens from real runs; update online per run is optional.
+- Use 1 – batching: group tasks whose predicted lengths are close, so one long formula does not hold seven short ones.
+- Use 2 – cost: feed predicted `max_out` into the run-time estimate for ordering, admission and long-batch detection.
+- Evaluate: prediction error; batch-time spread; formula p95 batch time; on-time rate vs. the same system without prediction.
+
+## 3.9. Admission control **[new]** (C5)
+
+- On arrival, estimate the job's finish time from queued GPU work ahead of its deadline (cost model + predicted outputs) and the node's measured throughput.
+- If it cannot finish on time and the node is overloaded, reject it immediately (fast failure) rather than accept it and make other jobs late. Variants to compare: no admission; reject when predicted late; reject only when the queue exceeds a GPU-time horizon.
+- Rejected jobs count against the on-time rate in every report; the gain must appear as goodput, not as a smaller denominator.
+
+## 3.10. Placement on several workers (C3)
+
+With `N ≥ 2` workers on one GPU, each worker gets budget `B/N` and a set of kinds.
+
+- Demand per kind = (ready tasks + tasks expected from unfinished parents × fan-out) × GPU time per task (moving average of finished batches).
+- Kinds are assigned heaviest first to the least-loaded worker (LPT); a kind heavier than a fair share runs on several workers.
+- **Long-batch isolation:** a long-batch kind (average batch > 0.6 s; before its first batch, any kind whose adapter declares `autoregressive`) never shares a worker with a head kind. This is what decides deadlines: otherwise every page's first stages wait behind multi-second batches.
+- **Start-up:** all workers run all kinds until every kind has been measured, unless a long-batch kind has work, which triggers placement at once.
+- **Stability:** at most one kind changes per 5 s, only if the busiest worker's demand drops by ≥ 20%; a redundant copy is removed if the busiest worker stays within 10%; a kind that changed is left alone for 30 s.
+- Every change is a `placement` event.
+
+## 3.11. Worker
+
+- One process, one CUDA context, one runtime (§3.12), one VRAM budget enforced by that runtime.
+- Executes one command at a time; reports wall time, compute time, input-transfer time, peak allocator bytes, output lengths.
+- Images arrive once per page and are cached by page id until the page is released.
+- The runtime translates its out-of-memory error into the standard `OutOfMemory`; any other CUDA error is fatal for the process (the node restarts it).
+
+## 3.12. Models, runtimes and workflows
+
+Goal: a new model, runtime, task kind or pipeline is added as new files plus config, without changing the planner, the node loop or existing adapters. The interfaces below are fixed first; only the implementations needed now are written (Paddle runtime, PP-StructureV3 adapters and workflow).
+
+**Task contracts.** Each task kind has a typed input and output, independent of any model:
+
+| Kind | Input | Output |
+|---|---|---|
+| `layout` | page image | regions: box, class, score, reading order |
+| `text_det` | page image (or region) | text-line polygons |
+| `text_rec` | line crop | text, confidence, output tokens |
+| `table` | table crop | structure (HTML) and cell boxes, output tokens |
+| `formula` | formula crop | LaTeX, output tokens |
+
+Every output also carries what the planner learns from: output tokens (for autoregressive kinds) and nothing model-specific.
+
+**Model adapter** (strategy, one per model):
+
+```python
+class ModelAdapter(Protocol):
+    kind: TaskKind
+    spec: AdapterSpec            # max_batch, input resize rule, autoregressive: bool
+    def load(self, runtime: Runtime) -> None
+    def unload(self) -> None
+    def run(self, inputs: Sequence[TaskInput]) -> Sequence[TaskOutput]
+```
+
+- The planner sees only `kind`, `spec` and the model's profile; it never sees the adapter.
+- `spec.autoregressive` replaces any guess from profile coefficients for long-batch detection (§3.10) and marks the kinds that get output-length prediction (§3.8).
+
+**Runtime** (one per worker process):
+
+```python
+class Runtime(Protocol):
+    name: str                                    # "paddle", later e.g. "onnxruntime", "torch"
+    def configure(self, budget_bytes: int) -> None   # enforce the VRAM budget, before any model
+    def memory_stats(self) -> MemoryStats            # allocated / peak, from the runtime itself
+    def release(self) -> None                        # return freed memory to the device
+```
+
+- Paddle: allocator limit (`FLAGS_gpu_memory_limit_mb`, retry time 1 ms). Other runtimes bring their own limit (e.g. ONNX Runtime `gpu_mem_limit`, PyTorch per-process memory fraction) and, if their dependencies conflict, their own venv; a worker runs one runtime, so they never share a process.
+
+**Workflow** (strategy for the page DAG):
+
+```python
+class Workflow(Protocol):
+    def start(self, page: Page) -> list[Task]                          # root tasks
+    def children(self, task: Task, output: TaskOutput) -> list[Task]   # e.g. regions → crops
+    def assemble(self, page: Page, outputs: PageOutputs) -> PageResult # Markdown / JSON
+```
+
+The planner calls the workflow to expand tasks and never encodes the pipeline itself. One implementation at first: PP-StructureV3.
+
+**Registry and config.** Adapters, runtimes and workflows register under a name; `configs/models.yaml` maps each kind to an adapter name, a runtime and options. Discovery is a plain registry at first; loading plugins from installed packages (entry points) can be added inside the registry alone.
+
+**Admission of a new model.** A model can be used only when:
+
+1. its adapter passes the **contract test suite**: outputs match the kind's contract; an over-budget batch raises `OutOfMemory` and the model still works afterwards; `unload` returns the memory; peak memory stays within the configured budget;
+2. a **profile** exists for it on the target GPU, produced by the profiling tool (the same tool for every adapter). Without a profile the planner refuses the model rather than guess its costs.
+
+| To add | New files | Existing code changed |
+|---|---|---|
+| Another model for a kind | adapter + config line + profile | none |
+| Another runtime | runtime + its budget check | none |
+| Another task kind | contract + adapter + workflow step | the kind list only |
+| Another pipeline | workflow | none |
+| Plugins from installed packages | — | the registry's discovery function |
+
+## 3.13. Events
+
+| Event | Fields |
+|---|---|
+| `job_arrived` | job, pages, deadline |
+| `job_admitted` / `job_rejected` | job, reason, predicted finish |
+| `load` / `evict` | worker, model, bytes, time |
+| `batch_start` / `batch_done` | worker, model, size, timing, peak bytes, max output |
+| `oom` | worker, model, size, free bytes, inputs |
+| `placement` | kinds per worker |
+| `page_done` | page, job, latency |
+| `job_done` / `job_failed` | job, latency, on time, reason |
+
+## 3.14. Configuration
+
+- `configs/models.yaml`: per kind, the adapter, runtime and options (precision included).
+- `configs/profiles/*.yaml`: cost-model coefficients per GPU, with the calibration run that produced them.
+- Run options (budget, workers, policy switches, trace) on the CLI; every run writes its full resolved config next to its event log.
+- Policy switches instead of separate policies: `order={fifo,edf}`, `batch={fixed,memory}`, `residency={all,lru,lookahead}`, `placement={shared,fixed,auto}`, `length_aware={off,on}`, `admission={off,...}`. Baselines are named combinations (§4.3 of 04-experiments).

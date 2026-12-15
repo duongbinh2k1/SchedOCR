@@ -1,0 +1,36 @@
+# 5. Plan
+
+Eight months from mid-December 2026. Months 1–4 deliver a complete thesis on their own; phase 2 adds to it and must not put it at risk.
+
+## 5.1. Roadmap
+
+| Month | Work | Gate (must hold to move on) |
+|---|---|---|
+| 1 | Skeleton: package layout, config, event log, worker process with budget enforcement, profiling tool, single-worker planner with FIFO + fixed batches (B0, B2) | B0 parses OmniDocBench pages with reference quality; `check-budget` passes |
+| 2 | EDF, memory-aware batching, lookahead residency, OOM recovery, multi-worker with automatic placement; trace replay and metrics | E1 and E3 run end to end with repeats; no failed jobs at 4 GiB |
+| 3 | Output-length prediction and length-aware batching; admission control; load sweep tooling; a second adapter or runtime for E9 | E4, E5, E9 run end to end |
+| 4 | Industrial baseline; all single-node experiments with repeats; quality run; figures | All single-node results final; draft of the thesis chapters on the single node |
+| 5 | Dispatcher, node state reports, routing policies; several nodes emulated on one machine for development | Routing works end to end on emulated nodes |
+| 6 | Rented GPUs: E8 at 1, 2, 4 GPUs; failure demo | Results with repeats |
+| 7 | Writing; remaining fixes | Full thesis draft |
+| 8 | Buffer, review, defense preparation | |
+
+If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything in months 1–4 is cut.
+
+## 5.2. Checklist (month 1)
+
+- [ ] `pyproject.toml`, Makefile, ruff, mypy, pytest, pre-commit
+- [ ] Import-rule test for the planner
+- [ ] Config loading: model catalog, profiles
+- [ ] Event log writer and reader
+- [ ] Interfaces: task contracts, `ModelAdapter`, `Runtime`, `Workflow`, registry
+- [ ] Paddle runtime (allocator limit, memory stats) and PP-StructureV3 adapters and workflow
+- [ ] Contract test suite for adapters and runtimes
+- [ ] Worker process: load / evict / run, OOM reporting
+- [ ] `check-budget` and `env-check`
+- [ ] Profiling tool: batch × input-size sweep → profile YAML
+- [ ] Planner skeleton: job/page/task state, page DAG, FIFO order, fixed batches
+- [ ] Node loop and ZeroMQ transport
+- [ ] Render and assembly pools
+- [ ] Trace generator and replay CLI
+- [ ] OmniDocBench scoring in a separate venv

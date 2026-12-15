@@ -1,0 +1,96 @@
+# 2. Architecture
+
+## 2.1. Overview (one node)
+
+```
+ clients / trace replay
+        │  submit(job: pages, deadline)
+        ▼
+┌──────────────────────────── node process ────────────────────────────┐
+│  Intake ──► Render pool (CPU) ──► page images                        │
+│                                   │                                  │
+│                         ┌─────────▼──────────┐                       │
+│                         │      Planner       │  pure logic:          │
+│                         │  order · batch ·   │  events in,           │
+│                         │  residency · OOM · │  commands out         │
+│                         │  placement · admit │                       │
+│                         └──┬─────────────▲───┘                       │
+│                  commands  │             │ results / OOM / timing    │
+│                         ┌──▼─────────────┴───┐                       │
+│                         │  Worker transport  │  ZeroMQ               │
+│                         └──┬──────────────┬──┘                       │
+│  Assembly pool (CPU) ◄── page results     │                          │
+│        │ Markdown / JSON                  │                          │
+└────────┼──────────────────────────────────┼──────────────────────────┘
+         ▼                                  │
+     job results          ┌─────────────────┴──────────────┐
+                          ▼                                ▼
+                 ┌─────────────────┐              ┌─────────────────┐
+                 │ GPU worker 0    │     ...      │ GPU worker N-1  │
+                 │ budget B/N      │              │ budget B/N      │
+                 │ Paddle models   │              │ Paddle models   │
+                 └─────────────────┘              └─────────────────┘
+                          └──────────── one GPU ───────────┘
+```
+
+The node is **centralized**: one planner owns every decision for one GPU. That is the main system (RQ1–RQ4). Several GPUs are handled in phase 2 by a dispatcher above unchanged nodes (§2.6).
+
+## 2.2. Components
+
+| Component | Process | Responsibility |
+|---|---|---|
+| Intake | node | Accepts jobs (in-process for trace replay; HTTP in phase 2), stamps arrival time and deadline, applies admission control (planner decision) |
+| Render pool | CPU processes | PDF → page images (PyMuPDF), decoding, bounded queue so memory stays flat on long runs |
+| Planner | node (library) | All scheduling decisions. No I/O, no clock, no Paddle: driven by events, returns commands |
+| Node loop | node | The only place with I/O: feeds events (arrivals, results, timer ticks) to the planner, sends its commands to workers, hands finished pages to assembly |
+| Worker transport | node ↔ workers | ZeroMQ request/reply per worker; images are sent once per page and referenced by id afterwards |
+| GPU worker | one process per budget | Hosts one runtime and the model adapters; loads, evicts and runs models; one command at a time; reports run time, peak memory, output tokens and OOM per batch |
+| Assembly pool | CPU processes | Crops regions, assembles a page's results into Markdown and JSON, off the GPU loop |
+| Bench | separate CLI | Trace generation, replay, metric extraction from the event log, OmniDocBench scoring |
+
+## 2.3. Page workflow
+
+```
+page ──► layout ──► regions ─┬─► text_det ──► lines ──► text_rec ─┐
+     └─► text_det (page) ────┘   table regions ──► table ─────────┼─► assembly ──► page done
+                                 formula regions ──► formula ─────┘
+```
+
+`layout` and `text_det` are the **head kinds**: every page needs them before anything else can start. Their batches are short (~0.05–0.15 s). `formula` (and, rarely, `table`) are **long-batch kinds**: autoregressive decoders whose batch time grows with the longest output in the batch. The planner learns fan-out (children per parent) online to anticipate work that does not exist yet. The graph itself is a pluggable workflow, and each kind's model a pluggable adapter on a pluggable runtime (03-design §3.12); PP-StructureV3 on Paddle is the first implementation.
+
+## 2.4. VRAM budgets
+
+- The node has a total budget `B` (the experiment variable); with `N` workers each gets `B/N`.
+- A worker's budget = CUDA context and other memory outside the allocator (measured, ~200–230 MiB) + Paddle allocator limit (`FLAGS_gpu_memory_limit_mb`). Paddle raises `MemoryError` at the limit; the model keeps working afterwards.
+- The planner keeps its own account of each worker's memory: resident weights + the activation estimate of the running batch, from the cost model. It never issues a command its estimate says will not fit.
+- `FLAGS_gpu_allocator_retry_time=1`: by default Paddle waits 10 s for memory to be freed after a failed allocation, which stalls the GPU on every OOM.
+- The budget is an experimental control (it lets one GPU stand for smaller GPUs and for co-located tenants); it is not itself a contribution.
+
+## 2.5. Failure handling on one node
+
+- **OOM in a batch:** the worker reports it; the planner halves the batch cap for that kind and requeues the tasks (not counted as a retry). A single input that OOMs gets a per-input memory floor; only a job with an input that cannot fit an empty worker fails, with a reason.
+- **Worker crash** (e.g. an unrecoverable CUDA error): the node restarts the worker; its in-flight tasks are requeued once, then the job fails.
+- **Stall detection:** if nothing progresses for a fixed time while work is pending, the node dumps the planner state and stops the run with an error, instead of hanging.
+
+## 2.6. Phase 2: several GPUs
+
+```
+                 clients
+                    │ HTTP
+            ┌───────▼────────┐
+            │   Dispatcher   │  routes jobs; holds no VRAM state of its own
+            └──┬─────┬─────┬─┘
+     job / state│     │     │
+        ┌───────▼┐ ┌──▼─────┐ ┌▼───────┐
+        │ node 1 │ │ node 2 │ │ node 3 │   each = §2.1 unchanged
+        └────────┘ └────────┘ └────────┘
+```
+
+- **Node state report** (every ~1 s): resident models per worker, free budget, queued work per kind in GPU seconds, earliest deadlines, recent throughput.
+- **Routing:** a job goes to the node expected to finish it earliest given that state: e.g. a formula-heavy job to a node with formula resident and spare formula capacity; an urgent job to the node with the least queued work ahead of its deadline. Baselines: round-robin, least-loaded (queued pages).
+- **Failure demo:** a node that misses heartbeats is marked dead; its unfinished jobs are re-routed (a page is idempotent: re-running it is safe). The dispatcher is a single instance; a restarted dispatcher rebuilds state from node reports. No consensus or replicated dispatcher.
+- **Deployment:** rented GPU machines (Linux, not WSL2). Kubernetes only if it costs little: one pod per node, the GPU per pod from the device plugin; the per-worker budget still comes from the allocator limit, since Kubernetes cannot limit VRAM on a shared consumer GPU.
+
+## 2.7. Observability
+
+Every decision and outcome is an event in a JSONL log (arrival, admission, batch start/done with timing and peak memory, load, evict, OOM, placement, page done, job done). All metrics in reports are computed from this log by the bench tools; nothing is measured by hand.
