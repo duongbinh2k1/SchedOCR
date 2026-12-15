@@ -1,0 +1,83 @@
+"""Commands the planner sends to workers and the results workers send back."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TypeAlias
+
+from schedocr.core.contracts import TaskOutput
+from schedocr.core.ids import TaskId, WorkerId
+from schedocr.core.jobs import Task
+from schedocr.core.kinds import ModelKey
+
+
+@dataclass(frozen=True, slots=True)
+class Load:
+    worker: WorkerId
+    model: ModelKey
+
+
+@dataclass(frozen=True, slots=True)
+class Evict:
+    worker: WorkerId
+    model: ModelKey
+
+
+@dataclass(frozen=True, slots=True)
+class Run:
+    worker: WorkerId
+    model: ModelKey
+    tasks: tuple[Task, ...]
+
+
+Command: TypeAlias = Load | Evict | Run
+
+
+@dataclass(frozen=True, slots=True)
+class Timing:
+    wall_ns: int  # whole command, as the worker saw it
+    compute_ns: int  # inside the model call
+    input_ns: int  # preparing inputs (crops, transfer)
+
+
+@dataclass(frozen=True, slots=True)
+class Loaded:
+    worker: WorkerId
+    model: ModelKey
+    weights_bytes: int  # allocator growth caused by the load
+    timing: Timing
+
+
+@dataclass(frozen=True, slots=True)
+class Evicted:
+    worker: WorkerId
+    model: ModelKey
+    timing: Timing
+
+
+@dataclass(frozen=True, slots=True)
+class RunDone:
+    worker: WorkerId
+    model: ModelKey
+    outputs: dict[TaskId, TaskOutput]
+    timing: Timing
+    peak_bytes: int  # allocator peak during the run
+
+
+@dataclass(frozen=True, slots=True)
+class RunOom:
+    """The batch did not fit; ``free_bytes`` is what the runtime had free when it started."""
+
+    worker: WorkerId
+    model: ModelKey
+    tasks: tuple[Task, ...]
+    free_bytes: int
+
+
+@dataclass(frozen=True, slots=True)
+class WorkerDied:
+    worker: WorkerId
+    reason: str
+
+
+Result: TypeAlias = Loaded | Evicted | RunDone | RunOom | WorkerDied

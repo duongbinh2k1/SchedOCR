@@ -23,10 +23,11 @@ If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything
 - [ ] pre-commit hooks
 - [x] Import-rule test for the pure packages
 - [x] Core types: units, ids, task kinds, model keys, jobs, pages, tasks, deadlines
-- [ ] Config loading: model catalog, profiles
-- [ ] Event log writer and reader
-- [ ] Interfaces: task contracts, `ModelAdapter`, `Runtime`, `Workflow`, registry
-- [ ] Paddle runtime (allocator limit, memory stats) and PP-StructureV3 adapters and workflow
+- [x] Config loading: model catalog, profiles
+- [x] Event log writer and reader
+- [x] Interfaces: task contracts, `ModelAdapter`, `Runtime`, `Workflow`, registry
+- [x] PP-StructureV3 workflow (task expansion)
+- [ ] Paddle runtime (allocator limit, memory stats) and PP-StructureV3 adapters
 - [ ] Contract test suite for adapters and runtimes
 - [ ] Worker process: load / evict / run, OOM reporting
 - [ ] `check-budget` and `env-check`
