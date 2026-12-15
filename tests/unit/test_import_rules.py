@@ -1,0 +1,40 @@
+"""The pure packages must not import a runtime, ZeroMQ, the clock or I/O (docs/02 §2.8)."""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import pytest
+
+SRC = Path(__file__).resolve().parents[2] / "src" / "schedocr"
+PURE = ["core", "planner"]
+FORBIDDEN = {"paddle", "paddlex", "paddleocr", "zmq", "time", "os", "io", "socket", "subprocess"}
+# allowed imports from inside the package, per pure package
+ALLOWED_INTERNAL = {"core": {"core"}, "planner": {"core", "planner", "workflow"}}
+
+
+def _imports(path: Path) -> list[str]:
+    tree = ast.parse(path.read_text(), filename=str(path))
+    names: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names += [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            names.append(node.module)
+    return names
+
+
+@pytest.mark.parametrize("package", PURE)
+def test_pure_packages_import_nothing_impure(package: str) -> None:
+    bad = []
+    for path in sorted((SRC / package).rglob("*.py")):
+        for name in _imports(path):
+            top = name.split(".")[0]
+            if top in FORBIDDEN:
+                bad.append(f"{path.relative_to(SRC)}: {name}")
+            if top == "schedocr":
+                sub = name.split(".")[1] if "." in name else ""
+                if sub not in ALLOWED_INTERNAL[package]:
+                    bad.append(f"{path.relative_to(SRC)}: {name}")
+    assert not bad, "forbidden imports:\n" + "\n".join(bad)

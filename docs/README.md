@@ -27,7 +27,7 @@
 | Runtime | The inference engine of a worker (Paddle first); enforces the worker's VRAM budget |
 | Workflow | The page DAG: which tasks a page starts with and which children each output creates |
 | Residency | A model is loaded on a worker and ready to run |
-| Budget | The VRAM a worker may use: CUDA context + Paddle allocator limit |
+| Budget | The VRAM a worker may use: CUDA context + the runtime's memory limit (Paddle: allocator limit) |
 | Worker | A process that owns one VRAM budget on one GPU and runs model batches |
 | Placement | Which task kinds each worker runs |
 | Node | One machine with one GPU, its planner and its workers (multi-GPU phase) |

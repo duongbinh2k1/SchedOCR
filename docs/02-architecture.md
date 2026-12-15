@@ -28,7 +28,7 @@
                  ┌─────────────────┐              ┌─────────────────┐
                  │ GPU worker 0    │     ...      │ GPU worker N-1  │
                  │ budget B/N      │              │ budget B/N      │
-                 │ Paddle models   │              │ Paddle models   │
+                 │ runtime+adapters│              │ runtime+adapters│
                  └─────────────────┘              └─────────────────┘
                           └──────────── one GPU ───────────┘
 ```
@@ -51,12 +51,12 @@ The node is **centralized**: one planner owns every decision for one GPU. That i
 ## 2.3. Page workflow
 
 ```
-page ──► layout ──► regions ─┬─► text_det ──► lines ──► text_rec ─┐
-     └─► text_det (page) ────┘   table regions ──► table ─────────┼─► assembly ──► page done
-                                 formula regions ──► formula ─────┘
+page ─┬─► layout ──► regions ─┬─► table crops ──► table ─────────┐
+      │                        └─► formula crops ──► formula ─────┤
+      └─► text_det ──► lines ──► text_rec ────────────────────────┴─► assembly ──► page done
 ```
 
-`layout` and `text_det` are the **head kinds**: every page needs them before anything else can start. Their batches are short (~0.05–0.15 s). `formula` (and, rarely, `table`) are **long-batch kinds**: autoregressive decoders whose batch time grows with the longest output in the batch. The planner learns fan-out (children per parent) online to anticipate work that does not exist yet. The graph itself is a pluggable workflow, and each kind's model a pluggable adapter on a pluggable runtime (03-design §3.12); PP-StructureV3 on Paddle is the first implementation.
+`layout` and `text_det` are the **head kinds**: every page needs them before anything else can start. Both run on the whole page, independently; their batches are short (tens to a hundred-odd milliseconds). `formula` (and, rarely, `table`) are **long-batch kinds**: autoregressive decoders whose batch time grows with the longest output in the batch. The planner learns fan-out (children per parent) online to anticipate work that does not exist yet. The graph itself is a pluggable workflow, and each kind's model a pluggable adapter on a pluggable runtime (03-design §3.12); PP-StructureV3 on Paddle is the first implementation.
 
 ## 2.4. VRAM budgets
 
@@ -94,3 +94,30 @@ page ──► layout ──► regions ─┬─► text_det ──► lines �
 ## 2.7. Observability
 
 Every decision and outcome is an event in a JSONL log (arrival, admission, batch start/done with timing and peak memory, load, evict, OOM, placement, page done, job done). All metrics in reports are computed from this log by the bench tools; nothing is measured by hand.
+
+## 2.8. Code layout
+
+```
+src/schedocr/
+  core/        shared vocabulary: ids, units, task kinds, jobs/pages/tasks, task contracts,
+               commands and results, errors, event names            (pure)
+  config/      loading configs/models.yaml and profiles into core types
+  planner/     the planner: state, cost model, ordering, batching, residency, OOM,
+               placement, admission                                   (pure)
+  workflow/    Workflow protocol and the PP-StructureV3 workflow (task expansion is pure;
+               assembly to Markdown/JSON lives in workflow/*/assemble.py, CPU only)
+  models/      ModelAdapter protocol, adapter registry, adapters per runtime
+  runtime/     Runtime protocol, runtime registry, Paddle runtime, budget check
+  worker/      GPU worker process: command loop over a runtime and adapters
+  node/        node loop, ZeroMQ transport, intake, render and assembly pools, stall detection
+  profiling/   profiling tool: sweeps → profile YAML
+  bench/       traces, replay, metrics from event logs, OmniDocBench scoring
+  cli.py       command-line entry points
+tests/
+  unit/        pure modules, fake clock and profiles
+  contract/    adapter and runtime contract suite (marked gpu)
+  integration/ worker and node end to end (marked gpu)
+configs/       models.yaml, profiles/
+```
+
+Dependency rule: `core` imports nothing from the package; `planner` imports only `core` and the pure part of `workflow`; nothing below `node` imports `node`. `planner`, `core` and the pure part of `workflow` must not import a runtime, ZeroMQ, `time` or do I/O. A unit test enforces it.
