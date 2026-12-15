@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.venv-*/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Models, data and run outputs (large, reproducible)
+models/
+data/
+results/
+*.log
+
+# Local settings and secrets
+.env
+.claude/settings.local.json
+
+# Local-only context
+CLAUDE.local.md

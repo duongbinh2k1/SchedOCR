@@ -1,0 +1,56 @@
+# 8. Decisions
+
+Each entry: context, decision, consequences. Newest last.
+
+### D-01 · 2026-12-15 · Scope
+
+- **Decision:** one planner whose baselines are switch combinations, no simulator (every number from real runs), no model tiers. Single-node core (C1, C2), several workers on one GPU with automatic placement (C3), output-length-aware batching (C4), admission control with load sweep (C5), industrial baseline (E1); phase 2 state-aware dispatcher across rented GPUs (C6).
+- **Consequences:** see `01-scope.md`; anything else needs a new entry first.
+
+### D-02 · 2026-12-15 · Centralized node, dispatcher above for several GPUs
+
+- **Context:** one GPU at hand; a replicated planner on the same machine gives no fault tolerance (the machine is the failure unit). VRAM is local to a machine, so VRAM decisions must stay on the node.
+- **Decision:** one planner per node, owning every decision for its GPU. Several GPUs are served by a dispatcher that routes whole jobs by node state. No consensus or replicated dispatcher; failure handling only as a node-failure demo.
+
+### D-03 · 2026-12-15 · VRAM budget through Paddle's allocator limit
+
+- **Context:** WSL2's NVML has no per-process memory. `FLAGS_gpu_memory_limit_mb` stops allocations exactly at the limit (`MemoryError`), models keep working after an OOM, and memory outside the allocator is ~200–230 MiB.
+- **Decision:** worker budget = outside-allocator memory + allocator limit; `FLAGS_gpu_allocator_retry_time=1` (the default 10 s wait stalled the GPU for ~10.5 s per OOM); `check-budget` before experiments.
+- **Consequences:** the budget is experimental setup, not a contribution.
+
+### D-04 · 2026-12-15 · Order pages by deadline, not by model grouping
+
+- **Context:** grouping all pages of a kind across jobs saves model switches but makes short jobs wait behind long ones.
+- **Decision:** EDF at task level with per-job deadline arrival + 10 s + 5 s × pages.
+
+### D-05 · 2026-12-15 · Per-input OOM recovery
+
+- **Context:** OOM depends on the input: one large page can stop a run or fail a whole job; failing a job while its pages are still being registered can orphan the later pages and hang a run.
+- **Decision:** as in `03-design.md` §3.7; jobs are registered fully before any task is queued; stall detection ends a run that stops progressing.
+
+### D-06 · 2026-12-15 · Precision: text recognition FP16, formula FP32
+
+- **Context:** FP16 text recognition keeps quality and is faster. FP16 formula recognition crashes on long formulas (decoder position overflow → unrecoverable CUDA error) on some OmniDocBench pages; FP32 handles them.
+- **Decision:** `text_rec` FP16, everything else FP32.
+
+### D-07 · 2026-12-15 · Automatic placement of task kinds on workers
+
+- **Context:** a fixed split of kinds fits one workload mix only; running every kind on every worker loads every model twice and runs out of memory at small budgets. Balancing load alone keeps throughput but loses deadlines: layout and text detection wait behind multi-second formula batches. Waiting to measure every kind before placing leaves the first jobs behind formula batches, and re-placing freely makes kinds move back and forth.
+- **Decision:** the rules in `03-design.md` §3.10; fixed split and shared remain as baselines.
+
+### D-08 · 2026-12-15 · Batch mates with similar input sizes
+
+- **Context:** padding to the largest input in a batch wastes memory and time, notably for text lines of very different widths.
+- **Decision:** choose batch mates of similar padded size (§3.5); C4 extends the same idea to output length.
+
+### D-09 · 2026-12-15 · Models, runtimes and pipelines as plugins
+
+- **Context:** trying another model (or running one on another runtime) should not touch the planner; VRAM budgets must stay correct whatever runtime runs a model.
+- **Decision:** fixed task contracts per kind; `ModelAdapter`, `Runtime` and `Workflow` interfaces with a name registry (03-design §3.12). Adapters declare `max_batch`, resize rule and `autoregressive`. A model is usable only after it passes the contract test suite and has a profile on the target GPU. Only the Paddle runtime and the PP-StructureV3 adapters and workflow are written at first; plugin discovery from installed packages is left out until needed.
+- **Consequences:** growth is additive (new files and config). One model swap (E9) shows the planner adapts without changes.
+
+## Open
+
+- Industrial baseline: Triton (Paddle backend) or PaddleX serving – decide in month 4 after a feasibility check.
+- Job intake: in-process replay for single-node experiments; HTTP added with the dispatcher in phase 2.
+- Output-length predictor model and features – decide in month 3 from a quick offline study.
