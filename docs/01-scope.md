@@ -13,7 +13,7 @@ Modern document parsing is a pipeline of several deep models. PP-StructureV3 run
 Serving such a pipeline to many clients on limited GPUs raises problems that a single-model server does not have:
 
 - **Work per page is unknown until layout runs.** A page may hold no formulas or thirty; the stages after layout fan out by content.
-- **Costs differ by orders of magnitude.** A layout batch takes ~0.05 s; a formula batch takes ~0.9 s at the median and up to 22 s, because the formula decoder is autoregressive and one long formula holds the whole batch.
+- **Costs differ by orders of magnitude.** On an RTX 5060 Ti a layout batch takes a few tens of milliseconds; a formula batch takes about a second and, in the worst case, tens of seconds, because the formula decoder is autoregressive and one long formula holds the whole batch.
 - **VRAM is shared by weights and activations.** Keeping every model loaded leaves little room for large batches; loading on demand costs seconds per switch.
 - **Documents differ in length.** A 46-page report processed page by page blocks a 1-page receipt that arrived later.
 - **Out-of-memory errors are input-dependent.** The same batch size that fits one page fails on a large one.
@@ -40,8 +40,8 @@ Build a serving system that keeps per-job deadlines under load, within a fixed V
 | C4 | Output-length prediction and length-aware batching for autoregressive models | RQ3 |
 | C5 | Deadline-aware admission control and a load sweep up to overload | RQ4 |
 | C6 | (phase 2) State-aware dispatcher across GPU nodes, with a node-failure demo | RQ5 |
-| D1 | Model-agnostic design: task contracts, model adapters, runtimes and workflows as plugins with a contract test suite; a new model needs an adapter and a profile, no planner change | E9 |
-| E1 | Evaluation on OmniDocBench v1.6 against own baselines and an industrial baseline (Triton dynamic batching or PaddleX serving), same models and GPU | all |
+| C7 | Model-agnostic design: task contracts, model adapters, runtimes and workflows as plugins with a contract test suite; a new model needs an adapter and a profile, no planner change | E9 |
+| C8 | Evaluation on OmniDocBench v1.6 against own baselines and an industrial baseline (Triton dynamic batching or PaddleX serving), same models and GPU | E1–E9 |
 
 ## 1.5. Out of scope
 

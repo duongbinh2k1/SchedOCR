@@ -4,7 +4,7 @@ Each entry: context, decision, consequences. Newest last.
 
 ### D-01 · 2026-12-15 · Scope
 
-- **Decision:** one planner whose baselines are switch combinations, no simulator (every number from real runs), no model tiers. Single-node core (C1, C2), several workers on one GPU with automatic placement (C3), output-length-aware batching (C4), admission control with load sweep (C5), industrial baseline (E1); phase 2 state-aware dispatcher across rented GPUs (C6).
+- **Decision:** one planner whose baselines are switch combinations, no simulator (every number from real runs), no model tiers. Single-node core (C1, C2), several workers on one GPU with automatic placement (C3), output-length-aware batching (C4), admission control with load sweep (C5), evaluation with an industrial baseline (C8); phase 2 state-aware dispatcher across rented GPUs (C6); model-agnostic design (C7, D-09).
 - **Consequences:** see `01-scope.md`; anything else needs a new entry first.
 
 ### D-02 · 2026-12-15 · Centralized node, dispatcher above for several GPUs

@@ -64,4 +64,4 @@
 | E6 | H5 | Industrial, P | Mixed trace, equal budget, load sweep |
 | E7 | Quality | P vs. reference pipeline | Full dataset |
 | E8 | RQ5 | Dispatch RR, LL, state | 1, 2, 4 rented GPUs; node failure demo |
-| E9 | D1 | P with a swapped model | Replace one model (another formula model, or text detection on a second runtime) with only an adapter and a profile; show ordering, batch sizes and placement adapt with no planner change, and report the new model's effect on time and quality |
+| E9 | C7 | P with a swapped model | Replace one model (another formula model, or text detection on a second runtime) with only an adapter and a profile; show ordering, batch sizes and placement adapt with no planner change, and report the new model's effect on time and quality |

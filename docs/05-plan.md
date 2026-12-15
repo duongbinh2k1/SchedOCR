@@ -19,8 +19,10 @@ If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything
 
 ## 5.2. Checklist (month 1)
 
-- [ ] `pyproject.toml`, Makefile, ruff, mypy, pytest, pre-commit
-- [ ] Import-rule test for the planner
+- [x] `pyproject.toml`, Makefile, ruff, mypy, pytest
+- [ ] pre-commit hooks
+- [x] Import-rule test for the pure packages
+- [x] Core types: units, ids, task kinds, model keys, jobs, pages, tasks, deadlines
 - [ ] Config loading: model catalog, profiles
 - [ ] Event log writer and reader
 - [ ] Interfaces: task contracts, `ModelAdapter`, `Runtime`, `Workflow`, registry
