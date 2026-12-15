@@ -119,7 +119,7 @@ class ModelAdapter(Protocol):
     def run(self, inputs: Sequence[TaskInput]) -> Sequence[TaskOutput]
 ```
 
-- The planner sees only `kind`, `spec` and the model's profile; it never sees the adapter.
+- The planner sees only the model's profile; it never sees the adapter. The profiling tool copies the adapter's `spec` into the profile, so the planner gets the spec from there.
 - `spec.autoregressive` replaces any guess from profile coefficients for long-batch detection (§3.10) and marks the kinds that get output-length prediction (§3.8).
 
 **Runtime** (one per worker process):

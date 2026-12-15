@@ -8,10 +8,14 @@ from pathlib import Path
 import pytest
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "schedocr"
-PURE = ["core", "planner"]
+PURE = ["core", "planner", "workflow"]
 FORBIDDEN = {"paddle", "paddlex", "paddleocr", "zmq", "time", "os", "io", "socket", "subprocess"}
 # allowed imports from inside the package, per pure package
-ALLOWED_INTERNAL = {"core": {"core"}, "planner": {"core", "planner", "workflow"}}
+ALLOWED_INTERNAL = {
+    "core": {"core"},
+    "planner": {"core", "planner", "workflow"},
+    "workflow": {"core", "workflow"},
+}
 
 
 def _imports(path: Path) -> list[str]:

@@ -112,6 +112,7 @@ src/schedocr/
   node/        node loop, ZeroMQ transport, intake, render and assembly pools, stall detection
   profiling/   profiling tool: sweeps → profile YAML
   bench/       traces, replay, metrics from event logs, OmniDocBench scoring
+  eventlog.py  JSONL event log writer and reader (event names live in core)
   cli.py       command-line entry points
 tests/
   unit/        pure modules, fake clock and profiles
