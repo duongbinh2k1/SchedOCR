@@ -18,6 +18,7 @@ class KindStats:
     task_ns: dict[TaskKind, float] = field(default_factory=dict)
     parents_done: Counter[TaskKind] = field(default_factory=Counter)
     children: Counter[tuple[TaskKind, TaskKind]] = field(default_factory=Counter)
+    page_ns: float | None = None  # GPU time per finished page (moving average)
 
     def record_batch(self, kind: TaskKind, n: int, wall_ns: int) -> None:
         _ema(self.batch_ns, kind, wall_ns)
@@ -26,6 +27,10 @@ class KindStats:
     def record_children(self, parent: TaskKind, children: Iterable[TaskKind]) -> None:
         self.parents_done[parent] += 1
         self.children.update((parent, c) for c in children)
+
+    def record_page(self, gpu_ns: float) -> None:
+        old = self.page_ns
+        self.page_ns = gpu_ns if old is None else (1 - EMA_WEIGHT) * old + EMA_WEIGHT * gpu_ns
 
     def measured(self, kind: TaskKind) -> bool:
         return kind in self.batch_ns

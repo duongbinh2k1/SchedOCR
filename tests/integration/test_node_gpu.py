@@ -19,7 +19,7 @@ from schedocr.node.loop import Arrival, Node
 from schedocr.node.pool import ProcessPool
 from schedocr.node.render import PageImages, describe, render
 from schedocr.planner.planner import Planner, WorkerSpec
-from schedocr.planner.policies import make_policies
+from schedocr.planner.policies import BASELINES, make_policies
 from schedocr.runtime.budget import BudgetSplit
 from schedocr.worker.process import WorkerConfig
 from schedocr.workflow.base import PageDocument, PageOutputs
@@ -50,7 +50,7 @@ def test_the_node_turns_real_pages_into_markdown_on_a_4_gib_worker(tmp_path: Pat
         profiles,
         catalog.use,
         [WorkerSpec(w, BUDGET)],
-        make_policies(profiles, "fifo", "fixed", "lru"),
+        make_policies(profiles, **BASELINES["B2"]),
     )
     budget = BudgetSplit(BUDGET, profiles.context_bytes)
     pool = ProcessPool([WorkerConfig(w, "", CATALOG, budget, model_dir=model_dir().resolve())])

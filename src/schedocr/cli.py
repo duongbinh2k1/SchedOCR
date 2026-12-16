@@ -154,12 +154,11 @@ def replay(
     out: Annotated[Path, typer.Option(help="Result directory.")],
     budget_gib: Annotated[float, typer.Option(help="VRAM budget per worker.")] = 4.0,
     workers: int = 1,
-    baseline: Annotated[str | None, typer.Option(help="B0, B2 or P (sets the policies).")] = None,
-    order: Annotated[str | None, typer.Option(help="Overrides the baseline.")] = None,
-    batch: Annotated[str | None, typer.Option(help="Overrides the baseline.")] = None,
-    residency: Annotated[str | None, typer.Option(help="Overrides the baseline.")] = None,
-    oom: Annotated[str | None, typer.Option(help="Overrides the baseline.")] = None,
-    placement: Annotated[str | None, typer.Option(help="Overrides the baseline.")] = None,
+    baseline: Annotated[str, typer.Option(help="B0, B2, P or P+admission.")] = "B2",
+    set_: Annotated[
+        list[str] | None,
+        typer.Option("--set", help="Override one policy switch of the baseline: switch=value."),
+    ] = None,
     pages_root: Path = DATASET / "images",
     catalog: Path = Path("configs/models.yaml"),
     profile: Path = Path("configs/profiles/rtx5060ti_20261216.yaml"),
@@ -175,23 +174,17 @@ def replay(
     from schedocr.bench.trace import read_trace
     from schedocr.core.events import Ev
     from schedocr.eventlog import read_events
-    from schedocr.planner.policies import BASELINES
+    from schedocr.planner.policies import BASELINES, SWITCHES
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    name = baseline or "B2"
-    if name not in BASELINES:
-        raise typer.BadParameter(f"unknown baseline {name} (known: {', '.join(BASELINES)})")
-    switches = dict(BASELINES[name])
-    overrides = {
-        "order": order,
-        "batch": batch,
-        "residency": residency,
-        "oom": oom,
-        "placement": placement,
-    }
-    for switch, value in overrides.items():
-        if value is not None:
-            switches[switch] = value
+    if baseline not in BASELINES:
+        raise typer.BadParameter(f"unknown baseline {baseline} (known: {', '.join(BASELINES)})")
+    switches = dict(BASELINES[baseline])
+    for item in set_ or []:
+        switch, _, value = item.partition("=")
+        if switch not in SWITCHES or not value:
+            raise typer.BadParameter(f"--set {item}: expected one of {', '.join(SWITCHES)}=value")
+        switches[switch] = value
     cfg = RunConfig(
         out=out,
         pages_root=pages_root,
@@ -199,15 +192,11 @@ def replay(
         profile=profile,
         budget_bytes=gib_to_bytes(budget_gib),
         workers=workers,
-        order=switches["order"],
-        batch=switches["batch"],
-        residency=switches["residency"],
-        oom=switches["oom"],
-        placement=switches["placement"],
+        switches=switches,
         assembly_processes=assembly_processes,
         device_index=device,
         run_id=out.name,
-        extra={"baseline": name},
+        extra={"baseline": baseline},
         overwrite=overwrite,
     )
     run_replay(read_trace(trace_file), cfg)

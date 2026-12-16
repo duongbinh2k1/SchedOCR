@@ -24,7 +24,7 @@ from schedocr.core.ids import WorkerId
 from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ProfileSet
 from schedocr.planner.planner import Planner, WorkerSpec
-from schedocr.planner.policies import BASELINES, SWITCHES, make_policies
+from schedocr.planner.policies import BASELINES, make_policies
 from schedocr.workflow.base import PageOutputs, TaskRequest
 from schedocr.workflow.ppstructure.workflow import PPStructureV3
 
@@ -35,7 +35,7 @@ PROFILES = ProfileSet("test", 50, [profile(k, "m", max_batch=4) for k in TaskKin
 
 def planner(baseline: str = "B2", budget: int = 1000, workers: int = 1) -> Planner:
     switches = BASELINES[baseline]
-    policies = make_policies(PROFILES, *(switches[s] for s in SWITCHES))
+    policies = make_policies(PROFILES, **switches)
     specs = [WorkerSpec(WorkerId(f"w{i}"), budget) for i in range(workers)]
     return Planner(PPStructureV3(), PROFILES, USE, specs, policies)
 
@@ -326,3 +326,24 @@ def test_automatic_placement_keeps_formulas_away_from_layout_and_detection() -> 
         TaskKind.LAYOUT not in last[w] and TaskKind.TEXT_DET not in last[w] for w in formula
     )
     assert sum(e.ev is Ev.JOB_DONE for e in events) == 4
+
+
+def test_admission_rejects_jobs_that_cannot_make_it_under_overload() -> None:
+    p = planner("P+admission")
+
+    def slow(cmd: Command) -> int:
+        return 3_000_000_000 if isinstance(cmd, Run) else 10  # 3 s per batch
+
+    p.submit(job("first", pages=1, size=10), 0)
+    drive(p, wall=slow)  # measures a page's GPU time
+    assert p.submit(job("a", pages=4, arrival_ns=1, size=10), 1)
+    for i in range(10):
+        p.submit(job(f"b{i}", pages=4, arrival_ns=2 + i, size=10), 2 + i)
+    events = p.take_events()
+    rejected = [e.fields["job"] for e in events if e.ev is Ev.JOB_REJECTED]
+    admitted = [e.fields["job"] for e in events if e.ev is Ev.JOB_ADMITTED]
+    assert rejected and "a" in admitted
+    assert not set(rejected) & set(admitted)
+    drive(p, wall=slow)  # rejected jobs are never run, the rest finish
+    done = {e.fields["job"] for e in p.take_events() if e.ev is Ev.JOB_DONE}
+    assert done == set(admitted) - {"first"}

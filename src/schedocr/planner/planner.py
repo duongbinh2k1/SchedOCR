@@ -31,6 +31,7 @@ from schedocr.core.ids import JobId, PageId, TaskId, WorkerId
 from schedocr.core.jobs import Job, Task
 from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ProfileSet
+from schedocr.planner.admission import AdmissionView
 from schedocr.planner.placement import LONG_BATCH_NS, PlacementView
 from schedocr.planner.policies import Policies
 from schedocr.planner.state import JobState, PageState, ReadyQueues, WorkerState
@@ -90,8 +91,9 @@ class Planner:
 
     # --- inputs -------------------------------------------------------------------------
 
-    def submit(self, job: Job, now_ns: int) -> None:
-        """Admit a job: register all its pages first, then queue their root tasks."""
+    def submit(self, job: Job, now_ns: int) -> bool:
+        """A job arrives: admitted (all its pages registered first, then their root tasks
+        queued) or rejected at once by the admission policy (§3.9). True: admitted."""
         if job.job_id in self._jobs:
             raise ValueError(f"{job.job_id} submitted twice")
         self._emit(
@@ -101,12 +103,40 @@ class Planner:
             pages=len(job.pages),
             deadline_ns=job.deadline_ns,
         )
+        view = self._admission_view(job, now_ns)
+        reason = self._policies.admission.reject(view)
+        if reason is not None:
+            finish = view.finish_ns()
+            self._emit(
+                Ev.JOB_REJECTED,
+                now_ns,
+                job=job.job_id,
+                reason=reason,
+                predicted_finish_ns=None if finish is None else round(finish),
+            )
+            return False
         self._jobs[job.job_id] = JobState(job, {p.page_id for p in job.pages})
         for page in job.pages:
             self._pages[page.page_id] = PageState(page)
         self._emit(Ev.JOB_ADMITTED, now_ns, job=job.job_id)
         for page in job.pages:
             self._enqueue(self._workflow.start(job, page, self._new_id))
+        return True
+
+    def _admission_view(self, job: Job, now_ns: int) -> AdmissionView:
+        ahead = queued = 0
+        for state in self._jobs.values():
+            queued += len(state.pages_left)
+            if state.job.deadline_ns <= job.deadline_ns:
+                ahead += len(state.pages_left)
+        return AdmissionView(
+            now_ns=now_ns,
+            job=job,
+            page_gpu_ns=self._stats.page_ns,
+            pages_ahead=ahead,
+            pages_queued=queued,
+            workers=sum(w.alive for w in self._workers.values()),
+        )
 
     def on_result(self, result: Result, now_ns: int) -> None:
         worker = self._workers[result.worker]
@@ -332,6 +362,7 @@ class Planner:
                 continue  # its job failed while the batch ran
             task = page.tasks[task_id]
             page.outputs[task_id] = output
+            page.gpu_ns += result.timing.wall_ns / len(result.outputs)
             page.outstanding -= 1
             children = self._workflow.children(task, output, self._new_id)
             self._stats.record_children(task.kind, (c.kind for c in children))
@@ -402,6 +433,7 @@ class Planner:
         page = self._ready_page(page_id)
         state = self._jobs[page.page.job_id]
         state.pages_left.discard(page_id)
+        self._stats.record_page(page.gpu_ns)
         self._emit(
             Ev.PAGE_DONE,
             now_ns,
