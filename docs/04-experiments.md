@@ -23,7 +23,7 @@
 
 | Name | Description |
 |---|---|
-| B0 | All models resident, page by page in arrival order (FIFO), fixed batches |
+| B0 | All models loaded up front and never evicted; tasks in arrival order (FIFO), fixed batches (a batch may span pages). Meant for budgets that hold every model: a model that does not fit beside the others fails the jobs that need it |
 | B2 | LRU residency on demand, FIFO, fixed batches |
 | P | Full planner, one worker (EDF, memory-aware, lookahead, OOM recovery) |
 | P + length | P with length-aware batching (C4) |
@@ -58,7 +58,7 @@
 |---|---|---|---|
 | E1 | RQ1 | B0, B2, P | Budget 16 → 2.5 GiB, mixed trace |
 | E2 | RQ1 | P | Ablation: remove EDF / memory-aware batching / lookahead / OOM recovery one at a time |
-| E3 | RQ2 | P×2 shared, fixed, auto; P×1 | Three mixes, total 8 GiB |
+| E3 | RQ2 | P×1; P×n shared, fixed, auto | Mixed and formula-heavy traces at a load one worker can nearly serve (~0.08–0.1 pages/s): 8 GiB as 1×8 and 2×4; then a worker-count sweep at 12 GiB total (1×12, 2×6, 3×4, 4×3), where the fixed split leaves formula on one worker and auto may give it several |
 | E4 | RQ3 | P, P + length | Formula-heavy and mixed traces |
 | E5 | RQ4 | B2, P, P + admission | Load sweep |
 | E6 | H5 | Industrial, P | Mixed trace, equal budget, load sweep |

@@ -92,3 +92,22 @@ def test_two_long_batch_kinds_leave_a_worker_to_the_head_kinds() -> None:
     v = view({F: 20 * S, T: 10 * S, L: 1 * S, D: 1 * S, R: 1 * S}, long_batch=frozenset({F, T}))
     a = target(v)
     assert any(not k & {F, T} and {L, D} <= k for k in a.values())
+
+
+def workers(n: int) -> dict[WorkerId, frozenset[TaskKind]]:
+    return {WorkerId(f"w{i}"): ALL for i in range(n)}
+
+
+def test_with_three_or_four_workers_a_heavy_formula_load_gets_several() -> None:
+    demand = {F: 60 * S, R: 8 * S, L: 2 * S, D: 2 * S, T: 2 * S}
+    for n in (3, 4):
+        v = view(demand, current=workers(n), fits=workers(n))
+        fixed = FixedSplit().initial(v)
+        assert sum(F in k for k in fixed.values()) == 1  # the fixed split: one decoder worker
+        a = target(v)
+        formula_workers = [w for w, k in a.items() if F in k]
+        assert len(formula_workers) >= 2
+        # some worker still runs the head kinds, away from the long formula batches
+        assert any({L, D} <= k and F not in k for k in a.values())
+        assert all(any(k in kinds for kinds in a.values()) for k in ALL)
+        assert busiest(a, v) < busiest(fixed, v)
