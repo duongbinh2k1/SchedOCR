@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import multiprocessing
 from pathlib import Path
 
 from test_node import run
@@ -33,6 +34,15 @@ def test_worker_and_assembly_processes_run_jobs_end_to_end(tmp_path: Path) -> No
     finally:
         p.close()
     assert len(finished) == 6 and all(len(p.outputs) == 7 for p, _ in finished)
+
+
+def test_assembly_processes_all_start_when_warmed_up() -> None:
+    assembly = ProcessAssembly("ppstructure-fake", processes=3, plugins=("fakes",))
+    try:
+        assembly.warm_up()
+        assert len(multiprocessing.active_children()) >= 3
+    finally:
+        assembly.close()
 
 
 def test_the_work_of_a_dead_worker_process_moves_to_the_other(tmp_path: Path) -> None:

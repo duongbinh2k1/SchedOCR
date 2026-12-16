@@ -133,12 +133,14 @@ class Worker:
             t.task_id: self._workflow.annotate(t, out, self._page(t.page_id))
             for t, out in zip(cmd.tasks, outputs, strict=True)
         }
+        memory = self._runtime.memory_stats()
         return RunDone(
             self.worker_id,
             cmd.model,
             annotated,
             Timing(end - start, end - compute_start, compute_start - start),
-            self._runtime.memory_stats().peak_bytes,
+            memory.peak_bytes,
+            memory.reserved_peak_bytes,
         )
 
     def _adapter(self, model: ModelKey) -> ModelAdapter:

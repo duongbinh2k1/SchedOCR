@@ -420,6 +420,7 @@ def report(
     runs: Annotated[list[Path], typer.Argument(help="Result directories.")],
 ) -> None:
     """Metrics of runs (on-time rate, goodput, latency, memory); writes metrics.json."""
+    from schedocr.bench.memory_check import memory_ok
     from schedocr.bench.metrics import run_metrics
     from schedocr.core.units import MIB
 
@@ -427,17 +428,23 @@ def report(
         f"{'run':32} {'jobs':>4} {'fail':>4} {'rej':>4} {'on time':>7} {'short':>5} {'long':>5} "
         f"{'good/s':>6} "
         f"{'pages/s':>7} {'p50 s':>6} {'p95 s':>6} {'short95':>7} {'OOM':>4} {'loads':>5} "
-        f"{'peak MiB':>8}"
+        f"{'held MiB':>8}"
     )
+    discarded = []
     for run in runs:
+        if memory_ok(run) is False:  # 04-experiments §4.1: discarded, not reported
+            discarded.append(run.name)
+            continue
         m = run_metrics(run)
-        peak = max(m.peak_bytes.values(), default=0) // MIB
+        peak = max(m.reserved_peak_bytes.values(), default=0) // MIB
         typer.echo(
             f"{run.name:32} {m.jobs:4d} {m.jobs_failed:4d} {m.jobs_rejected:4d} "
             f"{m.on_time_rate:7.2f} {m.short_on_time_rate:5.2f} {m.long_on_time_rate:5.2f} "
             f"{m.goodput_pages_s:6.3f} {m.throughput_pages_s:7.3f} {m.page_p50_s:6.1f} "
             f"{m.page_p95_s:6.1f} {m.short_job_p95_s:7.1f} {m.ooms:4d} {m.loads:5d} {peak:8d}"
         )
+    if discarded:
+        typer.echo(f"discarded (failed the memory check, see memory.json): {', '.join(discarded)}")
 
 
 @app.command("fit-length")

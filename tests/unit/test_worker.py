@@ -44,7 +44,7 @@ def test_a_loaded_model_runs_crops_of_its_page_and_reports_timing() -> None:
         TaskId(2): FormulaOutput("x" * 50, 50),
     }
     assert done.timing.wall_ns == done.timing.compute_ns + done.timing.input_ns > 0
-    assert done.peak_bytes == 100
+    assert done.peak_bytes == 100 and done.reserved_peak_bytes == 100
 
 
 def test_an_oom_is_reported_and_the_model_stays_loaded() -> None:

@@ -15,6 +15,7 @@ from pathlib import Path
 
 import zmq
 
+from schedocr.bench.provenance import provenance
 from schedocr.bench.replay import prepare_out, trace_arrivals
 from schedocr.bench.trace import Trace
 from schedocr.cluster.protocol import Assign, Ended, Report, Stop, decode, encode
@@ -47,7 +48,13 @@ def dispatch_trace(
 ) -> None:
     arrivals, refs = trace_arrivals(trace, pages_root)
     prepare_out(out, overwrite)
-    config = {"router": router, "nodes": list(nodes), "bind": bind, "trace": dict(trace.meta)}
+    config = {
+        "router": router,
+        "nodes": list(nodes),
+        "bind": bind,
+        "trace": dict(trace.meta),
+        **provenance(),
+    }
     (out / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
     ctx = zmq.Context()
     sock = ctx.socket(zmq.ROUTER)

@@ -81,10 +81,12 @@ class PaddleRuntime:
     def memory_stats(self) -> MemoryStats:
         used = max(0, self._reader()() - self._baseline)
         self._peak = max(self._peak, used)
-        return MemoryStats(used, self._peak, self._limit)
+        reserved = int(self._module().device.cuda.max_memory_reserved(self._device))
+        return MemoryStats(used, self._peak, self._limit, reserved)
 
     def reset_peak(self) -> None:
         self._peak = 0
+        self._module().device.cuda.reset_max_memory_reserved(self._device)
 
     def release(self) -> None:
         gc.collect()  # a closed predictor frees its memory only once collected

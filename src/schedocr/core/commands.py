@@ -61,7 +61,8 @@ class RunDone:
     model: ModelKey
     outputs: dict[TaskId, TaskOutput]
     timing: Timing
-    peak_bytes: int  # allocator peak during the run
+    peak_bytes: int  # device memory above the worker's baseline, read once after the run
+    reserved_peak_bytes: int = 0  # the allocator's high-water mark during the run
 
 
 @dataclass(frozen=True, slots=True)

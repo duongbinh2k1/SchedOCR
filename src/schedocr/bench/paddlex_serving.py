@@ -15,9 +15,11 @@ import os
 import time
 from pathlib import Path
 
-from schedocr.bench.reference import reference_options
+from schedocr.bench.memory_check import nvml_watch
+from schedocr.bench.provenance import provenance
+from schedocr.bench.reference import ReferenceOptions, reference_options
 from schedocr.bench.replay import prepare_out
-from schedocr.bench.trace import Trace
+from schedocr.bench.trace import Trace, TraceJob
 from schedocr.config.loader import Catalog
 from schedocr.core.events import Ev, Event
 from schedocr.core.jobs import deadline_ns
@@ -51,9 +53,21 @@ def serve_trace(
         "budget_bytes": budget.budget_bytes,
         "allocator_limit_bytes": budget.allocator_limit_bytes,
         "options": {"init": options.init, "predict": options.predict},
+        **provenance(),
     }
     (out / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
     os.environ.update(paddle_env(budget, model_dir.resolve()))
+    with nvml_watch(out, device_index) as watch:
+        _serve(jobs, refs, options, out)
+        import paddle
+
+        reserved = int(paddle.device.cuda.max_memory_reserved(f"gpu:{device_index}"))
+    watch.check(1, budget.budget_bytes, {SYSTEM: reserved})
+
+
+def _serve(
+    jobs: list[TraceJob], refs: dict[str, list[PageRef]], options: ReferenceOptions, out: Path
+) -> None:
     from paddleocr import PPStructureV3
 
     pipeline = PPStructureV3(**options.init)

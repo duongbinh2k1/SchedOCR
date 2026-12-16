@@ -43,3 +43,10 @@ def test_percentile_is_nearest_rank() -> None:
     assert percentile([3, 1, 2, 4], 50) == 2
     assert percentile([3, 1, 2, 4], 95) == 4
     assert math.isnan(percentile([], 50))
+
+
+def test_provenance_names_the_commit_and_command() -> None:
+    from schedocr.bench.provenance import provenance
+
+    p = provenance()
+    assert p["commit"] and len(p["commit"]) == 40 and isinstance(p["argv"], list)
