@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
 from dataclasses import replace
 
 import zmq
 
-from schedocr.cluster.protocol import Ack, Assign, Ended, Report, Stop, decode, encode
+from schedocr.cluster.protocol import Ack, Assign, Ended, Message, Report, Stop, decode, encode
 from schedocr.core.ids import JobId, PageId
 from schedocr.core.jobs import Job
 from schedocr.core.report import NodeReport
@@ -15,6 +16,7 @@ from schedocr.node.render import PageRef
 
 REPORT_EVERY_NS = 1_000_000_000
 POLL_MS = 50  # longest delay between a job's routing and its arrival at the node
+SEND_QUEUE = 50
 
 
 class DispatcherLink:
@@ -35,6 +37,9 @@ class DispatcherLink:
         self._sock = self._ctx.socket(zmq.DEALER)
         self._sock.setsockopt(zmq.IDENTITY, node.encode())
         self._sock.setsockopt(zmq.LINGER, 1000)
+        # while the dispatcher is down, at most this many messages wait for it; later ones are
+        # dropped (endings are sent again until acknowledged, reports every second)
+        self._sock.setsockopt(zmq.SNDHWM, SEND_QUEUE)
         self._sock.connect(address)
 
     @property
@@ -62,9 +67,9 @@ class DispatcherLink:
             elif isinstance(message, Stop):
                 self._stopped = True
         if now_ns >= self._next_report:
-            self._sock.send(encode(Report(report())))
+            self._send(Report(report()))
             for job, (how, at) in self._unacked.items():
-                self._sock.send(encode(Ended(job, how, now_ns - at)))
+                self._send(Ended(job, how, now_ns - at))
             self._next_report = now_ns + self._report_every_ns
         return jobs
 
@@ -74,7 +79,12 @@ class DispatcherLink:
     def ended(self, job_id: JobId, how: str, now_ns: int) -> None:
         self._held.discard(str(job_id))
         self._unacked[str(job_id)] = (how, now_ns)
-        self._sock.send(encode(Ended(str(job_id), how)))
+        self._send(Ended(str(job_id), how))
+
+    def _send(self, message: Message) -> None:
+        """Without blocking: the node's loop must go on while the dispatcher is down."""
+        with contextlib.suppress(zmq.Again):
+            self._sock.send(encode(message), zmq.NOBLOCK)
 
     def close(self) -> None:
         self._sock.close()

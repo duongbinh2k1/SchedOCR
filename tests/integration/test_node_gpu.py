@@ -51,7 +51,7 @@ def test_the_node_turns_real_pages_into_markdown_on_a_4_gib_worker(tmp_path: Pat
         profiles,
         catalog.use,
         [WorkerSpec(w, BUDGET)],
-        make_policies(profiles, **BASELINES["B2"]),
+        make_policies(profiles, **BASELINES["B1"]),
     )
     budget = BudgetSplit(BUDGET, profiles.context_bytes)
     pool = ProcessPool([WorkerConfig(w, "", CATALOG, budget, model_dir=model_dir().resolve())])

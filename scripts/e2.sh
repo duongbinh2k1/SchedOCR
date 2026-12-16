@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
-# E2 (docs/04-experiments.md): P with one mechanism reverted at a time.
-# Usage: scripts/e2.sh trace budget-gib
-set -euo pipefail
-trace=$1
-budget=$2
-export LD_LIBRARY_PATH=/usr/lib/wsl/lib
-name=$(basename "$trace" .jsonl)
-for cell in "full -" "no_edf order=fifo" "no_memory batch=fixed" "no_lookahead residency=lru" \
-  "no_recover oom=basic"; do
-  set -- $cell
-  out=results/runs/e2_${name}_$1_${budget}g
-  args=()
-  [ "$2" = - ] || args=(--set "$2")
-  .venv/bin/python -m schedocr.cli replay "$trace" --out "$out" --baseline P \
-    --budget-gib "$budget" "${args[@]}" --overwrite >"$out.log" 2>&1 || echo "$out: FAILED"
-  echo "$out: $(tail -1 "$out.log")"
+# E2 (RQ1): P with one mechanism reverted at a time, one worker, mixed trace.
+# Usage: scripts/e2.sh capacity [budget-gib]   (default 4; capacity from e0)
+source "$(dirname "$0")/lib.sh"
+budget=${2:-4}
+load=$(times "$1" 0.8)
+trace=$(make_trace "e2_mixed_l$(tag "$load")" mixed "$load" 12)
+cells=("full -" "no_edf order=fifo" "no_memory batch=fixed" "no_lookahead residency=lru"
+  "no_recover oom=basic")
+for r in $(seq 1 "$REPEATS"); do
+  for cell in "${cells[@]}"; do
+    set -- $cell
+    extra=()
+    [ "$2" = - ] || extra=(--set "$2")
+    run e2 "$1_${budget}g" "$r" "${SCHEDOCR[@]}" replay "$trace" --baseline P \
+      --budget-gib "$budget" "${extra[@]}"
+  done
 done
+report e2

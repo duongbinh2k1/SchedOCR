@@ -12,11 +12,11 @@ Running experiments:
 
 ```bash
 schedocr trace results/traces/mixed_l025.jsonl --jobs 30 --pages-per-s 0.25 --mix mixed
-schedocr replay results/traces/mixed_l025.jsonl --out results/runs/mixed_b2_4g --baseline B2 --budget-gib 4
+schedocr replay results/traces/mixed_l025.jsonl --out results/runs/mixed_b2_4g --baseline B1 --budget-gib 4
 schedocr report results/runs/mixed_b2_4g results/runs/mixed_p_4g
 ```
 
-A trace is JSON lines (a `meta` header, then one job per line with its arrival time and pages, paths relative to `--pages-root`). `--each-page-once [--limit N]` makes the quality-run trace. A result directory holds one run: `config.json` (resolved configuration and trace header), `events.jsonl`, `pages/*.md` (named after the source image, for scoring) and `documents.jsonl` (blocks per page); `replay` refuses a directory that already holds a run unless `--overwrite`. `--baseline` sets every policy switch (`B0`, `B2`, `P`, `P+admission`); `--set switch=value` overrides one (e.g. `--set order=fifo` for an ablation, `--set placement=fixed`). `report` computes the metrics of 04-experiments §4.5 from the event log and writes `metrics.json`.
+A trace is JSON lines (a `meta` header, then one job per line with its arrival time and pages, paths relative to `--pages-root`). `--each-page-once [--limit N]` makes the quality-run trace. A result directory holds one run: `config.json` (resolved configuration and trace header), `events.jsonl`, `pages/*.md` (named after the source image, for scoring) and `documents.jsonl` (blocks per page); `replay` refuses a directory that already holds a run unless `--overwrite`. `--baseline` sets every policy switch (`B0`, `B1`, `P`, `P+admission`); `--set switch=value` overrides one (e.g. `--set order=fifo` for an ablation, `--set placement=fixed`). `report` computes the metrics of 04-experiments §4.5 from the event log and writes `metrics.json`.
 
 ## 7.2. WSL2 limits
 
@@ -31,7 +31,7 @@ A trace is JSON lines (a `meta` header, then one job per line with its arrival t
 - Same Paddle versions; profiles must be re-measured per GPU model.
 - Keep machine type, driver and CUDA versions in every result directory.
 
-For development, nodes are emulated on one machine: `scripts/e8_local.sh TRACE OUT ROUTER N BUDGET [KILL_AFTER_S]` starts `schedocr dispatch` and N `schedocr node` processes with one worker each on the local GPU; with `KILL_AFTER_S`, the last node is killed that long after the trace starts (the failure demo). `schedocr report OUT` gives the end-to-end metrics; `OUT/n1`, `OUT/n2`, … hold each node's run.
+On one machine, nodes are emulated: `scripts/e8.sh` starts `schedocr dispatch` and N `schedocr node` processes with one worker each on the local GPU, and for the failure demo kills one node a minute into the trace. On real machines the same two commands run: `schedocr node --name n1 --dispatcher tcp://HOST:5600 --out …` on each GPU machine (with the code, models and dataset at the same paths), `schedocr dispatch TRACE --nodes n1,n2 --bind tcp://0.0.0.0:5600 --out …` on one, the port reachable from the nodes (an SSH tunnel for rented GPUs). `schedocr report OUT` gives the end-to-end metrics; `OUT/n1`, `OUT/n2`, … hold each node's run.
 
 ## 7.4. Evaluation environment
 

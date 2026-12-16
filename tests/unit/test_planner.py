@@ -33,7 +33,7 @@ USE = {k: ModelKey(k, "m") for k in TaskKind}
 PROFILES = ProfileSet("test", 50, [profile(k, "m", max_batch=4) for k in TaskKind])
 
 
-def planner(baseline: str = "B2", budget: int = 1000, workers: int = 1) -> Planner:
+def planner(baseline: str = "B1", budget: int = 1000, workers: int = 1) -> Planner:
     switches = BASELINES[baseline]
     policies = make_policies(PROFILES, **switches)
     specs = [WorkerSpec(WorkerId(f"w{i}"), budget) for i in range(workers)]
@@ -137,7 +137,7 @@ def test_b0_loads_every_model_first_and_never_evicts() -> None:
 
 
 def test_lru_evicts_to_make_room_in_a_small_budget() -> None:
-    p = planner("B2", budget=50 + 250)  # context + room for two models of 100 B
+    p = planner("B1", budget=50 + 250)  # context + room for two models of 100 B
     p.submit(job("a", pages=2), 0)
     pages: list[PageOutputs] = []
     sent = drive(p, on_ready=pages.extend)
@@ -256,7 +256,7 @@ def test_only_ready_pages_can_be_extended_or_completed() -> None:
 def test_memory_accounting_uses_profiled_weights_not_the_reported_ones() -> None:
     # a worker that reports 0 bytes per load (a reading taken too early) must not make the
     # planner believe every model fits: with room for two models, it still evicts
-    p = planner("B2", budget=50 + 250)
+    p = planner("B1", budget=50 + 250)
     p.submit(job("a", pages=2), 0)
     sent: list[Command] = []
     now = 0
@@ -432,7 +432,7 @@ def test_a_task_that_crashes_a_worker_twice_fails_its_job_only() -> None:
 
 
 def test_a_restarted_worker_takes_back_its_kinds() -> None:
-    switches = {**BASELINES["B2"], "placement": "fixed"}
+    switches = {**BASELINES["B1"], "placement": "fixed"}
     specs = [WorkerSpec(WorkerId(f"w{i}"), 1000) for i in range(2)]
     policies = make_policies(DECODER_PROFILES, **switches)
     p = Planner(PPStructureV3(), DECODER_PROFILES, USE, specs, policies)

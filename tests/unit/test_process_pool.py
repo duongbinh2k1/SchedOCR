@@ -5,6 +5,7 @@ from __future__ import annotations
 import multiprocessing
 from pathlib import Path
 
+import pytest
 from test_node import run
 
 import fakes
@@ -34,6 +35,34 @@ def test_worker_and_assembly_processes_run_jobs_end_to_end(tmp_path: Path) -> No
     finally:
         p.close()
     assert len(finished) == 6 and all(len(p.outputs) == 7 for p, _ in finished)
+
+
+def test_warm_up_waits_for_a_slow_assembly_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SCHEDOCR_TEST_SLOW_FLAG", str(tmp_path / "slow"))
+    assembly = ProcessAssembly("ppstructure-fake", processes=2, plugins=("fakes", "slow_first"))
+    try:
+        assembly.warm_up()  # one process starts 3 s after the other
+    finally:
+        assembly.close()
+
+
+def test_a_worker_that_cannot_be_restarted_is_stopped_and_closing_does_not_hang(
+    tmp_path: Path,
+) -> None:
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    p = pool(catalog, ["w0", "w1"])
+    try:
+        # w0 dies; its replacement cannot start
+        p._configs[WorkerId("w0")] = WorkerConfig(
+            WorkerId("w0"), "", catalog, None, runtime="no-such-runtime"
+        )
+        p._procs[WorkerId("w0")].kill()
+        assert not p.restart(WorkerId("w0"))
+        assert not p._procs[WorkerId("w0")].is_alive()
+    finally:
+        p.close()  # returns, with w1 stopped cleanly
 
 
 def test_assembly_processes_all_start_when_warmed_up() -> None:

@@ -6,7 +6,7 @@ Eight months from mid-December 2026. Months 1–4 deliver a complete thesis on t
 
 | Month | Work | Gate (must hold to move on) |
 |---|---|---|
-| 1 | Skeleton: package layout, config, event log, worker process with budget enforcement, profiling tool, single-worker planner with FIFO + fixed batches (B0, B2) | B0 parses OmniDocBench pages with reference quality; `check-budget` passes |
+| 1 | Skeleton: package layout, config, event log, worker process with budget enforcement, profiling tool, single-worker planner with FIFO + fixed batches (B0, B1) | B0 parses OmniDocBench pages with reference quality; `check-budget` passes |
 | 2 | EDF, memory-aware batching, lookahead residency, OOM recovery, multi-worker with automatic placement; trace replay and metrics | E1 and E3 run end to end with repeats; no failed jobs at 4 GiB |
 | 3 | Output-length prediction and length-aware batching; admission control; load sweep tooling; a second adapter or runtime for E9 | E4, E5, E9 run end to end |
 | 4 | Industrial baseline; all single-node experiments with repeats; quality run; figures | All single-node results final; draft of the thesis chapters on the single node |
@@ -34,7 +34,7 @@ If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything
 - [x] Worker process loop (with the transport)
 - [x] `check-budget` and `env-check` (allocator refuses at its limit; worker stays within budget)
 - [x] Profiling tool: batch × input-size sweep → profile YAML (`schedocr profile`)
-- [x] Planner skeleton: job/page/task state, page DAG, FIFO order, fixed batches, `all` / `lru` residency (B0, B2), multi-worker ready, dead-worker requeue
+- [x] Planner skeleton: job/page/task state, page DAG, FIFO order, fixed batches, `all` / `lru` residency (B0, B1), multi-worker ready, dead-worker requeue
 - [x] Node loop and ZeroMQ transport (GPU test: 3 OmniDocBench pages end to end on a 4 GiB worker; dead workers detected, work requeued)
 - [x] Render and assembly pools (PDF and images; PaddleX assembly in CPU processes, extra recognitions scheduled as page tasks; GPU test: 5 pages to Markdown)
 - [x] Trace generator and replay CLI (`schedocr trace`, `schedocr replay`; workers warm up before the run clock starts)
@@ -47,8 +47,8 @@ If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything
 - [x] Memory-aware batching: similar mates from a window, activation estimate within the free budget
 - [x] Lookahead residency (next use from queues and learned kind edges)
 - [x] OOM recovery: cap with ceiling, learned activation scale, input floors, one retry at full room
-- [x] E1 first pass: B0, B2, P across budgets on a mixed trace (on time at 4 GiB: B2 0.35, P 0.70; at 3 GiB: B2 fails every job, P 0.45; device memory slightly over budget, so re-run under D-14)
-- [ ] E1 under D-14, then repeats
+- [x] Experiment scripts `e0.sh`–`e8.sh` on `lib.sh` (04-experiments §4.7)
+- [ ] E0, then E1 with 3 repeats
 - [x] Multi-worker placement: shared, fixed split, automatic (C3)
 - [x] Admission control: `late` and `horizon` variants (C5)
 - [x] Output-length prediction: hints, model, fitting, length-aware batching (C4)

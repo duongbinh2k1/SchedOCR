@@ -101,6 +101,7 @@ class ProcessPool:
         for worker in self._configs:
             failure = self._ready(worker)
             if failure is not None:
+                self._discard(worker)
                 self.close()
                 raise RuntimeError(f"{worker} did not start: {failure}")
 
@@ -157,9 +158,19 @@ class ProcessPool:
         failure = self._ready(worker)
         if failure is not None:
             log.error("%s could not be restarted: %s", worker, failure)
-            self._forget(worker)
+            self._discard(worker)
             return False
         return True
+
+    def _discard(self, worker: WorkerId) -> None:
+        """A worker that failed to start: gone for good, its process stopped (it may hold
+        device memory) and its socket closed."""
+        self._forget(worker)
+        proc = self._procs[worker]
+        if proc.is_alive():
+            proc.terminate()
+        proc.join(timeout=5)
+        self._socks[worker].close()
 
     @property
     def workers(self) -> Sequence[WorkerId]:
@@ -191,9 +202,14 @@ class ProcessPool:
 
     def close(self) -> None:
         for worker, sock in list(self._socks.items()):
-            if worker in self._busy or not self._procs[worker].is_alive():
+            if sock.closed or worker in self._busy or not self._procs[worker].is_alive():
                 continue
-            sock.send(encode(Stop()))
+            try:
+                # never block here: a worker that never connected, or a socket mid-exchange,
+                # is simply terminated below
+                sock.send(encode(Stop()), zmq.NOBLOCK)
+            except zmq.ZMQError:
+                continue
             if sock.poll(STOP_TIMEOUT_MS):
                 sock.recv()
         for proc in self._procs.values():

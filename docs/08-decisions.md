@@ -75,9 +75,9 @@ Each entry: context, decision, consequences. Newest last.
 
 ### D-14 · 2026-12-16 · Headroom for memory that grows outside the allocator
 
-- **Context:** in E1, the device memory a worker used went over its budget when the allocator was full: up to 4120 MiB at 4 GiB and 3173 MiB at 3 GiB (4587 of 4648 batches of B2 at 4 GiB). The idle context, re-measured after every model had run once, is still 203 MiB, so the excess appears only while running and grows over a run (kernels loaded lazily per shape, library workspaces).
+- **Context:** in E1, the device memory a worker used went over its budget when the allocator was full: up to 4120 MiB at 4 GiB and 3173 MiB at 3 GiB (4587 of 4648 batches of B1 at 4 GiB). The idle context, re-measured after every model had run once, is still 203 MiB, so the excess appears only while running and grows over a run (kernels loaded lazily per shape, library workspaces).
 - **Decision:** the part of a budget outside the allocator is the measured idle context plus 64 MiB (`RUN_GROWTH_BYTES`); the planner's accounting uses the same amount. Profiling now measures the context after every model has run, and collects inputs level by level (the det-after-layout workflow had left text recognition without inputs).
-- **Consequences:** a P run at 3 GiB peaks at 3033 MiB. E1 runs before this decision used 0.5–1.3 % more device memory than their budget; E1 is re-run under D-14.
+- **Consequences:** without the headroom, runs used 0.5–1.3 % more device memory than their budget; with it, a check run of P at 3 GiB peaked at 3033 MiB. Every reported run comes after this decision.
 
 ## Open
 

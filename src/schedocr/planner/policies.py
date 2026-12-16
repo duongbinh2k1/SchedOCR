@@ -94,7 +94,7 @@ class OomHandling(Protocol):
 
 @dataclass(slots=True)
 class BasicOom:
-    """The skeleton's handling (B0, B2): halve the batch for the rest of the run; an input
+    """The skeleton's handling (B0, B1): halve the batch for the rest of the run; an input
     that fails alone fails its job."""
 
     caps: dict[ModelKey, int] = field(default_factory=dict)
@@ -198,7 +198,7 @@ def _limit(profile: ModelProfile, cap: int | None) -> int:
 
 @dataclass(frozen=True, slots=True)
 class FixedBatch:
-    """The profile's batch size in queue order, whatever the free memory (B0, B2)."""
+    """The profile's batch size in queue order, whatever the free memory (B0, B1)."""
 
     profiles: ProfileSet
 
@@ -292,7 +292,7 @@ class AllResident:
 
 
 class Lru:
-    """Load on demand; evict the least recently used model (B2)."""
+    """Load on demand; evict the least recently used model (B1)."""
 
     def preload(self, worker: WorkerState, models: Mapping[ModelKey, int]) -> list[ModelKey]:
         return []
@@ -371,7 +371,7 @@ _FULL = {
 }
 BASELINES: dict[str, dict[str, str]] = {
     "B0": {**_SIMPLE, "residency": "all"},
-    "B2": _SIMPLE,
+    "B1": _SIMPLE,
     "P": _FULL,
     "P+admission": {**_FULL, "admission": "late"},
     "P+length": {**_FULL, "batch": "length"},
