@@ -61,8 +61,18 @@ Each entry: context, decision, consequences. Newest last.
 - **Decision:** OmniDocBench v1.6 scored with the official evaluation at commit `3b9b0bb6c778fff2a28c9123e2616443f1888296`, out of process: `.venv-eval` without CDM, the official Docker image with the pinned source mounted over it for CDM (`bench/quality.py`). The reference is `PPStructureV3` with the catalog's models and text-detection limit, the stages SchedOCR does not schedule switched off (`bench/reference.py`). A system matches the reference when Overall is within 1 point and no headline metric is clearly worse.
 - **Consequences:** first check, 100 random pages (`schedocr trace --each-page-once --limit 100 --seed 0`): reference Overall 77.93 (text ED 0.0848, CDM 96.85, TEDS 45.42), B0 at 8 GiB 78.14 (0.0840, 96.85, 45.97); reading-order ED 0.2577 vs 0.2569. The venv and Docker runtimes give identical non-CDM scores. Getting there needed the reference's exact inputs (formula painting, truncated crops).
 
+### D-12 · 2026-12-16 · Industrial baseline: PaddleX serving behaviour
+
+- **Context:** E6 needs an industrial serving system with the same models, GPU and budget. Triton with per-model dynamic batching would need PP-StructureV3 rebuilt as a Triton ensemble (layout, then per-region models, then assembly), a project of its own. PaddleX's serving wraps one pipeline instance and answers one request at a time.
+- **Decision:** the baseline is PaddleX serving behaviour, replayed in process (`bench/paddlex_serving.py`, `schedocr paddlex-serving`): one `PPStructureV3` with the reference's options, the same VRAM budget as a worker (the Paddle allocator limit from `BudgetSplit`), warmed up on one page before the clock starts, jobs first come first served, pages one after another. It writes the same events and Markdown as a replay.
+- **Consequences:** no HTTP or image encoding costs, which favours the baseline. It shows what the pipeline alone does under load; Triton stays possible later if time allows.
+
+### D-13 · 2026-12-16 · Output-length model: log-linear on ink hints
+
+- **Context:** §3.8 planned gradient-boosted quantile trees on region features.
+- **Decision:** log-linear least squares on log width, log height and `log1p` of hints computed in the worker (connected ink components, inked share), fitted from logged runs (`schedocr fit-length`) and stored in the profile.
+- **Consequences:** offline on 2066 OmniDocBench formulas (LaTeX length as the target), held-out rank correlation 0.90 against 0.79 for area alone; in P's batch window, the sum of the longest output per batch drops from 43753 (closest area) to 37442 (oracle 31381, FIFO 57068). Trees stay an option if real runs show a gap.
+
 ## Open
 
-- Industrial baseline: Triton (Paddle backend) or PaddleX serving – decide in month 4 after a feasibility check.
 - Job intake: in-process replay for single-node experiments; HTTP added with the dispatcher in phase 2.
-- Output-length predictor model and features – decide in month 3 from a quick offline study.
