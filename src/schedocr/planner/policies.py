@@ -13,6 +13,7 @@ from schedocr.core.ids import TaskId
 from schedocr.core.jobs import Job, Page, Task
 from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ModelProfile, ProfileSet
+from schedocr.planner.placement import PLACEMENTS, Placement
 from schedocr.planner.state import OrderKey, WorkerState
 
 T = TypeVar("T")
@@ -318,6 +319,7 @@ class Policies:
     batching: Batching
     residency: Residency
     oom: OomHandling
+    placement: Placement
 
 
 ORDERINGS: dict[str, Callable[[ProfileSet], Ordering]] = {
@@ -337,23 +339,48 @@ OOMS: dict[str, Callable[[ProfileSet], OomHandling]] = {
     "basic": lambda _: BasicOom(),
     "recover": RecoverOom,
 }
-SWITCHES = ("order", "batch", "residency", "oom")
+SWITCHES = ("order", "batch", "residency", "oom", "placement")
 # Named combinations (04-experiments §4.3).
 BASELINES: dict[str, dict[str, str]] = {
-    "B0": {"order": "fifo", "batch": "fixed", "residency": "all", "oom": "basic"},
-    "B2": {"order": "fifo", "batch": "fixed", "residency": "lru", "oom": "basic"},
-    "P": {"order": "edf", "batch": "memory", "residency": "lookahead", "oom": "recover"},
+    "B0": {
+        "order": "fifo",
+        "batch": "fixed",
+        "residency": "all",
+        "oom": "basic",
+        "placement": "shared",
+    },
+    "B2": {
+        "order": "fifo",
+        "batch": "fixed",
+        "residency": "lru",
+        "oom": "basic",
+        "placement": "shared",
+    },
+    "P": {
+        "order": "edf",
+        "batch": "memory",
+        "residency": "lookahead",
+        "oom": "recover",
+        "placement": "auto",
+    },
 }
 
 
 def make_policies(
-    profiles: ProfileSet, order: str, batch: str, residency: str, oom: str = "basic"
+    profiles: ProfileSet,
+    order: str,
+    batch: str,
+    residency: str,
+    oom: str = "basic",
+    placement: str = "shared",
 ) -> Policies:
+    """Fresh policies for one run (some learn while it runs)."""
     return Policies(
         _pick(ORDERINGS, order, "order")(profiles),
         _pick(BATCHINGS, batch, "batch")(profiles),
         _pick(RESIDENCIES, residency, "residency")(profiles),
         _pick(OOMS, oom, "oom")(profiles),
+        _pick(PLACEMENTS, placement, "placement")(),
     )
 
 

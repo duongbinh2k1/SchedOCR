@@ -37,6 +37,7 @@ MASK_ATTR = "mask"
 class PPStructureV3:
     name = "ppstructure-v3"
     kinds = frozenset(TaskKind)
+    head_kinds = frozenset({TaskKind.LAYOUT, TaskKind.TEXT_DET})
 
     def __init__(
         self,

@@ -45,6 +45,7 @@ class RunConfig:
     batch: str = "fixed"
     residency: str = "lru"
     oom: str = "basic"
+    placement: str = "shared"
     assembly_processes: int = 2
     device_index: int = 0
     model_dir: Path = Path("models")
@@ -68,7 +69,7 @@ def replay(trace: Trace, cfg: RunConfig) -> None:
         profiles,
         catalog.use,
         [WorkerSpec(w, cfg.budget_bytes) for w in worker_ids],
-        make_policies(profiles, cfg.order, cfg.batch, cfg.residency, cfg.oom),
+        make_policies(profiles, cfg.order, cfg.batch, cfg.residency, cfg.oom, cfg.placement),
     )
     arrivals, refs = _arrivals(trace, cfg.pages_root)
 

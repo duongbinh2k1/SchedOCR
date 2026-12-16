@@ -159,6 +159,7 @@ def replay(
     batch: Annotated[str | None, typer.Option(help="Overrides the baseline.")] = None,
     residency: Annotated[str | None, typer.Option(help="Overrides the baseline.")] = None,
     oom: Annotated[str | None, typer.Option(help="Overrides the baseline.")] = None,
+    placement: Annotated[str | None, typer.Option(help="Overrides the baseline.")] = None,
     pages_root: Path = DATASET / "images",
     catalog: Path = Path("configs/models.yaml"),
     profile: Path = Path("configs/profiles/rtx5060ti_20261216.yaml"),
@@ -181,7 +182,13 @@ def replay(
     if name not in BASELINES:
         raise typer.BadParameter(f"unknown baseline {name} (known: {', '.join(BASELINES)})")
     switches = dict(BASELINES[name])
-    overrides = {"order": order, "batch": batch, "residency": residency, "oom": oom}
+    overrides = {
+        "order": order,
+        "batch": batch,
+        "residency": residency,
+        "oom": oom,
+        "placement": placement,
+    }
     for switch, value in overrides.items():
         if value is not None:
             switches[switch] = value
@@ -196,6 +203,7 @@ def replay(
         batch=switches["batch"],
         residency=switches["residency"],
         oom=switches["oom"],
+        placement=switches["placement"],
         assembly_processes=assembly_processes,
         device_index=device,
         run_id=out.name,

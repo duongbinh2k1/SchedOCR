@@ -100,11 +100,12 @@ Memory comes from NVML (Paddle's counters miss predictor memory); readings settl
 With `N ≥ 2` workers on one GPU, each worker gets budget `B/N` and a set of kinds.
 
 - Demand per kind = (ready tasks + tasks expected from unfinished parents × fan-out) × GPU time per task (moving average of finished batches).
-- Kinds are assigned heaviest first to the least-loaded worker (LPT); a kind heavier than a fair share runs on several workers.
-- **Long-batch isolation:** a long-batch kind (average batch > 0.6 s; before its first batch, any kind whose adapter declares `autoregressive`) never shares a worker with a head kind. This is what decides deadlines: otherwise every page's first stages wait behind multi-second batches.
+- Kinds are assigned heaviest first to the least-loaded worker (LPT); a kind heavier than a fair share runs on several workers (one per fair share).
+- **Long-batch isolation:** a long-batch kind (average batch > 0.6 s; before its first batch, any kind whose adapter declares `autoregressive`) never shares a worker with a head kind (declared by the workflow: `Workflow.head_kinds`, layout and text detection for PP-StructureV3). A long-batch kind goes first to workers that already run long batches and never takes the last worker free of them. This is what decides deadlines: otherwise every page's first stages wait behind multi-second batches.
 - **Start-up:** all workers run all kinds until every kind has been measured, unless a long-batch kind has work, which triggers placement at once.
 - **Stability:** at most one kind changes per 5 s, only if the busiest worker's demand drops by ≥ 20%; a redundant copy is removed if the busiest worker stays within 10%; a kind that changed is left alone for 30 s.
-- Every change is a `placement` event.
+- Every change is a `placement` event (the initial placement too). A worker evicts the models of kinds it no longer runs before anything else.
+- Implementation: `planner/placement.py` (`shared`, `fixed`, `auto` behind the `placement` switch); the planner builds a `PlacementView` each step (current kinds, head / long-batch / measured kinds, demand, which models fit which worker) from `planner/stats.py` (moving averages of batch and per-task time, fan-out per kind pair). `fixed` puts the kinds whose adapters are autoregressive (formula, table) on the first worker and the rest on the others.
 
 ## 3.11. Worker
 
