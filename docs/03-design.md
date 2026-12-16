@@ -32,7 +32,19 @@ Per model, linear in the batch:
 - activations: `act_base + act_per_item × n + act_per_px × padded_px`;
 - run time: `run_base + run_per_item × n + run_per_px × padded_px + run_per_out × max_out`.
 
-`padded_px` follows the model's resize rule (e.g. text lines to height 48, padded to the widest line in the batch). `max_out` is the longest output in the batch (tokens), which dominates autoregressive models. Coefficients come from a profiling run (sweep of batch sizes and input sizes, peak memory from Paddle's allocator stats), then calibrated on real runs. Profiles are versioned YAML files; a run records which one it used.
+`padded_px` follows the model's resize rule (e.g. text lines to height 48, padded to the widest line in the batch). `max_out` is the longest output in the batch (tokens), which dominates autoregressive models. Coefficients come from a profiling run, then calibrated on real runs. Profiles are versioned YAML files; a run records which one it used.
+
+**Profiling tool** (`schedocr profile`, `profiling/`). One worker on a fresh runtime, on the worker's own code path:
+
+1. *Inputs*: real pages in a random order (fixed seed), taken 10 at a time until at least 30 are read and every kind has at least 24 inputs (tables are rare); the root models run on them and the workflow's children give the crops and lines each later kind receives in production.
+2. *Load cost*: load/evict cycles; weights = settled device memory after the load minus before.
+3. *Run cost*: about 18 batches spread over the batch sizes up to the adapter's `max_batch`, each of similar-size inputs, taken across the size range; each shape once to warm up, then repeated. Time is the worker's compute time; activation = settled device memory right after the run minus before it (the allocator keeps what the run reserved until released, so no sampling during the run is needed). Batches that hit OOM are recorded and left out of the fit.
+4. *Fit*: non-negative least squares on relative error (weights 1/cost: costs span orders of magnitude, and plain squared error lets the largest batch decide the fit) over `base, per_item, per_px` (+ `per_out` when `spec.autoregressive`), exhaustive over term subsets; reported with the median relative error (R² misleads when a cost barely varies, e.g. detection on pages resized to one size). The profile's `max_batch` is the largest size that still raises throughput by ≥ 5 % *according to the fitted cost* for a typical input: raw samples differ in inputs, and a batch's longest output grows with its size, which would hide the gain of batching a decoder.
+5. *Context*: device memory the worker holds with no model loaded after it has run models (CUDA context, kernels).
+
+The raw samples are written next to the profile (`<profile>.samples.jsonl`), so a profile can be inspected or refitted without the GPU.
+
+Memory comes from NVML (Paddle's counters miss predictor memory); readings settle 0.5 s because NVML lags on WSL2. Profiling runs under a 12 GiB allocator limit, so an oversized batch fails with OOM instead of spilling to system memory.
 
 ## 3.4. Ordering: EDF
 
@@ -155,7 +167,7 @@ class Workflow(Protocol):
 
 The planner calls the workflow to expand tasks and never encodes the pipeline itself; task expansion is pure, `input_image` runs in the worker (OpenCV). Assembling a page into Markdown/JSON is a separate CPU step per workflow, written with the node. One implementation at first: PP-StructureV3.
 
-**Registry and config.** Adapters, runtimes and workflows register under a name; `configs/models.yaml` maps each kind to an adapter name, a runtime and options. Discovery is a plain registry at first; loading plugins from installed packages (entry points) can be added inside the registry alone.
+**Registry and config.** Adapters, runtimes and workflows register under a name; `configs/models.yaml` maps each kind to an adapter name, a runtime and options. Discovery is a plain registry: `plugins.load_builtin()` imports the built-in plugin modules once per entry point (importing them loads no framework; adapters import theirs on `load`). Loading plugins from installed packages (entry points) can be added there alone.
 
 **Admission of a new model.** A model can be used only when:
 

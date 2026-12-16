@@ -113,6 +113,7 @@ src/schedocr/
   profiling/   profiling tool: sweeps → profile YAML
   bench/       traces, replay, metrics from event logs, OmniDocBench scoring
   eventlog.py  JSONL event log writer and reader (event names live in core)
+  plugins.py   the built-in plugin modules, imported once by entry points
   cli.py       command-line entry points
 tests/
   unit/        pure modules, fake clock and profiles

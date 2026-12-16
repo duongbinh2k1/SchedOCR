@@ -42,3 +42,15 @@ def test_pure_packages_import_nothing_impure(package: str) -> None:
                 if sub not in ALLOWED_INTERNAL[package]:
                     bad.append(f"{path.relative_to(SRC)}: {name}")
     assert not bad, "forbidden imports:\n" + "\n".join(bad)
+
+
+def test_loading_the_builtin_plugins_imports_no_framework() -> None:
+    import subprocess
+    import sys
+
+    code = (
+        "import sys; from schedocr.plugins import load_builtin; load_builtin(); "
+        "print(sorted(m for m in ('paddle', 'paddleocr', 'paddlex', 'cv2') if m in sys.modules))"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "[]"

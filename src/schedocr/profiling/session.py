@@ -1,0 +1,99 @@
+"""A profiling session: one worker on a fresh runtime measures every model the catalog
+uses, on inputs taken from real pages, and the result is saved as a profile."""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from schedocr.config.loader import load_catalog, save_profiles
+from schedocr.core.ids import WorkerId
+from schedocr.core.kinds import TaskKind
+from schedocr.core.profile import ModelProfile, ProfileSet
+from schedocr.core.units import GIB, MIB
+from schedocr.profiling.build import ModelReport, profile_model
+from schedocr.profiling.inputs import collect_tasks, page_paths
+from schedocr.profiling.measure import Profiler
+from schedocr.runtime.budget import BudgetSplit
+from schedocr.worker.worker import Worker
+from schedocr.workflow.base import workflows
+
+log = logging.getLogger(__name__)
+
+# Measured under an allocator limit, so an input too large fails with OOM instead of spilling
+# into system memory; the context estimate only has to be generous.
+PROFILE_BUDGET_BYTES = 12 * GIB
+CONTEXT_ESTIMATE_BYTES = 300 * MIB
+# Per kind: enough inputs for the largest batch sizes without sweeping every crop.
+MAX_TASKS_PER_KIND = 400
+
+
+@dataclass(frozen=True, slots=True)
+class SessionConfig:
+    catalog: Path
+    pages: Path
+    out: Path
+    gpu: str
+    min_pages: int = 30
+    min_per_kind: int = 24
+    seed: int = 0
+    device_index: int = 0
+    model_dir: Path = Path("models")
+    kinds: tuple[TaskKind, ...] = ()  # empty: every kind the workflow has
+
+
+def run_session(cfg: SessionConfig) -> list[ModelReport]:
+    """Must run in a fresh process: the runtime is configured before Paddle is imported."""
+    from schedocr.plugins import load_builtin
+    from schedocr.runtime.paddle import PaddleRuntime
+
+    load_builtin()
+
+    catalog = load_catalog(cfg.catalog)
+    workflow = workflows.get(catalog.workflow)()
+    runtime = PaddleRuntime(cfg.device_index, cfg.model_dir.resolve())
+    runtime.configure(BudgetSplit(PROFILE_BUDGET_BYTES, CONTEXT_ESTIMATE_BYTES))
+    worker = Worker(WorkerId("profiler"), runtime, catalog.models, workflow)
+    profiler = Profiler(worker, runtime)
+
+    tasks, pages = collect_tasks(
+        worker,
+        workflow,
+        catalog.use,
+        page_paths(cfg.pages, cfg.seed),
+        min_pages=cfg.min_pages,
+        min_per_kind=cfg.min_per_kind,
+    )
+    log.info("inputs from %d pages: %s", pages, {k.value: len(v) for k, v in tasks.items()})
+    context = profiler.context_bytes()
+
+    profiles: list[ModelProfile] = []
+    reports: list[ModelReport] = []
+    for kind in cfg.kinds or tuple(sorted(workflow.kinds)):
+        model = catalog.use[kind]
+        inputs = tasks[kind][:: max(1, len(tasks[kind]) // MAX_TASKS_PER_KIND)]
+        log.info("profiling %s on %d inputs", model, len(inputs))
+        profile, report = profile_model(profiler, worker, model, inputs)
+        profiles.append(profile)
+        reports.append(report)
+    source = f"schedocr profile: {pages} pages from {cfg.pages.name}, seed {cfg.seed}"
+    save_profiles(ProfileSet(cfg.gpu, context, profiles), cfg.out, source)
+    save_samples(reports, samples_path(cfg.out))
+    return reports
+
+
+def samples_path(profile: Path) -> Path:
+    return profile.with_suffix(".samples.jsonl")
+
+
+def save_samples(reports: Sequence[ModelReport], path: Path) -> None:
+    """The raw measurements behind a profile, one JSON line per load cycle or batch."""
+    with path.open("w", encoding="utf-8") as f:
+        for r in reports:
+            for load in r.loads:
+                f.write(json.dumps({"model": str(r.model), "load": asdict(load)}) + "\n")
+            for sample in r.samples:
+                f.write(json.dumps({"model": str(r.model), "run": asdict(sample)}) + "\n")

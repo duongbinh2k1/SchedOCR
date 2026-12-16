@@ -33,7 +33,7 @@ If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything
 - [x] Worker logic: load / evict / run, page images, crops, OOM reporting (GPU test: reads the text of a page)
 - [ ] Worker process loop (with the transport)
 - [x] `check-budget` and `env-check` (allocator refuses at its limit; worker stays within budget)
-- [ ] Profiling tool: batch × input-size sweep → profile YAML
+- [x] Profiling tool: batch × input-size sweep → profile YAML (`schedocr profile`)
 - [ ] Planner skeleton: job/page/task state, page DAG, FIFO order, fixed batches
 - [ ] Node loop and ZeroMQ transport
 - [ ] Render and assembly pools

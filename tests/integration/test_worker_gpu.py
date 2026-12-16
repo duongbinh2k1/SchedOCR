@@ -24,7 +24,9 @@ def _page() -> np.ndarray:
 
 
 def _parse() -> list[str]:
-    import schedocr.models.paddle  # noqa: F401 - registers the adapters
+    from schedocr.plugins import load_builtin
+
+    load_builtin()
     from schedocr.config.loader import load_catalog
     from schedocr.core.commands import Load, Run, RunDone
     from schedocr.core.contracts import TextRecOutput
