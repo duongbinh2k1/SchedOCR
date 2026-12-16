@@ -113,5 +113,103 @@ def profile(
     typer.echo(f"wrote {out}")
 
 
+DATASET = Path("data/omnidocbench")
+
+
+@app.command()
+def trace(
+    out: Annotated[Path, typer.Argument(help="Trace file to write (JSONL).")],
+    jobs: Annotated[int, typer.Option(help="Jobs (Poisson traces).")] = 30,
+    pages_per_s: Annotated[float, typer.Option(help="Offered load, pages per second.")] = 0.25,
+    mix: Annotated[str, typer.Option(help="mixed, text or formula.")] = "mixed",
+    each_page_once: Annotated[
+        bool, typer.Option(help="Every page of the mix once (quality runs).")
+    ] = False,
+    limit: Annotated[int, typer.Option(help="With --each-page-once: at most this many.")] = 0,
+    dataset: Path = DATASET,
+    seed: int = 0,
+) -> None:
+    """Generate a workload trace from OmniDocBench."""
+    import random
+
+    from schedocr.bench import trace as traces
+    from schedocr.bench.dataset import Mix, load_pages, select
+
+    pages = select(load_pages(dataset), Mix(mix))
+    meta = {"mix": mix, "dataset": str(dataset)}
+    if each_page_once:
+        if limit:
+            pages = random.Random(seed).sample(pages, min(limit, len(pages)))
+        t = traces.each_page_once(pages, pages_per_s, seed, meta)
+    else:
+        t = traces.poisson(pages, jobs, pages_per_s, seed, meta=meta)
+    traces.write_trace(t, out)
+    last = t.jobs[-1].at_ns / 1e9
+    typer.echo(f"wrote {out}: {len(t.jobs)} jobs, {t.pages} pages, last arrival {last:.1f} s")
+
+
+@app.command()
+def replay(
+    trace_file: Annotated[Path, typer.Argument(help="Trace to replay.")],
+    out: Annotated[Path, typer.Option(help="Result directory.")],
+    budget_gib: Annotated[float, typer.Option(help="VRAM budget per worker.")] = 4.0,
+    workers: int = 1,
+    baseline: Annotated[str | None, typer.Option(help="B0, B2, ... (sets the policies).")] = None,
+    order: Annotated[str | None, typer.Option(help="Overrides the baseline.")] = None,
+    batch: Annotated[str | None, typer.Option(help="Overrides the baseline.")] = None,
+    residency: Annotated[str | None, typer.Option(help="Overrides the baseline.")] = None,
+    pages_root: Path = DATASET / "images",
+    catalog: Path = Path("configs/models.yaml"),
+    profile: Path = Path("configs/profiles/rtx5060ti_20261216.yaml"),
+    assembly_processes: int = 2,
+    device: int = 0,
+    overwrite: Annotated[bool, typer.Option(help="Replace results already in --out.")] = False,
+) -> None:
+    """Replay a trace through the planner, GPU workers and assembly."""
+    import logging
+
+    from schedocr.bench.replay import RunConfig
+    from schedocr.bench.replay import replay as run_replay
+    from schedocr.bench.trace import read_trace
+    from schedocr.core.events import Ev
+    from schedocr.eventlog import read_events
+    from schedocr.planner.policies import BASELINES
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    name = baseline or "B2"
+    if name not in BASELINES:
+        raise typer.BadParameter(f"unknown baseline {name} (known: {', '.join(BASELINES)})")
+    switches = dict(BASELINES[name])
+    for name, value in (("order", order), ("batch", batch), ("residency", residency)):
+        if value is not None:
+            switches[name] = value
+    cfg = RunConfig(
+        out=out,
+        pages_root=pages_root,
+        catalog=catalog,
+        profile=profile,
+        budget_bytes=gib_to_bytes(budget_gib),
+        workers=workers,
+        order=switches["order"],
+        batch=switches["batch"],
+        residency=switches["residency"],
+        assembly_processes=assembly_processes,
+        device_index=device,
+        run_id=out.name,
+        extra={"baseline": name},
+        overwrite=overwrite,
+    )
+    run_replay(read_trace(trace_file), cfg)
+    events = out / "events.jsonl"
+    done = list(read_events(events, Ev.JOB_DONE))
+    failed = list(read_events(events, Ev.JOB_FAILED))
+    [end] = read_events(events, Ev.RUN_END)
+    on_time = sum(e["on_time"] for e in done)
+    typer.echo(
+        f"{len(done)} jobs done ({on_time} on time), {len(failed)} failed, "
+        f"{end['ts_ns'] / 1e9:.1f} s; results in {out}"
+    )
+
+
 if __name__ == "__main__":
     app()

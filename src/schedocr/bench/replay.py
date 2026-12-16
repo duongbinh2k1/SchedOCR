@@ -1,0 +1,151 @@
+"""Replaying a trace: one run through planner, workers and assembly, into a result directory.
+
+``out/`` gets ``config.json`` (the resolved run configuration), ``events.jsonl`` (every
+decision and outcome), ``pages/*.md`` and ``documents.jsonl``.
+"""
+
+from __future__ import annotations
+
+import importlib
+import json
+import logging
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+from schedocr.bench.trace import Trace
+from schedocr.config.loader import load_catalog, load_profiles
+from schedocr.core.ids import JobId, PageId, WorkerId
+from schedocr.core.jobs import Job, Page
+from schedocr.eventlog import EventLog
+from schedocr.node.assembly import ProcessAssembly
+from schedocr.node.loop import Arrival, Node
+from schedocr.node.output import DocumentWriter
+from schedocr.node.pool import ProcessPool
+from schedocr.node.render import PageImages, PageRef, render
+from schedocr.planner.planner import Planner, WorkerSpec
+from schedocr.planner.policies import make_policies
+from schedocr.plugins import load_builtin
+from schedocr.runtime.budget import BudgetSplit
+from schedocr.worker.process import WorkerConfig
+from schedocr.workflow.base import workflows
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class RunConfig:
+    out: Path
+    pages_root: Path
+    catalog: Path
+    profile: Path
+    budget_bytes: int  # per worker
+    workers: int = 1
+    order: str = "fifo"
+    batch: str = "fixed"
+    residency: str = "lru"
+    assembly_processes: int = 2
+    device_index: int = 0
+    model_dir: Path = Path("models")
+    run_id: str = "run"
+    runtime: str = "paddle"
+    plugins: tuple[str, ...] = ()  # extra plugin modules for workers and assembly (tests)
+    overwrite: bool = False  # replace the results already in ``out``
+    extra: dict[str, Any] = field(default_factory=dict)  # recorded only (e.g. the baseline)
+
+
+def replay(trace: Trace, cfg: RunConfig) -> None:
+    load_builtin()
+    for module in cfg.plugins:
+        importlib.import_module(module)
+    catalog = load_catalog(cfg.catalog)
+    profiles = load_profiles(cfg.profile)
+    workflow = workflows.get(catalog.workflow)()
+    worker_ids = [WorkerId(f"w{i}") for i in range(cfg.workers)]
+    planner = Planner(
+        workflow,
+        profiles,
+        catalog.use,
+        [WorkerSpec(w, cfg.budget_bytes) for w in worker_ids],
+        make_policies(profiles, cfg.order, cfg.batch, cfg.residency),
+    )
+    arrivals, refs = _arrivals(trace, cfg.pages_root)
+
+    _prepare(cfg.out, cfg.overwrite)
+    resolved = {
+        **_jsonable(asdict(cfg)),
+        "trace": dict(trace.meta),
+        "gpu": profiles.gpu,
+        "context_bytes": profiles.context_bytes,
+    }
+    (cfg.out / "config.json").write_text(json.dumps(resolved, indent=2), encoding="utf-8")
+
+    budget = BudgetSplit(cfg.budget_bytes, profiles.context_bytes)
+    pool = ProcessPool(
+        [
+            WorkerConfig(
+                w,
+                "",
+                cfg.catalog.resolve(),
+                budget,
+                runtime=cfg.runtime,
+                device_index=cfg.device_index,
+                model_dir=cfg.model_dir.resolve(),
+                plugins=cfg.plugins,
+                warm_up=next(iter(catalog.use.values())),
+            )
+            for w in worker_ids
+        ]
+    )
+    assembly = ProcessAssembly(catalog.workflow, cfg.assembly_processes, cfg.plugins)
+    images = PageImages(lambda page: render(refs[page.page_id]))
+    try:
+        with (
+            EventLog(cfg.out / "events.jsonl", cfg.run_id) as events,
+            DocumentWriter(cfg.out, refs) as writer,
+        ):
+            Node(planner, pool, images, assembly, writer, events).run(arrivals)
+    finally:
+        pool.close()
+        assembly.close()
+        images.close()
+
+
+RESULT_FILES = ("config.json", "events.jsonl", "documents.jsonl")
+
+
+def _prepare(out: Path, overwrite: bool) -> None:
+    """A result directory holds one run: refuse to mix runs, or clear the old one."""
+    existing = [out / name for name in RESULT_FILES if (out / name).exists()]
+    if existing and not overwrite:
+        raise FileExistsError(f"{out} already holds a run; choose another directory or overwrite")
+    for path in existing:
+        path.unlink()
+    if (out / "pages").is_dir():
+        for md in (out / "pages").glob("*.md"):
+            md.unlink()
+    out.mkdir(parents=True, exist_ok=True)
+
+
+def _arrivals(trace: Trace, root: Path) -> tuple[list[Arrival], dict[PageId, PageRef]]:
+    arrivals = []
+    refs: dict[PageId, PageRef] = {}
+    for tj in trace.jobs:
+        job_id = JobId(tj.job)
+        pages = []
+        for i, tp in enumerate(tj.pages):
+            page = Page(PageId(f"{tj.job}-p{i}"), job_id, i, tp.width, tp.height)
+            refs[page.page_id] = PageRef(root / tp.path, tp.index)
+            pages.append(page)
+        arrivals.append(Arrival(tj.at_ns, Job.arrive(job_id, tuple(pages), tj.at_ns)))
+    return arrivals, refs
+
+
+def _jsonable(value: Any) -> Any:
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, dict):
+        return {k: _jsonable(v) for k, v in value.items()}
+    if isinstance(value, tuple | list):
+        return [_jsonable(v) for v in value]
+    return value

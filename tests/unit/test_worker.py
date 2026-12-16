@@ -79,3 +79,12 @@ def test_commands_that_make_no_sense_are_refused() -> None:
     worker.drop_page(PAGE)
     with pytest.raises(ValueError, match="never sent"):
         worker.handle(Run(W, F, (_formula(1, 30),)))
+
+
+def test_a_warm_up_leaves_nothing_loaded() -> None:
+    worker, runtime = _worker()
+    worker.warm_up(F)
+    assert worker.loaded == frozenset() and runtime.used == 0 and runtime.releases == 1
+    worker.handle(Load(W, F))
+    with pytest.raises(RuntimeError, match="before loading"):
+        worker.warm_up(F)

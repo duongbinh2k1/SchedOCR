@@ -64,3 +64,12 @@ def test_a_run_whose_workers_all_die_stops_with_an_error(tmp_path: Path) -> None
     died = read_events(tmp_path / "events.jsonl", Ev.WORKER_DIED)
     assert {e["worker"] for e in died} == {"w0", "w1"}
     assert all("exited" in e["reason"] for e in died)
+
+
+def test_a_worker_that_cannot_start_is_reported_at_once(tmp_path: Path) -> None:
+    import pytest
+
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    bad = WorkerConfig(WorkerId("w0"), "", catalog, None, runtime="no-such-runtime")
+    with pytest.raises(RuntimeError, match="did not start: exited"):
+        ProcessPool([bad])

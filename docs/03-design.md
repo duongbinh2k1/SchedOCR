@@ -29,7 +29,7 @@ class Planner:
 - Per job: pages, deadline, pages left.
 - Per page: tasks outstanding by kind, results gathered so far.
 - Per kind: ready queue.
-- Per worker: budget, resident models, running command, kinds it may run (placement).
+- Per worker: budget, resident models, running command, kinds it may run (placement). Resident memory is counted with the **profiled** weights: the weights a worker reports right after a load are logged only, since device readings lag on WSL2.
 - Learned: fan-out per (parent kind, child kind); per-input memory floors after OOM; per-kind batch-time and per-task-time averages; output-length model (§3.8).
 
 ## 3.3. Cost model
@@ -111,6 +111,7 @@ With `N ≥ 2` workers on one GPU, each worker gets budget `B/N` and a set of ki
 
 - One process, one CUDA context, one runtime (§3.12), one VRAM budget enforced by that runtime.
 - Executes one command at a time; reports wall time, compute time, input-transfer time, peak allocator bytes, output lengths.
+- **Start-up**: the worker configures its runtime (which also creates the CUDA context) and warms up by loading and unloading one model, then answers the node's first `Ping`; the node starts the run clock only when every worker is ready. The first model of a process otherwise pays ~10 s of one-off costs (importing the model library, GPU library handles, kernel selection) that belong to no later load; every system compared starts warm. A worker that dies while starting is reported at once.
 - Page images arrive once per page (`put_page`) and stay cached until the page is released (`drop_page`); each task's input is cut from its page by the workflow (`input_image`: the page itself, a box crop, or a perspective crop for a text line).
 - The worker logic (`worker/worker.py`) is transport-free: it maps a command to a result and is unit-tested with a fake runtime; the process loop around it (`worker/process.py`) only moves messages.
 - **Protocol** (`worker/protocol.py`): strict request/reply over ZeroMQ (REQ on the node, REP in the worker). One message type, `Request(command, put, drop)`: the images of pages the worker does not hold yet travel with the first `Run` that needs them; pages to release ride on the next request. Encoding is pickle protocol 5 (numpy arrays without per-element conversion); both ends are this package's processes on one machine and the socket listens on loopback only.

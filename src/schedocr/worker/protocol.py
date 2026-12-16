@@ -30,6 +30,17 @@ class Request:
 
 
 @dataclass(frozen=True, slots=True)
+class Ping:
+    """Answered with ``Ready`` once the worker's runtime is configured: the node starts a
+    run only when every worker is ready, so start-up is not charged to the first jobs."""
+
+
+@dataclass(frozen=True, slots=True)
+class Ready:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
 class Stop:
     """Unload everything and exit; the reply is ``Stopped``."""
 
@@ -39,16 +50,16 @@ class Stopped:
     pass
 
 
-Message = Request | Stop
-Reply = Result | Stopped
+Message = Request | Ping | Stop
+Reply = Result | Ready | Stopped
 
 
 def encode(message: Message | Reply) -> bytes:
     return pickle.dumps(message, protocol=5)
 
 
-_MESSAGE_TYPES = (Request, Stop)
-_REPLY_TYPES = (*get_args(Result), Stopped)
+_MESSAGE_TYPES = (Request, Ping, Stop)
+_REPLY_TYPES = (*get_args(Result), Ready, Stopped)
 
 
 def decode_message(data: bytes) -> Message:
