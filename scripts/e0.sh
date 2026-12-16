@@ -10,7 +10,10 @@ say "budget check"
 do_or_print make check-budget
 
 say "smoke run: 5 one-page jobs, P, ${budget} GiB; must finish with no failed job"
-smoke=$(make_trace e0_smoke mixed 0.5 0 5)
+smoke=$TRACES/e0_smoke.jsonl
+mkdir -p "$TRACES"
+[ -f "$smoke" ] || do_or_print "${SCHEDOCR[@]}" trace "$smoke" --mix mixed --each-page-once \
+  --limit 5 --pages-per-s 0.5 --seed 0 >/dev/null
 REPEATS=1 run e0 smoke_${budget}g 1 "${SCHEDOCR[@]}" replay "$smoke" --baseline P \
   --budget-gib "$budget"
 
