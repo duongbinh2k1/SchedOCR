@@ -47,7 +47,8 @@ If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything
 - [x] Memory-aware batching: similar mates from a window, activation estimate within the free budget
 - [x] Lookahead residency (next use from queues and learned kind edges)
 - [x] OOM recovery: cap with ceiling, learned activation scale, input floors, one retry at full room
-- [ ] E1 first pass: B0, B2, P across budgets on a mixed trace
+- [x] E1 first pass: B0, B2, P across budgets on a mixed trace (on time at 4 GiB: B2 0.35, P 0.70; at 3 GiB: B2 fails every job, P 0.45; device memory slightly over budget, so re-run under D-14)
+- [ ] E1 under D-14, then repeats
 - [x] Multi-worker placement: shared, fixed split, automatic (C3)
 - [x] Admission control: `late` and `horizon` variants (C5)
 - [x] Output-length prediction: hints, model, fitting, length-aware batching (C4)
