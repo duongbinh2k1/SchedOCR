@@ -40,8 +40,12 @@ def planner(baseline: str = "B2", budget: int = 1000, workers: int = 1) -> Plann
     return Planner(PPStructureV3(), PROFILES, USE, specs, policies)
 
 
-def execute(cmd: Command, oom: Callable[[Run], bool] = lambda _: False) -> Result:
-    t = Timing(10, 10, 0)
+def execute(
+    cmd: Command,
+    oom: Callable[[Run], bool] = lambda _: False,
+    wall: Callable[[Command], int] = lambda _: 10,
+) -> Result:
+    t = Timing(wall(cmd), wall(cmd), 0)
     match cmd:
         case Load():
             return Loaded(cmd.worker, cmd.model, 100, t)
@@ -68,6 +72,7 @@ def drive(
     oom: Callable[[Run], bool] = lambda _: False,
     limit: int = 1000,
     on_ready: Callable[[list[PageOutputs]], object] = lambda _: None,
+    wall: Callable[[Command], int] = lambda _: 10,
 ) -> list[Command]:
     """Run the planner to completion, one command per worker per tick."""
     sent: list[Command] = []
@@ -80,7 +85,7 @@ def drive(
         sent += commands
         now += 10
         for cmd in commands:
-            p.on_result(execute(cmd, oom), now)
+            p.on_result(execute(cmd, oom, wall), now)
         on_ready(complete_ready(p, now))
         assert len(sent) < limit
     return sent
@@ -99,7 +104,10 @@ def test_a_page_runs_through_the_whole_pipeline() -> None:
     )
     assert page.outputs.keys() == page.tasks.keys()
     evs = [e.ev for e in p.take_events()]
-    assert evs[:2] == [Ev.JOB_ARRIVED, Ev.JOB_ADMITTED] and evs[-2:] == [Ev.PAGE_DONE, Ev.JOB_DONE]
+    assert evs[:3] == [Ev.PLACEMENT, Ev.JOB_ARRIVED, Ev.JOB_ADMITTED] and evs[-2:] == [
+        Ev.PAGE_DONE,
+        Ev.JOB_DONE,
+    ]
     assert all(isinstance(c, (Load, Run)) for c in sent)  # 1000 B fits every model
 
 
@@ -297,3 +305,24 @@ def test_edf_lets_a_short_job_pass_a_long_one() -> None:
     drive(p)
     done = [e.fields["job"] for e in p.take_events() if e.ev is Ev.JOB_DONE]
     assert done == ["short", "long"]
+
+
+def test_automatic_placement_keeps_formulas_away_from_layout_and_detection() -> None:
+    p = planner("P", workers=2)
+    for i in range(4):
+        p.submit(job(f"j{i}", pages=3, arrival_ns=i, size=10), i)
+
+    def formula_is_slow(cmd: Command) -> int:
+        slow = isinstance(cmd, Run) and cmd.model.kind is TaskKind.FORMULA
+        return 2_000_000_000 if slow else 10
+
+    drive(p, wall=formula_is_slow)
+    events = p.take_events()
+    placements = [e.fields["workers"] for e in events if e.ev is Ev.PLACEMENT]
+    assert len(placements) >= 2  # shared at first, then placed
+    last = placements[-1]
+    formula = [w for w, kinds in last.items() if TaskKind.FORMULA in kinds]
+    assert formula and all(
+        TaskKind.LAYOUT not in last[w] and TaskKind.TEXT_DET not in last[w] for w in formula
+    )
+    assert sum(e.ev is Ev.JOB_DONE for e in events) == 4

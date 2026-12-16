@@ -10,6 +10,7 @@ log are collected with ``take_events``.
 from __future__ import annotations
 
 import itertools
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
@@ -30,8 +31,10 @@ from schedocr.core.ids import JobId, PageId, TaskId, WorkerId
 from schedocr.core.jobs import Job, Task
 from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ProfileSet
+from schedocr.planner.placement import LONG_BATCH_NS, PlacementView
 from schedocr.planner.policies import Policies
 from schedocr.planner.state import JobState, PageState, ReadyQueues, WorkerState
+from schedocr.planner.stats import KindStats
 from schedocr.workflow.base import PageOutputs, TaskRequest, Workflow
 
 
@@ -39,7 +42,6 @@ from schedocr.workflow.base import PageOutputs, TaskRequest, Workflow
 class WorkerSpec:
     worker_id: WorkerId
     budget_bytes: int
-    kinds: frozenset[TaskKind] | None = None  # None: every kind of the workflow
 
 
 class Planner:
@@ -59,8 +61,7 @@ class Planner:
         self._use = {k: use[k] for k in workflow.kinds}
         self._policies = policies
         self._workers = {
-            w.worker_id: WorkerState(w.worker_id, w.budget_bytes, w.kinds or workflow.kinds)
-            for w in workers
+            w.worker_id: WorkerState(w.worker_id, w.budget_bytes, frozenset()) for w in workers
         }
         self._jobs: dict[JobId, JobState] = {}
         self._pages: dict[PageId, PageState] = {}
@@ -71,13 +72,21 @@ class Planner:
         self._ready: list[PageOutputs] = []
         # Free memory when each worker's current batch was sent (for OOM floors).
         self._room: dict[WorkerId, int] = {}
-        # Which kinds create which (learned from finished tasks): the lookahead's view of
-        # work that does not exist yet.
-        self._edges: set[tuple[TaskKind, TaskKind]] = set()
-        for w in self._workers.values():
-            room = w.free_bytes(profiles.context_bytes)
-            if room < max(profiles[m].weights_bytes for m in self._models_of(w)):
-                raise ValueError(f"{w.worker_id}: a budget of {w.budget_bytes} B fits no model")
+        self._stats = KindStats()
+        self._fit_kinds = {
+            w.worker_id: frozenset(
+                k
+                for k in workflow.kinds
+                if profiles[self._use[k]].weights_bytes <= w.free_bytes(profiles.context_bytes)
+            )
+            for w in self._workers.values()
+        }
+        for w, kinds in self._fit_kinds.items():
+            if kinds != workflow.kinds:
+                raise ValueError(
+                    f"{w}: a budget that fits no model of {sorted(workflow.kinds - kinds)}"
+                )
+        self._place(policies.placement.initial(self._placement_view(0)), 0)
 
     # --- inputs -------------------------------------------------------------------------
 
@@ -141,6 +150,9 @@ class Planner:
 
     def step(self, now_ns: int) -> list[Command]:
         """One command for each idle worker that has something to do."""
+        update = self._policies.placement.update(self._placement_view(now_ns))
+        if update is not None:
+            self._place(update, now_ns)
         commands: list[Command] = []
         for worker in self._workers.values():
             if not worker.idle:
@@ -152,6 +164,9 @@ class Planner:
         return commands
 
     def _next_command(self, worker: WorkerState, now_ns: int) -> Command | None:
+        for model in sorted(worker.resident):
+            if model.kind not in worker.kinds:
+                return Evict(worker.worker_id, model)  # its kind moved away
         weights = {m: self._profiles[m].weights_bytes for m in self._models_of(worker)}
         for model in self._policies.residency.preload(worker, weights):
             if self._fits(worker, model):
@@ -216,7 +231,7 @@ class Planner:
         kind = model.kind
         if (key := self._queues.head_key(kind)) is not None:
             return key
-        parents = {p for p, c in self._edges if c is kind}
+        parents = {p for p, c in self._stats.edges() if c is kind}
         keys = [k for p in parents if (k := self._queues.head_key(p)) is not None]
         for w in self._workers.values():
             if isinstance(w.running, Run) and w.running.model.kind in parents:
@@ -228,6 +243,72 @@ class Planner:
         return self._profiles[model].weights_bytes <= worker.free_bytes(
             self._profiles.context_bytes
         )
+
+    # --- placement ----------------------------------------------------------------------
+
+    def _place(self, kinds: Mapping[WorkerId, frozenset[TaskKind]], now_ns: int) -> None:
+        changed = {w: k for w, k in kinds.items() if self._workers[w].kinds != k}
+        if not changed:
+            return
+        for w, k in changed.items():
+            self._workers[w].kinds = k
+        self._emit(
+            Ev.PLACEMENT,
+            now_ns,
+            workers={w: sorted(self._workers[w].kinds) for w in sorted(self._workers)},
+        )
+
+    def _placement_view(self, now_ns: int) -> PlacementView:
+        kinds = self._workflow.kinds
+        running: Counter[TaskKind] = Counter()
+        for w in self._workers.values():
+            if isinstance(w.running, Run):
+                running[w.running.model.kind] += len(w.running.tasks)
+        pending = {k: self._queues.count(k) + running[k] for k in kinds}
+        stats = self._stats
+        measured = frozenset(k for k in kinds if stats.measured(k))
+        autoregressive = frozenset(
+            k for k in kinds if self._profiles[self._use[k]].spec.autoregressive
+        )
+        long_batch = frozenset(
+            k
+            for k in kinds
+            if (stats.batch_ns[k] > LONG_BATCH_NS if k in measured else k in autoregressive)
+        )
+        return PlacementView(
+            now_ns=now_ns,
+            current={w.worker_id: w.kinds for w in self._workers.values() if w.alive},
+            kinds=kinds,
+            head_kinds=self._workflow.head_kinds,
+            autoregressive=autoregressive,
+            long_batch=long_batch,
+            measured=measured,
+            has_work=frozenset(k for k, n in pending.items() if n),
+            demand_ns=self._demand(pending),
+            fits={w: k for w, k in self._fit_kinds.items() if self._workers[w].alive},
+        )
+
+    def _demand(self, pending: Mapping[TaskKind, int]) -> dict[TaskKind, float]:
+        """GPU time of queued and running tasks plus those their parents will create (by
+        learned fan-out), per kind; time per task as measured, else from the profile."""
+        stats = self._stats
+        edges = stats.edges()
+        expected: dict[TaskKind, float] = {}
+
+        def tasks(kind: TaskKind, depth: int = 0) -> float:
+            if kind not in expected:
+                parents = [p for p, c in edges if c is kind and p is not kind]
+                future = sum(tasks(p, depth + 1) * stats.fanout(p, kind) for p in parents)
+                expected[kind] = pending.get(kind, 0) + (future if depth < len(pending) else 0)
+            return expected[kind]
+
+        def per_task(kind: TaskKind) -> float:
+            if kind in stats.task_ns:
+                return stats.task_ns[kind]
+            profile = self._profiles[self._use[kind]]
+            return float(profile.run_ns(1, 0))
+
+        return {k: tasks(k) * per_task(k) for k in self._workflow.kinds}
 
     # --- results ------------------------------------------------------------------------
 
@@ -244,6 +325,7 @@ class Planner:
             max_out=max(o.output_tokens for o in result.outputs.values()),
         )
         self._policies.oom.batch_done(result.model, len(result.outputs))
+        self._stats.record_batch(result.model.kind, len(result.outputs), result.timing.wall_ns)
         for task_id, output in result.outputs.items():
             page = self._page_of(task_id)
             if page is None:
@@ -252,7 +334,7 @@ class Planner:
             page.outputs[task_id] = output
             page.outstanding -= 1
             children = self._workflow.children(task, output, self._new_id)
-            self._edges.update((task.kind, c.kind) for c in children)
+            self._stats.record_children(task.kind, (c.kind for c in children))
             self._enqueue(children)
             if page.outstanding == 0:
                 self._ready.append(PageOutputs(page.page, dict(page.tasks), dict(page.outputs)))
