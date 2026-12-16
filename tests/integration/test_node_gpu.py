@@ -15,7 +15,8 @@ from schedocr.core.jobs import Job, Page
 from schedocr.core.units import GIB
 from schedocr.eventlog import EventLog, read_events
 from schedocr.node.assembly import ProcessAssembly
-from schedocr.node.loop import Arrival, Node
+from schedocr.node.intake import Arrival
+from schedocr.node.loop import Node
 from schedocr.node.pool import ProcessPool
 from schedocr.node.render import PageImages, describe, render
 from schedocr.planner.planner import Planner, WorkerSpec

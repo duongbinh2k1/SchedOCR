@@ -56,4 +56,5 @@ If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything
 - [x] Industrial baseline: PaddleX serving behaviour (C8, D-12)
 - [ ] E6 runs
 - [x] Dispatcher core: node reports, routing rr/ll/state, node down and re-routing (C6)
-- [ ] Dispatcher transport and emulated nodes
+- [x] Dispatcher transport (ZeroMQ), node intake, emulated nodes, failure demo script
+- [ ] Emulated-node runs on the GPU

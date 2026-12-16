@@ -20,7 +20,8 @@ from schedocr.core.jobs import Job, Page
 from schedocr.core.profile import ProfileSet
 from schedocr.eventlog import EventLog
 from schedocr.node.assembly import ProcessAssembly
-from schedocr.node.loop import Arrival, Node
+from schedocr.node.intake import Arrival, Intake, TraceIntake
+from schedocr.node.loop import Node
 from schedocr.node.output import DocumentWriter
 from schedocr.node.pool import ProcessPool
 from schedocr.node.render import PageImages, PageRef, render
@@ -55,6 +56,19 @@ class RunConfig:
 
 
 def replay(trace: Trace, cfg: RunConfig) -> None:
+    arrivals, refs = trace_arrivals(trace, cfg.pages_root)
+    run_node(cfg, TraceIntake(arrivals), refs, {"trace": dict(trace.meta)})
+
+
+def run_node(
+    cfg: RunConfig,
+    intake: Intake,
+    refs: dict[PageId, PageRef],
+    meta: dict[str, Any],
+    name: str = "node",
+) -> None:
+    """One node (planner, workers, assembly) serving ``intake`` into ``cfg.out``. ``refs``
+    maps every page the intake gives to its source; the intake may add to it."""
     load_builtin()
     for module in cfg.plugins:
         importlib.import_module(module)
@@ -72,12 +86,11 @@ def replay(trace: Trace, cfg: RunConfig) -> None:
         [WorkerSpec(w, cfg.budget_bytes) for w in worker_ids],
         make_policies(profiles, **cfg.switches),
     )
-    arrivals, refs = _arrivals(trace, cfg.pages_root)
 
     prepare_out(cfg.out, cfg.overwrite)
     resolved = {
         **_jsonable(asdict(cfg)),
-        "trace": dict(trace.meta),
+        **meta,
         "gpu": profiles.gpu,
         "context_bytes": measured.context_bytes,
         "outside_allocator_bytes": overhead,
@@ -108,7 +121,7 @@ def replay(trace: Trace, cfg: RunConfig) -> None:
             EventLog(cfg.out / "events.jsonl", cfg.run_id) as events,
             DocumentWriter(cfg.out, refs) as writer,
         ):
-            Node(planner, pool, images, assembly, writer, events).run(arrivals)
+            Node(planner, pool, images, assembly, writer, events, name=name).serve(intake)
     finally:
         pool.close()
         assembly.close()
@@ -131,7 +144,7 @@ def prepare_out(out: Path, overwrite: bool) -> None:
     out.mkdir(parents=True, exist_ok=True)
 
 
-def _arrivals(trace: Trace, root: Path) -> tuple[list[Arrival], dict[PageId, PageRef]]:
+def trace_arrivals(trace: Trace, root: Path) -> tuple[list[Arrival], dict[PageId, PageRef]]:
     arrivals = []
     refs: dict[PageId, PageRef] = {}
     for tj in trace.jobs:

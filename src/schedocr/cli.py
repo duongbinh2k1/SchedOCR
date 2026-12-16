@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
+
+if TYPE_CHECKING:
+    from schedocr.bench.replay import RunConfig
 
 from schedocr import __version__
 from schedocr.core.units import MIB, gib_to_bytes
@@ -191,14 +194,55 @@ def replay(
     """Replay a trace through the planner, GPU workers and assembly."""
     import logging
 
-    from schedocr.bench.replay import RunConfig
     from schedocr.bench.replay import replay as run_replay
     from schedocr.bench.trace import read_trace
     from schedocr.core.events import Ev
     from schedocr.eventlog import read_events
-    from schedocr.planner.policies import BASELINES, SWITCHES
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    cfg = _run_config(
+        out=out,
+        pages_root=pages_root,
+        catalog=catalog,
+        profile=profile,
+        budget_gib=budget_gib,
+        workers=workers,
+        baseline=baseline,
+        set_=set_,
+        assembly_processes=assembly_processes,
+        device=device,
+        overwrite=overwrite,
+    )
+    run_replay(read_trace(trace_file), cfg)
+    events = out / "events.jsonl"
+    done = list(read_events(events, Ev.JOB_DONE))
+    failed = list(read_events(events, Ev.JOB_FAILED))
+    [end] = read_events(events, Ev.RUN_END)
+    on_time = sum(e["on_time"] for e in done)
+    typer.echo(
+        f"{len(done)} jobs done ({on_time} on time), {len(failed)} failed, "
+        f"{end['ts_ns'] / 1e9:.1f} s; results in {out}"
+    )
+
+
+def _run_config(
+    *,
+    out: Path,
+    pages_root: Path,
+    catalog: Path,
+    profile: Path,
+    budget_gib: float,
+    workers: int,
+    baseline: str,
+    set_: list[str] | None,
+    assembly_processes: int,
+    device: int,
+    overwrite: bool,
+) -> RunConfig:
+    """A node's run configuration: a baseline's policy switches, with ``--set`` overrides."""
+    from schedocr.bench.replay import RunConfig
+    from schedocr.planner.policies import BASELINES, SWITCHES
+
     if baseline not in BASELINES:
         raise typer.BadParameter(f"unknown baseline {baseline} (known: {', '.join(BASELINES)})")
     switches = dict(BASELINES[baseline])
@@ -207,7 +251,7 @@ def replay(
         if switch not in SWITCHES or not value:
             raise typer.BadParameter(f"--set {item}: expected one of {', '.join(SWITCHES)}=value")
         switches[switch] = value
-    cfg = RunConfig(
+    return RunConfig(
         out=out,
         pages_root=pages_root,
         catalog=catalog,
@@ -221,16 +265,81 @@ def replay(
         extra={"baseline": baseline},
         overwrite=overwrite,
     )
-    run_replay(read_trace(trace_file), cfg)
-    events = out / "events.jsonl"
-    done = list(read_events(events, Ev.JOB_DONE))
-    failed = list(read_events(events, Ev.JOB_FAILED))
-    [end] = read_events(events, Ev.RUN_END)
-    on_time = sum(e["on_time"] for e in done)
-    typer.echo(
-        f"{len(done)} jobs done ({on_time} on time), {len(failed)} failed, "
-        f"{end['ts_ns'] / 1e9:.1f} s; results in {out}"
+
+
+@app.command()
+def node(
+    name: Annotated[str, typer.Option(help="Node name, as the dispatcher knows it.")],
+    dispatcher: Annotated[str, typer.Option(help="Dispatcher address, e.g. tcp://host:5600.")],
+    out: Annotated[Path, typer.Option(help="Result directory of this node.")],
+    budget_gib: Annotated[float, typer.Option(help="VRAM budget per worker.")] = 4.0,
+    workers: int = 1,
+    baseline: Annotated[str, typer.Option(help="B0, B2, P, P+admission or P+length.")] = "P",
+    set_: Annotated[
+        list[str] | None,
+        typer.Option("--set", help="Override one policy switch of the baseline: switch=value."),
+    ] = None,
+    pages_root: Path = DATASET / "images",
+    catalog: Path = Path("configs/models.yaml"),
+    profile: Path = Path("configs/profiles/rtx5060ti_20261216.yaml"),
+    assembly_processes: int = 2,
+    device: int = 0,
+    overwrite: Annotated[bool, typer.Option(help="Replace results already in --out.")] = False,
+) -> None:
+    """Serve the jobs a dispatcher routes here (phase 2), until it says stop."""
+    import logging
+
+    from schedocr.bench.replay import run_node
+    from schedocr.cluster.link import DispatcherLink
+    from schedocr.core.ids import PageId
+    from schedocr.node.render import PageRef
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    cfg = _run_config(
+        out=out,
+        pages_root=pages_root,
+        catalog=catalog,
+        profile=profile,
+        budget_gib=budget_gib,
+        workers=workers,
+        baseline=baseline,
+        set_=set_,
+        assembly_processes=assembly_processes,
+        device=device,
+        overwrite=overwrite,
     )
+    refs: dict[PageId, PageRef] = {}
+    link = DispatcherLink(dispatcher, name, refs)
+    try:
+        run_node(cfg, link, refs, {"node": name, "dispatcher": dispatcher}, name=name)
+    finally:
+        link.close()
+    typer.echo(f"node {name} stopped; results in {out}")
+
+
+@app.command()
+def dispatch(
+    trace_file: Annotated[Path, typer.Argument(help="Trace to replay.")],
+    out: Annotated[Path, typer.Option(help="Result directory of the dispatcher.")],
+    nodes: Annotated[str, typer.Option(help="Node names, comma-separated.")],
+    router: Annotated[str, typer.Option(help="rr, ll or state.")] = "state",
+    bind: str = "tcp://127.0.0.1:5600",
+    pages_root: Path = DATASET / "images",
+    overwrite: Annotated[bool, typer.Option(help="Replace results already in --out.")] = False,
+) -> None:
+    """Replay a trace through a dispatcher routing whole jobs to nodes (phase 2)."""
+    import logging
+
+    from schedocr.bench.trace import read_trace
+    from schedocr.cluster.server import dispatch_trace
+    from schedocr.dispatch.routing import ROUTERS
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    if router not in ROUTERS:
+        raise typer.BadParameter(f"unknown router {router} (known: {', '.join(ROUTERS)})")
+    names = [n for n in nodes.split(",") if n]
+    dispatch_trace(read_trace(trace_file), pages_root, names, router, bind, out, overwrite)
+    typer.echo(f"dispatcher done; results in {out}")
 
 
 @app.command()
