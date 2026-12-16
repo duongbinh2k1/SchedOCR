@@ -18,6 +18,7 @@ Profile (``configs/profiles/<gpu>_<date>.yaml``)::
         weights_bytes: ..., load_ns: ..., evict_ns: ...
         activation: {base_bytes: ..., per_item_bytes: ..., per_px_bytes: ...}
         run: {base_ns: ..., per_item_ns: ..., per_px_ns: ..., per_out_ns: ...}
+        output: {intercept: ..., coef: {log_width: ..., ...}}   # optional (decoders)
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ import yaml
 
 from schedocr.core.errors import ConfigError
 from schedocr.core.kinds import ModelKey, TaskKind
-from schedocr.core.profile import ModelProfile, ProfileSet
+from schedocr.core.profile import ModelProfile, OutputModel, ProfileSet
 from schedocr.core.spec import AdapterSpec, InputResize
 
 NO_RESIZE = InputResize()
@@ -120,6 +121,11 @@ def _profile_doc(p: ModelProfile) -> dict[str, Any]:
             "per_px_ns": p.run_per_px_ns,
             "per_out_ns": p.run_per_out_ns,
         },
+        **(
+            {}
+            if p.output is None
+            else {"output": {"intercept": p.output.intercept, "coef": dict(p.output.coef)}}
+        ),
     }
 
 
@@ -143,7 +149,15 @@ def _profile(m: Mapping[str, Any]) -> ModelProfile:
         run_per_item_ns=float(run["per_item_ns"]),
         run_per_px_ns=float(run["per_px_ns"]),
         run_per_out_ns=float(run.get("per_out_ns", 0.0)),
+        output=_output_model(m.get("output")),
     )
+
+
+def _output_model(raw: Mapping[str, Any] | None) -> OutputModel | None:
+    if raw is None:
+        return None
+    coef = {str(k): float(v) for k, v in raw["coef"].items()}
+    return OutputModel(float(raw["intercept"]), coef)
 
 
 def _read(path: Path) -> Mapping[str, Any]:

@@ -9,6 +9,32 @@ from dataclasses import dataclass
 from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.spec import AdapterSpec
 
+Hints = tuple[tuple[str, float], ...]
+
+
+def length_features(
+    width: int, height: int, hints: Hints | Mapping[str, float]
+) -> dict[str, float]:
+    """Features of an input for output-length models: log size and log1p of each hint."""
+    items = hints.items() if isinstance(hints, Mapping) else hints
+    features = {"log_width": math.log(max(1, width)), "log_height": math.log(max(1, height))}
+    features.update({f"log1p_{name}": math.log1p(max(0.0, value)) for name, value in items})
+    return features
+
+
+@dataclass(frozen=True, slots=True)
+class OutputModel:
+    """Output length (tokens) of one input of an autoregressive model (§3.8): log-linear in
+    :func:`length_features`; a feature the input lacks counts as 0."""
+
+    intercept: float
+    coef: Mapping[str, float]
+
+    def predict(self, width: int, height: int, hints: Hints | Mapping[str, float] = ()) -> float:
+        features = length_features(width, height, hints)
+        z = self.intercept + sum(c * features.get(name, 0.0) for name, c in self.coef.items())
+        return math.exp(z)
+
 
 @dataclass(frozen=True, slots=True)
 class ModelProfile:
@@ -24,6 +50,7 @@ class ModelProfile:
     run_per_item_ns: float
     run_per_px_ns: float
     run_per_out_ns: float = 0.0
+    output: OutputModel | None = None  # output-length model, for autoregressive models
 
     def __post_init__(self) -> None:
         costs = (

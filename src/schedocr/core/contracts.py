@@ -33,6 +33,9 @@ class Region:
     label: str  # layout class, e.g. "text", "table", "formula", "title"
     score: float
     order: int | None = None  # reading order, if the model gives one
+    # facts about the region for the planner, added by the workflow in the worker (e.g.
+    # ink components of a formula: its output length depends on them)
+    hints: tuple[tuple[str, float], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

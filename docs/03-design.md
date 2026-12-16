@@ -88,6 +88,12 @@ Memory comes from NVML (Paddle's counters miss predictor memory); readings settl
 - Use 1 – batching: group tasks whose predicted lengths are close, so one long formula does not hold seven short ones.
 - Use 2 – cost: feed predicted `max_out` into the run-time estimate for ordering, admission and long-batch detection.
 - Evaluate: prediction error; batch-time spread; formula p95 batch time; on-time rate vs. the same system without prediction.
+- Implementation:
+  - Features: log width, log height and `log1p` of each hint. Hints are cheap facts computed in the worker after layout: `Workflow.annotate` adds them to regions (`Region.hints`), and the workflow copies them to the child task (`Task.hints`). For PP-StructureV3 formulas, the hints are connected ink components (≥ 3 px, Otsu threshold) and the inked share.
+  - Model (`OutputModel` in the profile, key `output`): log-linear least squares. It is simpler than trees and was enough in an offline check on OmniDocBench formulas (2066 regions, LaTeX length as the target): held-out rank correlation 0.90 with ink components, 0.79 with area alone.
+  - Data: every `batch_done` of an autoregressive model lists its inputs as `[width, height, hints, output_tokens]`. `schedocr fit-length RUN... --model M [--write]` fits the model and stores it in the profile.
+  - Use 1 (`batch=length`, baseline `P+length`): `MemoryAwareBatch` picks mates by closest log predicted length instead of closest resized area. Same offline check, with P's window of 32 and batches of 8 (sum of the longest output per batch, lower is better): FIFO 57068, area 43753, predicted length 37442, oracle 31381.
+  - Use 2 (cost) is not wired yet.
 
 ## 3.9. Admission control **[new]** (C5)
 

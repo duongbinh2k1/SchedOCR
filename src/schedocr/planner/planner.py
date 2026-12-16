@@ -343,6 +343,16 @@ class Planner:
     # --- results ------------------------------------------------------------------------
 
     def _run_done(self, worker: WorkerState, result: RunDone, now_ns: int) -> None:
+        extra: dict[str, object] = {}
+        if self._profiles[result.model].spec.autoregressive:
+            # per input: size, hints and output length (data for output-length models)
+            items = []
+            for task_id, output in result.outputs.items():
+                page = self._page_of(task_id)
+                if page is not None:
+                    task = page.tasks[task_id]
+                    items.append([task.width, task.height, dict(task.hints), output.output_tokens])
+            extra["items"] = items
         self._emit(
             Ev.BATCH_DONE,
             now_ns,
@@ -353,6 +363,7 @@ class Planner:
             compute_ns=result.timing.compute_ns,
             peak_bytes=result.peak_bytes,
             max_out=max(o.output_tokens for o in result.outputs.values()),
+            **extra,
         )
         self._policies.oom.batch_done(result.model, len(result.outputs))
         self._stats.record_batch(result.model.kind, len(result.outputs), result.timing.wall_ns)

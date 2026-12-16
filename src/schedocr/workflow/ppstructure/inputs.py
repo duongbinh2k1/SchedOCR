@@ -68,3 +68,18 @@ def crop_quad(page: Image, quad: Polygon, mask: Sequence[Box] = ()) -> Image:
     if out.shape[0] >= VERTICAL_RATIO * out.shape[1]:
         out = np.rot90(out)
     return np.ascontiguousarray(out, dtype=np.uint8)
+
+
+# Connected ink components smaller than this (pixels) are noise, not symbols.
+MIN_COMPONENT_PX = 3
+
+
+def ink_hints(page: Image, box: Box) -> tuple[tuple[str, float], ...]:
+    """Cheap facts about the ink in a region: connected components (about the number of
+    symbols, which a formula's output length follows closely) and the inked share."""
+    crop = crop_box(page, box)
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
+    _, ink = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+    _, _, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    components = int((stats[1:, cv2.CC_STAT_AREA] >= MIN_COMPONENT_PX).sum())
+    return (("ink_components", float(components)), ("ink_share", float(ink.mean() / 255)))

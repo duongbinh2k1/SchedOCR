@@ -50,4 +50,6 @@ If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything
 - [ ] E1 first pass: B0, B2, P across budgets on a mixed trace
 - [x] Multi-worker placement: shared, fixed split, automatic (C3)
 - [x] Admission control: `late` and `horizon` variants (C5)
+- [x] Output-length prediction: hints, model, fitting, length-aware batching (C4)
+- [ ] Fit the formula length model on real runs; P vs P+length
 - [ ] Repeats and E3

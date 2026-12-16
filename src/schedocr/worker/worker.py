@@ -129,10 +129,14 @@ class Worker:
         end = self._clock()
         if len(outputs) != len(cmd.tasks):
             raise RuntimeError(f"{cmd.model}: {len(cmd.tasks)} inputs gave {len(outputs)} outputs")
+        annotated = {
+            t.task_id: self._workflow.annotate(t, out, self._page(t.page_id))
+            for t, out in zip(cmd.tasks, outputs, strict=True)
+        }
         return RunDone(
             self.worker_id,
             cmd.model,
-            {t.task_id: out for t, out in zip(cmd.tasks, outputs, strict=True)},
+            annotated,
             Timing(end - start, end - compute_start, compute_start - start),
             self._runtime.memory_stats().peak_bytes,
         )
