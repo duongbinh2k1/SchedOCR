@@ -347,3 +347,18 @@ def test_admission_rejects_jobs_that_cannot_make_it_under_overload() -> None:
     drive(p, wall=slow)  # rejected jobs are never run, the rest finish
     done = {e.fields["job"] for e in p.take_events() if e.ev is Ev.JOB_DONE}
     assert done == set(admitted) - {"first"}
+
+
+def test_the_node_report_shows_jobs_residency_and_speed() -> None:
+    p = planner("P")
+    p.submit(job("a", pages=2, size=10), 0)
+    before = p.report("n1", 0)
+    assert before.node == "n1" and before.page_gpu_ns is None and before.cold_ns > 0
+    assert [(j.job, j.pages_left) for j in before.jobs] == [("a", 2)]
+    assert before.queued_ns > 0
+    drive(p)
+    after = p.report("n1", 1)
+    assert after.jobs == () and after.page_gpu_ns is not None
+    layout_resident = any(m.startswith("layout/") for w in after.workers for m in w.resident)
+    assert (after.cold_ns == 0) == layout_resident
+    assert all(isinstance(k, str) and not isinstance(k, TaskKind) for k in after.workers[0].kinds)
