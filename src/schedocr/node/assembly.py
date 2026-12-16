@@ -1,0 +1,88 @@
+"""Page assembly off the node loop.
+
+``ProcessAssembly`` assembles pages in CPU processes (the assembler may take seconds per page
+and import heavy libraries; it must not stall the GPU loop). ``InlineAssembly`` assembles in
+the calling thread (tests, debugging). Both return futures the loop polls.
+"""
+
+from __future__ import annotations
+
+import importlib
+import multiprocessing as mp
+import time
+from collections.abc import Sequence
+from concurrent.futures import Future, ProcessPoolExecutor
+from dataclasses import dataclass
+from typing import Protocol
+
+from schedocr.core.contracts import Image
+from schedocr.workflow.base import Assembler, NeedsTasks, PageDocument, PageOutputs
+
+
+@dataclass(frozen=True, slots=True)
+class Assembled:
+    result: PageDocument | NeedsTasks
+    time_ns: int  # assembly time, in the process that did it
+
+
+class Assembly(Protocol):
+    def submit(self, page: PageOutputs, image: Image, final: bool) -> Future[Assembled]: ...
+
+    def close(self) -> None: ...
+
+
+class InlineAssembly:
+    def __init__(self, assembler: Assembler) -> None:
+        self._assembler = assembler
+
+    def submit(self, page: PageOutputs, image: Image, final: bool) -> Future[Assembled]:
+        future: Future[Assembled] = Future()
+        try:
+            future.set_result(_timed(self._assembler, page, image, final))
+        except Exception as e:
+            future.set_exception(e)
+        return future
+
+    def close(self) -> None:
+        pass
+
+
+class ProcessAssembly:
+    def __init__(self, workflow: str, processes: int = 2, plugins: Sequence[str] = ()) -> None:
+        self._pool = ProcessPoolExecutor(
+            processes,
+            mp_context=mp.get_context("spawn"),
+            initializer=_init,
+            initargs=(workflow, tuple(plugins)),
+        )
+
+    def submit(self, page: PageOutputs, image: Image, final: bool) -> Future[Assembled]:
+        return self._pool.submit(_assemble, page, image, final)
+
+    def close(self) -> None:
+        self._pool.shutdown(cancel_futures=True)
+
+
+_assembler: Assembler | None = None  # one per assembly process
+
+
+def _init(workflow: str, plugins: tuple[str, ...]) -> None:
+    global _assembler
+    from schedocr.plugins import load_builtin
+    from schedocr.workflow.base import workflows
+
+    load_builtin()
+    for module in plugins:
+        importlib.import_module(module)
+    _assembler = workflows.get(workflow)().assembler()
+
+
+def _assemble(page: PageOutputs, image: Image, final: bool) -> Assembled:
+    assert _assembler is not None, "assembly process not initialised"
+    return _timed(_assembler, page, image, final)
+
+
+def _timed(assembler: Assembler, page: PageOutputs, image: Image, final: bool) -> Assembled:
+    start = time.perf_counter_ns()
+    result = assembler.assemble(page, image, final=final)
+    return Assembled(result, time.perf_counter_ns() - start)

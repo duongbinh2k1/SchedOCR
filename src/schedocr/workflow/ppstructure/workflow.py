@@ -4,8 +4,9 @@
           │          └─► formula regions ──► formula
           └─► text_det ──► text lines ──► text_rec
 
-Layout and text detection both run on the whole page, independently. Assembly matches lines
-to regions afterwards; it is not part of this pure module.
+Layout and text detection both run on the whole page, independently. Assembly (reading
+order, blocks, Markdown) is PaddleX's code, in ``assemble.py``, loaded only where pages are
+assembled.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from schedocr.core.contracts import (
 )
 from schedocr.core.jobs import Job, Page, Task
 from schedocr.core.kinds import TaskKind
-from schedocr.workflow.base import NewTaskId, workflows
+from schedocr.workflow.base import Assembler, NewTaskId, workflows
 
 TABLE_LABELS = frozenset({"table"})
 FORMULA_LABELS = frozenset({"formula"})
@@ -92,6 +93,13 @@ class PPStructureV3:
         if task.kind is TaskKind.TEXT_REC and isinstance(polygon, tuple) and len(polygon) == 4:
             return crop_quad(page, polygon)
         return crop_box(page, task.box)
+
+    def assembler(self) -> Assembler:
+        # imported here: PaddleX's assembly code takes seconds to import, and only the
+        # assembly processes need it
+        from schedocr.workflow.ppstructure.assemble import PaddleXAssembler
+
+        return PaddleXAssembler()
 
 
 def bounding_box(polygon: Polygon) -> Box:

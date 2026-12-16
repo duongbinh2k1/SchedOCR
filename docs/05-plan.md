@@ -36,6 +36,6 @@ If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything
 - [x] Profiling tool: batch × input-size sweep → profile YAML (`schedocr profile`)
 - [x] Planner skeleton: job/page/task state, page DAG, FIFO order, fixed batches, `all` / `lru` residency (B0, B2), multi-worker ready, dead-worker requeue
 - [x] Node loop and ZeroMQ transport (GPU test: 3 OmniDocBench pages end to end on a 4 GiB worker; dead workers detected, work requeued)
-- [ ] Render and assembly pools
+- [x] Render and assembly pools (PDF and images; PaddleX assembly in CPU processes, extra recognitions scheduled as page tasks; GPU test: 5 pages to Markdown)
 - [ ] Trace generator and replay CLI
 - [ ] OmniDocBench scoring in a separate venv

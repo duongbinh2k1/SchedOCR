@@ -13,11 +13,14 @@ from schedocr.core.jobs import Page
 from schedocr.core.kinds import TaskKind
 from schedocr.core.profile import ProfileSet
 from schedocr.eventlog import EventLog, read_events
-from schedocr.node.loop import Arrival, Node, PageImages
+from schedocr.node.assembly import Assembly, InlineAssembly
+from schedocr.node.loop import Arrival, Node
 from schedocr.node.pool import InProcessPool, WorkerPool
-from schedocr.planner.planner import FinishedPage, Planner, WorkerSpec
+from schedocr.node.render import PageImages
+from schedocr.planner.planner import Planner, WorkerSpec
 from schedocr.planner.policies import make_policies
 from schedocr.worker.worker import Worker
+from schedocr.workflow.base import PageDocument, PageOutputs
 from schedocr.workflow.ppstructure.workflow import PPStructureV3
 
 PROFILES = ProfileSet("test", 50, [profile(k, "fake", max_batch=4) for k in TaskKind])
@@ -34,13 +37,25 @@ def make_planner(catalog: Path, workers: list[WorkerId], residency: str = "lru")
     return Planner(PPStructureV3(), PROFILES, cat.use, specs, policies)
 
 
-def run(pool: WorkerPool, catalog: Path, log: Path, jobs: int = 3) -> list[FinishedPage]:
-    finished: list[FinishedPage] = []
+Done = list[tuple[PageOutputs, PageDocument]]
+
+
+def run(
+    pool: WorkerPool, catalog: Path, log: Path, jobs: int = 3, assembly: Assembly | None = None
+) -> Done:
+    done: Done = []
     planner = make_planner(catalog, list(pool.workers))
     arrivals = [Arrival(i * 1_000_000, job(f"j{i}", pages=2, size=200)) for i in range(jobs)]
-    with EventLog(log, "test") as events:
-        Node(planner, pool, PageImages(blank), finished.append, events).run(arrivals)
-    return finished
+    images = PageImages(blank)
+    assembly = assembly or InlineAssembly(fakes.FakeAssembler())
+    try:
+        with EventLog(log, "test") as events:
+            node = Node(planner, pool, images, assembly, lambda p, d: done.append((p, d)), events)
+            node.run(arrivals)
+    finally:
+        images.close()
+        assembly.close()
+    return done
 
 
 def test_the_node_runs_jobs_to_completion_and_logs_them(tmp_path: Path) -> None:
@@ -48,10 +63,14 @@ def test_the_node_runs_jobs_to_completion_and_logs_them(tmp_path: Path) -> None:
     cat = load_catalog(catalog)
     worker = Worker(WorkerId("w0"), fakes.FakeRuntime(), cat.models, PPStructureV3())
     finished = run(InProcessPool([worker]), catalog, tmp_path / "events.jsonl")
-    assert sorted(str(p.page.page_id) for p in finished) == [
+    assert sorted(str(p.page.page_id) for p, _ in finished) == [
         f"j{i}-p{k}" for i in range(3) for k in range(2)
     ]
-    assert all(len(p.outputs) == 6 for p in finished)  # layout, det, table, formula, 2 lines
+    # layout, det, table, formula, 2 lines, and the recognition assembly asked for
+    assert all(len(p.outputs) == 7 for p, _ in finished)
+    assert all(d.markdown == "x\nx\nx" for _, d in finished)
+    attempts = list(read_events(tmp_path / "events.jsonl", Ev.ASSEMBLY))
+    assert sorted(e["attempt"] for e in attempts) == [1] * 6 + [2] * 6
     done = read_events(tmp_path / "events.jsonl", Ev.JOB_DONE)
     assert [e["job"] for e in done] == ["j0", "j1", "j2"]
     [end] = read_events(tmp_path / "events.jsonl", Ev.RUN_END)

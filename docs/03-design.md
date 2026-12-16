@@ -10,7 +10,10 @@ class Planner:
     def submit(self, job: Job, now_ns: int) -> None             # admission (§3.9) returns a verdict
     def on_result(self, result: Result, now_ns: int) -> None
     def step(self, now_ns: int) -> list[Command]                # one command per idle worker
-    def take_finished(self) -> list[FinishedPage]               # page, its tasks and outputs
+    def take_ready(self) -> list[PageOutputs]                   # pages whose tasks are all done
+    def extend_page(self, page_id, requests: Sequence[TaskRequest], now_ns) -> None   # assembly needs more
+    def complete_page(self, page_id, now_ns) -> None             # assembled: the page is done
+    def fail_job(self, job_id, reason, now_ns) -> None
     def take_events(self) -> list[Event]                        # for the event log
 ```
 
@@ -172,9 +175,17 @@ class Workflow(Protocol):
     def start(self, job: Job, page: Page, new_id: NewTaskId) -> list[Task]                 # root tasks
     def children(self, task: Task, output: TaskOutput, new_id: NewTaskId) -> list[Task]    # regions → crops
     def input_image(self, task: Task, page: Image) -> Image                                # in the worker
+    def assembler(self) -> Assembler                                                       # in assembly processes
+
+class Assembler(Protocol):
+    def assemble(self, page: PageOutputs, image: Image, *, final: bool = False) -> PageDocument | NeedsTasks
 ```
 
-The planner calls the workflow to expand tasks and never encodes the pipeline itself; task expansion is pure, `input_image` runs in the worker (OpenCV). Assembling a page into Markdown/JSON is a separate CPU step per workflow, written with the node. One implementation at first: PP-StructureV3.
+The planner calls the workflow to expand tasks and never encodes the pipeline itself; task expansion is pure, `input_image` runs in the worker (OpenCV), `assembler()` in the assembly processes. One implementation at first: PP-StructureV3.
+
+**Assembly.** When every task of a page has finished the page is *ready*; the node has it assembled in a CPU process (`node/assembly.py`) and the result is either a `PageDocument` (Markdown and blocks in reading order) or `NeedsTasks(requests)`: tasks assembly needs that nobody scheduled. A `TaskRequest` is a kind, a box on the page and attributes, without an id; the planner turns it into a task of the page (`extend_page`), and once those finish the page is ready again with all outputs. The node allows 3 attempts; the last is `final` and must finish with what it has. The page is done (`page_done`, then `job_done`) only when assembled (`complete_page`); an assembly error fails the job.
+
+PP-StructureV3's assembler (`workflow/ppstructure/assemble.py`) reuses PaddleX 3.7.2's own layout-parsing code (reading order, block grouping, title levels, table cell filling, Markdown), importing only its pure-Python part (no Paddle; ~5 s to import, once per assembly process). PaddleX calls a text recognizer during assembly (a line straddling two blocks is read again per block; a block with no detected line is read whole): here the recognizer answers from the page's `assembly` recognition tasks and returns the crops it cannot answer as requests. Two deliberate differences from `PPStructureV3.predict`: detection runs on the original page in parallel with layout (not after it on a page with formulas painted white), and text lines at least 50 % inside a formula box are dropped. The import-rule test lets only `assemble.py` modules import PaddleX, and never Paddle.
 
 **Registry and config.** Adapters, runtimes and workflows register under a name; `configs/models.yaml` maps each kind to an adapter name, a runtime and options. Discovery is a plain registry: `plugins.load_builtin()` imports the built-in plugin modules once per entry point (importing them loads no framework; adapters import theirs on `load`). Loading plugins from installed packages (entry points) can be added there alone.
 
@@ -201,6 +212,7 @@ The planner calls the workflow to expand tasks and never encodes the pipeline it
 | `batch_start` / `batch_done` | worker, model, size, timing, peak bytes, max output |
 | `oom` | worker, model, size, free bytes, inputs |
 | `placement` | kinds per worker |
+| `assembly` | page, attempt, assembly time, tasks requested |
 | `page_done` | page, job, latency |
 | `job_done` / `job_failed` | job, latency, on time, reason |
 

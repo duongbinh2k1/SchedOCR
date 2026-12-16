@@ -1,0 +1,91 @@
+"""PaddleX's assembly on hand-made outputs (slow: importing PaddleX takes seconds)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+import numpy as np
+import pytest
+
+from schedocr.core.contracts import (
+    FormulaOutput,
+    LayoutOutput,
+    Region,
+    TaskOutput,
+    TextDetOutput,
+    TextLine,
+    TextRecOutput,
+)
+from schedocr.core.ids import JobId, PageId, TaskId
+from schedocr.core.jobs import Page, Task
+from schedocr.core.kinds import TaskKind
+from schedocr.workflow.base import NeedsTasks, PageDocument, PageOutputs
+
+pytestmark = pytest.mark.slow
+
+PAGE = Page(PageId("p"), JobId("j"), 0, 800, 600)
+
+
+def _task(
+    i: int, kind: TaskKind, box: tuple[int, int, int, int] | None = None, **attrs: object
+) -> Task:
+    return Task(TaskId(i), kind, PAGE.page_id, PAGE.job_id, 0, 800, 600, box=box, attrs=attrs)
+
+
+def _page(extra: Mapping[Task, TaskOutput] | None = None) -> PageOutputs:
+    line1 = ((100, 100), (500, 100), (500, 130), (100, 130))
+    line2 = ((100, 140), (450, 140), (450, 170), (100, 170))
+    tasks_outputs: dict[Task, TaskOutput] = {
+        _task(1, TaskKind.LAYOUT): LayoutOutput(
+            (
+                Region((90, 90, 520, 180), "text", 0.9),
+                Region((90, 300, 520, 360), "formula", 0.9),
+                Region((90, 400, 520, 450), "text", 0.9),  # no detected line: read whole
+            )
+        ),
+        _task(2, TaskKind.TEXT_DET): TextDetOutput((TextLine(line1, 0.9), TextLine(line2, 0.9))),
+        _task(3, TaskKind.TEXT_REC, (100, 100, 500, 130), polygon=line1): TextRecOutput(
+            "First line of text.", 0.99
+        ),
+        _task(4, TaskKind.TEXT_REC, (100, 140, 450, 170), polygon=line2): TextRecOutput(
+            "Second line.", 0.99
+        ),
+        _task(5, TaskKind.FORMULA, (90, 300, 520, 360)): FormulaOutput("E=mc^2", 6),
+        **(extra or {}),
+    }
+    return PageOutputs(
+        PAGE,
+        {t.task_id: t for t in tasks_outputs},
+        {t.task_id: o for t, o in tasks_outputs.items()},
+    )
+
+
+def test_a_page_is_assembled_and_asks_for_the_text_no_line_covers() -> None:
+    from schedocr.workflow.ppstructure.assemble import ASSEMBLY_ATTR, PaddleXAssembler
+
+    image = np.full((600, 800, 3), 255, dtype=np.uint8)
+    assembler = PaddleXAssembler()
+    first = assembler.assemble(_page(), image)
+    assert isinstance(first, NeedsTasks)
+    [request] = first.requests
+    assert request.kind is TaskKind.TEXT_REC and request.attrs == {ASSEMBLY_ATTR: True}
+
+    answer = {
+        _task(6, TaskKind.TEXT_REC, request.box, **{ASSEMBLY_ATTR: True}): TextRecOutput(
+            "A paragraph read whole.", 0.95
+        )
+    }
+    doc = assembler.assemble(_page(answer), image)
+    assert isinstance(doc, PageDocument)
+    md = doc.markdown
+    assert (
+        md.index("First line of text.") < md.index("E=mc^2") < md.index("A paragraph read whole.")
+    )
+    assert [b.label for b in doc.blocks] == ["text", "formula", "text"]
+
+
+def test_the_final_attempt_assembles_with_what_it_has() -> None:
+    from schedocr.workflow.ppstructure.assemble import PaddleXAssembler
+
+    doc = PaddleXAssembler().assemble(_page(), np.full((600, 800, 3), 255, np.uint8), final=True)
+    assert isinstance(doc, PageDocument) and "Second line." in doc.markdown

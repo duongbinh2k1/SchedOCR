@@ -25,6 +25,7 @@ from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ProfileSet
 from schedocr.planner.planner import Planner, WorkerSpec
 from schedocr.planner.policies import BASELINES, make_policies
+from schedocr.workflow.base import PageOutputs, TaskRequest
 from schedocr.workflow.ppstructure.workflow import PPStructureV3
 
 W0, W1 = WorkerId("w0"), WorkerId("w1")
@@ -54,8 +55,19 @@ def execute(cmd: Command, oom: Callable[[Run], bool] = lambda _: False) -> Resul
             )
 
 
+def complete_ready(p: Planner, now: int) -> list[PageOutputs]:
+    """Assemble every ready page at once (a stand-in for the node's assembly)."""
+    ready = p.take_ready()
+    for page in ready:
+        p.complete_page(page.page.page_id, now)
+    return ready
+
+
 def drive(
-    p: Planner, oom: Callable[[Run], bool] = lambda _: False, limit: int = 1000
+    p: Planner,
+    oom: Callable[[Run], bool] = lambda _: False,
+    limit: int = 1000,
+    on_ready: Callable[[list[PageOutputs]], object] = lambda _: None,
 ) -> list[Command]:
     """Run the planner to completion, one command per worker per tick."""
     sent: list[Command] = []
@@ -69,6 +81,7 @@ def drive(
         now += 10
         for cmd in commands:
             p.on_result(execute(cmd, oom), now)
+        on_ready(complete_ready(p, now))
         assert len(sent) < limit
     return sent
 
@@ -76,8 +89,9 @@ def drive(
 def test_a_page_runs_through_the_whole_pipeline() -> None:
     p = planner()
     p.submit(job("a"), 0)
-    sent = drive(p)
-    [page] = p.take_finished()
+    pages: list[PageOutputs] = []
+    sent = drive(p, on_ready=pages.extend)
+    [page] = pages
     kinds = sorted(t.kind for t in page.tasks.values())
     assert kinds == sorted(
         [TaskKind.LAYOUT, TaskKind.TEXT_DET, TaskKind.TABLE, TaskKind.FORMULA]
@@ -117,9 +131,10 @@ def test_b0_loads_every_model_first_and_never_evicts() -> None:
 def test_lru_evicts_to_make_room_in_a_small_budget() -> None:
     p = planner("B2", budget=50 + 250)  # context + room for two models of 100 B
     p.submit(job("a", pages=2), 0)
-    sent = drive(p)
+    pages: list[PageOutputs] = []
+    sent = drive(p, on_ready=pages.extend)
     assert any(isinstance(c, Evict) for c in sent)
-    assert len(p.take_finished()) == 2
+    assert len(pages) == 2
 
 
 def test_a_budget_that_fits_no_model_is_refused() -> None:
@@ -130,10 +145,11 @@ def test_a_budget_that_fits_no_model_is_refused() -> None:
 def test_a_model_that_cannot_fit_under_b0_fails_its_job_instead_of_stalling() -> None:
     p = planner("B0", budget=50 + 250)
     p.submit(job("a"), 0)
-    drive(p)
+    pages: list[PageOutputs] = []
+    drive(p, on_ready=pages.extend)
     events = p.take_events()
     assert [e.fields["job"] for e in events if e.ev is Ev.JOB_FAILED] == ["a"]
-    assert p.take_finished() == []
+    assert pages == []
 
 
 def test_an_oom_batch_is_requeued_and_a_single_input_oom_fails_the_job() -> None:
@@ -159,6 +175,7 @@ def test_work_of_a_dead_worker_moves_to_another() -> None:
     p = planner(workers=2)
     p.submit(job("a", pages=2), 0)
     killed = False
+    done = 0
     now = 0
     while not p.idle:
         now += 10
@@ -168,7 +185,8 @@ def test_work_of_a_dead_worker_moves_to_another() -> None:
                 p.on_result(WorkerDied(W1, "test"), now)
             else:
                 p.on_result(execute(cmd), now)
-    assert killed and len(p.take_finished()) == 2
+        done += len(complete_ready(p, now))
+    assert killed and done == 2
 
 
 def test_two_workers_share_the_work() -> None:
@@ -191,3 +209,37 @@ def test_fifo_finishes_a_page_before_starting_the_next() -> None:
     drive(p)
     done = [e.fields["page"] for e in p.take_events() if e.ev is Ev.PAGE_DONE]
     assert done == ["a-p0", "a-p1", "a-p2"]
+
+
+def test_assembly_can_ask_for_more_tasks_on_a_page() -> None:
+    p = planner()
+    p.submit(job("a"), 0)
+    now, ready = 0, list[PageOutputs]()
+    while not ready:
+        now += 10
+        for cmd in p.step(now):
+            p.on_result(execute(cmd), now)
+        ready = p.take_ready()
+    [page] = ready
+    request = TaskRequest(TaskKind.TEXT_REC, (5, 5, 25, 15), {"assembly": True})
+    p.extend_page(page.page.page_id, [request], now)
+    assert not p.idle
+    [run] = p.step(now)
+    assert isinstance(run, Run) and run.tasks[0].box == (5, 5, 25, 15)
+    assert (run.tasks[0].width, run.tasks[0].height) == (20, 10)
+    p.on_result(execute(run), now + 10)
+    [again] = p.take_ready()  # ready again, with the extra output
+    assert len(again.outputs) == len(page.outputs) + 1
+    p.complete_page(page.page.page_id, now + 20)
+    assert p.idle
+    assert [e.ev for e in p.take_events()][-2:] == [Ev.PAGE_DONE, Ev.JOB_DONE]
+
+
+def test_only_ready_pages_can_be_extended_or_completed() -> None:
+    p = planner()
+    p.submit(job("a"), 0)
+    page_id = job("a").pages[0].page_id
+    with pytest.raises(ValueError, match="not ready"):
+        p.complete_page(page_id, 0)
+    with pytest.raises(ValueError, match="not ready"):
+        p.extend_page(page_id, [TaskRequest(TaskKind.TEXT_REC, (0, 0, 1, 1))], 0)

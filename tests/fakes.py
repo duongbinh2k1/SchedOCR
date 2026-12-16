@@ -8,6 +8,7 @@ from typing import Any
 
 from schedocr.core.contracts import (
     FormulaOutput,
+    Image,
     LayoutOutput,
     Region,
     TableOutput,
@@ -23,6 +24,15 @@ from schedocr.core.spec import AdapterSpec
 from schedocr.models.base import adapters
 from schedocr.runtime.base import MemoryStats, Runtime, runtimes
 from schedocr.runtime.budget import BudgetSplit
+from schedocr.workflow.base import (
+    Assembler,
+    NeedsTasks,
+    PageDocument,
+    PageOutputs,
+    TaskRequest,
+    workflows,
+)
+from schedocr.workflow.ppstructure.workflow import PPStructureV3
 
 
 @runtimes.register("fake")
@@ -152,7 +162,12 @@ def _first_to_claim(marker: Path) -> bool:
     return True
 
 
-def fake_catalog(path: Path, die_on: str | None = None, die_once: Path | None = None) -> Path:
+def fake_catalog(
+    path: Path,
+    die_on: str | None = None,
+    die_once: Path | None = None,
+    workflow: str = "ppstructure-v3",
+) -> Path:
     """A catalog of fake models, one per kind, for the PP-StructureV3 workflow."""
     import yaml
 
@@ -169,9 +184,32 @@ def fake_catalog(path: Path, die_on: str | None = None, die_once: Path | None = 
         for k in TaskKind
     }
     doc = {
-        "workflow": "ppstructure-v3",
+        "workflow": workflow,
         "models": models,
         "use": {str(k): "fake" for k in TaskKind},
     }
     path.write_text(yaml.safe_dump(doc), encoding="utf-8")
     return path
+
+
+class FakeAssembler:
+    """Asks once for one extra recognition per page, then returns the recognized texts."""
+
+    def assemble(
+        self, page: PageOutputs, image: Image, *, final: bool = False
+    ) -> PageDocument | NeedsTasks:
+        extra = [t for t in page.tasks.values() if t.attrs.get("assembly")]
+        if not extra and not final:
+            return NeedsTasks((TaskRequest(TaskKind.TEXT_REC, (0, 0, 10, 10), {"assembly": True}),))
+        texts = [o.text for o in page.outputs.values() if isinstance(o, TextRecOutput)]
+        return PageDocument("\n".join(texts), ())
+
+
+@workflows.register("ppstructure-fake")
+class FakeWorkflow(PPStructureV3):
+    """PP-StructureV3's task expansion with the fake assembler."""
+
+    name = "ppstructure-fake"
+
+    def assembler(self) -> Assembler:
+        return FakeAssembler()

@@ -10,6 +10,7 @@ import fakes
 from schedocr.core.events import Ev
 from schedocr.core.ids import WorkerId
 from schedocr.eventlog import read_events
+from schedocr.node.assembly import ProcessAssembly
 from schedocr.node.pool import ProcessPool
 from schedocr.worker.process import WorkerConfig
 
@@ -23,14 +24,15 @@ def pool(catalog: Path, names: list[str]) -> ProcessPool:
     )
 
 
-def test_worker_processes_run_jobs_end_to_end(tmp_path: Path) -> None:
-    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+def test_worker_and_assembly_processes_run_jobs_end_to_end(tmp_path: Path) -> None:
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml", workflow="ppstructure-fake")
     p = pool(catalog, ["w0", "w1"])
+    assembly = ProcessAssembly("ppstructure-fake", processes=2, plugins=("fakes",))
     try:
-        finished = run(p, catalog, tmp_path / "events.jsonl")
+        finished = run(p, catalog, tmp_path / "events.jsonl", assembly=assembly)
     finally:
         p.close()
-    assert len(finished) == 6 and all(len(f.outputs) == 6 for f in finished)
+    assert len(finished) == 6 and all(len(p.outputs) == 7 for p, _ in finished)
 
 
 def test_the_work_of_a_dead_worker_process_moves_to_the_other(tmp_path: Path) -> None:
