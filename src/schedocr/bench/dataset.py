@@ -9,7 +9,6 @@ from enum import StrEnum
 from pathlib import Path
 
 ANNOTATIONS = "OmniDocBench.json"
-IMAGES = "images"
 FORMULA_CATEGORY = "equation_isolated"
 TABLE_CATEGORY = "table"
 FORMULA_HEAVY_MIN = 3

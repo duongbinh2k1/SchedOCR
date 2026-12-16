@@ -18,10 +18,9 @@ def test_costs_are_linear_in_items_pixels_and_output_length() -> None:
     assert p.run_ns(n=4, batch_px=100, max_out=10) == 100 + 40 + 100 + 50
 
 
-def test_a_profile_set_finds_models_by_kind_and_rejects_duplicates() -> None:
+def test_a_profile_set_finds_models_and_rejects_duplicates() -> None:
     a, b = profile(TaskKind.FORMULA, "a"), profile(TaskKind.FORMULA, "b")
     ps = ProfileSet("gpu", 200, [a, b, profile(TaskKind.LAYOUT, "l")])
-    assert ps.models_for(TaskKind.FORMULA) == (a.model, b.model)
     assert ps[a.model] is a and len(ps) == 3
     with pytest.raises(KeyError, match="no profile"):
         ps[ModelKey(TaskKind.TABLE, "t")]

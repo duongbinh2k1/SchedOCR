@@ -50,7 +50,7 @@ Per model, linear in the batch:
 4. *Fit*: non-negative least squares on relative error (weights 1/cost: costs span orders of magnitude, and plain squared error lets the largest batch decide the fit) over `base, per_item, per_px` (+ `per_out` when `spec.autoregressive`), exhaustive over term subsets; reported with the median relative error (R² misleads when a cost barely varies, e.g. detection on pages resized to one size). The profile's `max_batch` is the largest size that still raises throughput by ≥ 5 % *according to the fitted cost* for a typical input: raw samples differ in inputs, and a batch's longest output grows with its size, which would hide the gain of batching a decoder.
 5. *Context*: device memory the worker holds with no model loaded after it has run models (CUDA context, kernels).
 
-The raw samples are written next to the profile (`<profile>.samples.jsonl`), so a profile can be inspected or refitted without the GPU.
+The raw samples are written next to the profile (`<profile>.samples.jsonl`), so a profile can be inspected without the GPU.
 
 Memory comes from NVML (Paddle's counters miss predictor memory); readings settle 0.5 s because NVML lags on WSL2. Profiling runs under a 12 GiB allocator limit, so an oversized batch fails with OOM instead of spilling to system memory.
 

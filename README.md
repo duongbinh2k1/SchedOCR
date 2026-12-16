@@ -13,4 +13,4 @@ SchedOCR places a planner between incoming documents and the GPU:
 - with several worker processes on one GPU, the planner decides which worker runs which model, from the measured load;
 - (phase 2) a dispatcher routes jobs across several GPU nodes from each node's state.
 
-Status: design phase. See [docs/README.md](docs/README.md).
+Status: built and tested; experiments under way (see [docs/05-plan.md](docs/05-plan.md)). Documentation: [docs/README.md](docs/README.md).

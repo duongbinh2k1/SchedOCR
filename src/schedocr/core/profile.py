@@ -6,7 +6,7 @@ import math
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 
-from schedocr.core.kinds import ModelKey, TaskKind
+from schedocr.core.kinds import ModelKey
 from schedocr.core.spec import AdapterSpec
 
 Hints = tuple[tuple[str, float], ...]
@@ -85,7 +85,7 @@ class ModelProfile:
 class ProfileSet:
     """Every profiled model on one GPU, plus the memory a worker holds outside its allocator."""
 
-    __slots__ = ("_by_kind", "_profiles", "context_bytes", "gpu")
+    __slots__ = ("_profiles", "context_bytes", "gpu")
 
     def __init__(self, gpu: str, context_bytes: int, profiles: Iterable[ModelProfile]) -> None:
         if context_bytes < 0:
@@ -97,9 +97,6 @@ class ProfileSet:
             if p.model in self._profiles:
                 raise ValueError(f"duplicate profile for {p.model}")
             self._profiles[p.model] = p
-        self._by_kind: Mapping[TaskKind, tuple[ModelKey, ...]] = {
-            k: tuple(sorted(m for m in self._profiles if m.kind is k)) for k in TaskKind
-        }
 
     def __getitem__(self, model: ModelKey) -> ModelProfile:
         try:
@@ -115,6 +112,3 @@ class ProfileSet:
 
     def __len__(self) -> int:
         return len(self._profiles)
-
-    def models_for(self, kind: TaskKind) -> tuple[ModelKey, ...]:
-        return self._by_kind[kind]
