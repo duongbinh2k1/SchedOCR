@@ -34,7 +34,8 @@ def env_check(device: int = 0) -> None:
 
     state = gpu_state(device)
     typer.echo(
-        f"GPU {device}: {state.used_bytes // MIB} MiB used of {state.total_bytes // MIB} MiB "
+        f"GPU {device}: {state.used_bytes // MIB} MiB used (+{state.reserved_bytes // MIB} MiB "
+        f"reserved by the driver) of {state.total_bytes // MIB} MiB "
         f"(busy above {BUSY_BYTES // MIB} MiB)"
     )
     if not state.free_for_experiments:

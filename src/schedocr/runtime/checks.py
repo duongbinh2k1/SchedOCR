@@ -29,7 +29,8 @@ SETTLE_S = 1.0  # NVML readings lag allocations by up to this long
 @dataclass(frozen=True, slots=True)
 class GpuState:
     total_bytes: int
-    used_bytes: int
+    used_bytes: int  # by processes, as nvidia-smi shows it
+    reserved_bytes: int  # held by the driver; usable by no process
 
     @property
     def free_for_experiments(self) -> bool:
@@ -40,8 +41,11 @@ def gpu_state(device_index: int = 0) -> GpuState:
     import pynvml
 
     pynvml.nvmlInit()
-    info = pynvml.nvmlDeviceGetMemoryInfo(pynvml.nvmlDeviceGetHandleByIndex(device_index))
-    return GpuState(int(info.total), int(info.used))
+    handle = pynvml.nvmlDeviceGetHandleByIndex(device_index)
+    # version 2 counts the driver's reservation apart; version 1's "used" includes it, and
+    # recent drivers reserve a few hundred MiB, which is not another process at work
+    info = pynvml.nvmlDeviceGetMemoryInfo(handle, version=pynvml.nvmlMemory_v2)
+    return GpuState(int(info.total), int(info.used), int(info.reserved))
 
 
 @dataclass(frozen=True, slots=True)
