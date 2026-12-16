@@ -19,12 +19,14 @@ import zmq
 from schedocr.core.commands import Result, WorkerDied
 from schedocr.core.ids import WorkerId
 from schedocr.worker.process import WorkerConfig, serve
-from schedocr.worker.protocol import Request, Stop, Stopped, decode_reply, encode
+from schedocr.worker.protocol import Ping, Ready, Request, Stop, Stopped, decode_reply, encode
 from schedocr.worker.worker import Worker
 
 log = logging.getLogger(__name__)
 
 STOP_TIMEOUT_MS = 30_000
+READY_TIMEOUT_MS = 300_000  # importing the framework and initialising the GPU
+READY_POLL_MS = 200
 
 
 class WorkerPool(Protocol):
@@ -95,6 +97,29 @@ class ProcessPool:
         for sock in self._socks.values():
             self._poller.register(sock, zmq.POLLIN)
         self._by_sock = {sock: w for w, sock in self._socks.items()}
+        self._wait_ready()
+
+    def _wait_ready(self) -> None:
+        """Every worker has configured its runtime; a worker that dies first is an error."""
+        for worker, sock in self._socks.items():
+            # a REQ socket blocks on send until its peer connects, so wait for that first
+            self._await_start(worker, zmq.POLLOUT)
+            sock.send(encode(Ping()))
+            self._await_start(worker, zmq.POLLIN)
+            reply = decode_reply(sock.recv())
+            if not isinstance(reply, Ready):
+                self.close()
+                raise RuntimeError(f"{worker} failed to start: {reply}")
+
+    def _await_start(self, worker: WorkerId, event: int) -> None:
+        waited = 0
+        while not self._socks[worker].poll(READY_POLL_MS, event):
+            waited += READY_POLL_MS
+            proc = self._procs[worker]
+            if not proc.is_alive() or waited >= READY_TIMEOUT_MS:
+                why = f"exited with {proc.exitcode}" if not proc.is_alive() else "timed out"
+                self.close()
+                raise RuntimeError(f"{worker} did not start: {why}")
 
     @property
     def workers(self) -> Sequence[WorkerId]:
@@ -112,7 +137,7 @@ class ProcessPool:
             worker = self._by_sock[sock]
             reply = decode_reply(sock.recv())
             self._busy.discard(worker)
-            if isinstance(reply, Stopped):
+            if isinstance(reply, (Ready, Stopped)):
                 continue
             if isinstance(reply, WorkerDied):
                 self._forget(worker)

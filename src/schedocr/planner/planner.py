@@ -101,7 +101,9 @@ class Planner:
         command, worker.running = worker.running, None
         match result:
             case Loaded():
-                worker.resident[result.model] = result.weights_bytes
+                # accounting uses the profiled weights: a reading taken right after a load
+                # is unreliable (NVML lags on WSL2); the reported bytes go to the log only
+                worker.resident[result.model] = self._profiles[result.model].weights_bytes
                 worker.last_used_ns[result.model] = now_ns
                 self._emit(
                     Ev.LOAD,

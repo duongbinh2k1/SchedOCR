@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 from pathlib import Path
 
 import numpy as np
@@ -50,7 +51,17 @@ def run(
     assembly = assembly or InlineAssembly(fakes.FakeAssembler())
     try:
         with EventLog(log, "test") as events:
-            node = Node(planner, pool, images, assembly, lambda p, d: done.append((p, d)), events)
+            # a clock that advances a fixed step per reading keeps in-process runs deterministic
+            ticks = itertools.count(0, 100_000)
+            node = Node(
+                planner,
+                pool,
+                images,
+                assembly,
+                lambda p, d: done.append((p, d)),
+                events,
+                clock=lambda: next(ticks),
+            )
             node.run(arrivals)
     finally:
         images.close()
@@ -89,8 +100,9 @@ def test_each_page_image_is_sent_once_and_dropped_after(tmp_path: Path) -> None:
         put_page(page_id, image)
 
     worker.put_page = spy  # type: ignore[method-assign]
-    run(InProcessPool([worker]), catalog, tmp_path / "events.jsonl")
+    done = run(InProcessPool([worker]), catalog, tmp_path / "events.jsonl")
     assert sorted(sent) == sorted(set(sent)) and len(sent) == 6
-    # pages are dropped with the next request: only pages that finished after the worker's
-    # last request (here, the last job's) are still held
-    assert {str(p).split("-")[0] for p in worker._pages} <= {"j2"}
+    # releases ride on the worker's next request: what it still holds are pages that
+    # finished after its last request, never a page in flight, and not every page
+    held = set(worker._pages)
+    assert held <= {p.page.page_id for p, _ in done} and len(held) < len(sent)

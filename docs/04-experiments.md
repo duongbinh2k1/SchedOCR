@@ -35,8 +35,8 @@
 ## 4.4. Workloads
 
 - **Data:** OmniDocBench v1.6 (1651 pages, nine document sources), pinned dataset revision.
-- **Traces:** jobs of 1–46 pages drawn from the dataset, open-loop Poisson arrivals; fixed seed per trace.
-- **Mixes:** text-only (pages without formulas or tables), formula-heavy (≥ 3 formulas per page), mixed (natural distribution).
+- **Traces:** jobs of 1–46 pages drawn from the dataset (70 % short jobs of 1–2 pages, the rest 20–46 pages), open-loop Poisson arrivals at a given offered load in pages per second; fixed seed per trace (`schedocr trace`, `bench/trace.py`). Quality runs use every page of the set once, as one-page jobs.
+- **Mixes:** text-only (pages without formulas or tables: 908 pages), formula-heavy (≥ 3 displayed formulas per page: 222 pages), mixed (all 1651 pages), classified from OmniDocBench's layout annotations.
 - **Load sweep:** arrival rate from 0.25× to 2× measured capacity, for H4 and for capacity curves.
 - **Full-dataset run:** all 1651 pages, for quality scoring and long-run stability.
 

@@ -8,6 +8,15 @@
 - Model weights live in `./models` (`PADDLE_PDX_CACHE_HOME`, PaddleX layout `official_models/<name>/`); point elsewhere with `SCHEDOCR_MODEL_DIR` or a symlink. The directory is not committed.
 - GPU tests: `make test-gpu` (contract tests spawn one process per model, since a budget is set once per process). The GPU must be free of other processes.
 
+Running experiments:
+
+```bash
+schedocr trace results/traces/mixed_l025.jsonl --jobs 30 --pages-per-s 0.25 --mix mixed
+schedocr replay results/traces/mixed_l025.jsonl --out results/runs/mixed_b2_4g --baseline B2 --budget-gib 4
+```
+
+A trace is JSON lines (a `meta` header, then one job per line with its arrival time and pages, paths relative to `--pages-root`). `--each-page-once [--limit N]` makes the quality-run trace. A result directory holds one run: `config.json` (resolved configuration and trace header), `events.jsonl`, `pages/*.md` (named after the source image, for scoring) and `documents.jsonl` (blocks per page); `replay` refuses a directory that already holds a run unless `--overwrite`.
+
 ## 7.2. WSL2 limits
 
 - **No per-process VRAM in NVML.** WSL2 does not report memory per process, so the budget is enforced inside each worker with Paddle's allocator limit (`FLAGS_gpu_memory_limit_mb`) and checked from whole-GPU NVML readings, taken while the worker is the only GPU process.

@@ -56,6 +56,18 @@ class Worker:
     def loaded(self) -> frozenset[ModelKey]:
         return frozenset(self._loaded)
 
+    def warm_up(self, model: ModelKey) -> None:
+        """Load and unload ``model`` once, before taking work: the first model of a process
+        pays one-off costs (importing the framework's model library, GPU library handles,
+        kernel selection) that are not part of any later load."""
+        if self._loaded:
+            raise RuntimeError("warm up before loading anything")
+        entry = self._models[model]
+        adapter = build_adapter(entry.adapter, entry.options)
+        adapter.load(self._runtime)
+        adapter.unload()
+        self._runtime.release()
+
     def spec(self, model: ModelKey) -> AdapterSpec:
         """The loaded model's spec (the profiling tool copies it into the profile)."""
         return self._adapter(model).spec

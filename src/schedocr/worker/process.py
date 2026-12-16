@@ -1,7 +1,9 @@
 """The worker process: one runtime, one :class:`Worker`, a request/reply loop.
 
 Started by the node (``node/pool.py``) in a fresh process, so the runtime can enforce the
-worker's budget before the framework is imported. Any error other than the runtime's
+worker's budget before the framework is imported. The worker answers the node's first
+``Ping`` only once its runtime is configured and, optionally, warmed up, so start-up is not
+charged to the first jobs of a run. Any error other than the runtime's
 ``OutOfMemory`` (which the worker turns into ``RunOom``) is fatal: the worker replies
 ``WorkerDied`` with the reason and exits.
 """
@@ -16,6 +18,7 @@ from pathlib import Path
 
 from schedocr.core.commands import WorkerDied
 from schedocr.core.ids import WorkerId
+from schedocr.core.kinds import ModelKey
 from schedocr.runtime.budget import BudgetSplit
 
 log = logging.getLogger(__name__)
@@ -31,6 +34,7 @@ class WorkerConfig:
     device_index: int = 0
     model_dir: Path = Path("models")
     plugins: Sequence[str] = ()  # extra plugin modules to import (e.g. test fakes)
+    warm_up: ModelKey | None = None  # loaded and unloaded once before the worker is ready
 
 
 def serve(cfg: WorkerConfig) -> None:
@@ -39,7 +43,7 @@ def serve(cfg: WorkerConfig) -> None:
     from schedocr.config.loader import load_catalog
     from schedocr.plugins import load_builtin
     from schedocr.runtime.base import runtimes
-    from schedocr.worker.protocol import Request, Stopped, decode_message, encode
+    from schedocr.worker.protocol import Ping, Ready, Stop, Stopped, decode_message, encode
     from schedocr.worker.worker import Worker
     from schedocr.workflow.base import workflows
 
@@ -50,6 +54,8 @@ def serve(cfg: WorkerConfig) -> None:
     runtime = runtimes.get(cfg.runtime)(device_index=cfg.device_index, model_dir=cfg.model_dir)
     runtime.configure(cfg.budget)
     worker = Worker(cfg.worker_id, runtime, catalog.models, workflows.get(catalog.workflow)())
+    if cfg.warm_up is not None:
+        worker.warm_up(cfg.warm_up)
 
     ctx = zmq.Context()
     sock = ctx.socket(zmq.REP)
@@ -58,7 +64,10 @@ def serve(cfg: WorkerConfig) -> None:
     try:
         while True:
             message = decode_message(sock.recv())
-            if not isinstance(message, Request):
+            if isinstance(message, Ping):
+                sock.send(encode(Ready()))
+                continue
+            if isinstance(message, Stop):
                 sock.send(encode(Stopped()))
                 return
             try:

@@ -73,6 +73,10 @@ class PaddleRuntime:
         paddle.device.set_device(self._device)
         self._paddle = paddle
         self._limit = None if budget is None else budget.allocator_limit_bytes
+        # Create the CUDA context now: otherwise the first model load pays for it (about
+        # 10 s on first use) and its memory is counted as that model's weights.
+        paddle.zeros([1]).numpy()
+        self.release()
 
     def memory_stats(self) -> MemoryStats:
         used = max(0, self._reader()() - self._baseline)

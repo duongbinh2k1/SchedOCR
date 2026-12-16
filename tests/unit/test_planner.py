@@ -243,3 +243,22 @@ def test_only_ready_pages_can_be_extended_or_completed() -> None:
         p.complete_page(page_id, 0)
     with pytest.raises(ValueError, match="not ready"):
         p.extend_page(page_id, [TaskRequest(TaskKind.TEXT_REC, (0, 0, 1, 1))], 0)
+
+
+def test_memory_accounting_uses_profiled_weights_not_the_reported_ones() -> None:
+    # a worker that reports 0 bytes per load (a reading taken too early) must not make the
+    # planner believe every model fits: with room for two models, it still evicts
+    p = planner("B2", budget=50 + 250)
+    p.submit(job("a", pages=2), 0)
+    sent: list[Command] = []
+    now = 0
+    while not p.idle:
+        now += 10
+        for cmd in p.step(now):
+            sent.append(cmd)
+            result = execute(cmd)
+            if isinstance(result, Loaded):
+                result = Loaded(result.worker, result.model, 0, result.timing)
+            p.on_result(result, now)
+        complete_ready(p, now)
+    assert any(isinstance(c, Evict) for c in sent)
