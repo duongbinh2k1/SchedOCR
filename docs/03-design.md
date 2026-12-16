@@ -6,12 +6,17 @@ Sections marked **[new]** are outlines, to be designed in detail when implemente
 
 ```python
 class Planner:
-    def submit(self, job: Job, now_ns: int) -> Admission         # admit or reject, with reason
-    def on_result(self, result: WorkerResult, now_ns: int) -> None
-    def step(self, now_ns: int) -> list[Command]                 # commands for idle workers
+    def __init__(self, workflow, profiles, use, workers: Sequence[WorkerSpec], policies: Policies)
+    def submit(self, job: Job, now_ns: int) -> None             # admission (§3.9) returns a verdict
+    def on_result(self, result: Result, now_ns: int) -> None
+    def step(self, now_ns: int) -> list[Command]                # one command per idle worker
+    def take_finished(self) -> list[FinishedPage]               # page, its tasks and outputs
+    def take_events(self) -> list[Event]                        # for the event log
 ```
 
 - Inputs are events with explicit timestamps; the planner never reads a clock, so a run can be replayed from its event log in tests.
+- Policies are strategies composed per run (`planner/policies.py`): `Ordering.key(task, job, page)`, `Batching.size(model, worker, ready)`, `Residency.preload(worker, models)` / `victim(worker, keep)`. A switch value names one implementation; baselines name a combination (`B0` = fifo + fixed + all, `B2` = fifo + fixed + lru). New policies are new classes in the tables, not branches in the planner.
+- `step` picks, for each idle worker, the kind whose queue head comes first in the ordering among the kinds the worker may run; if its model is not resident it loads it (or evicts the residency policy's victim first). If the model can never fit (nothing may be evicted), the head's job fails with the reason instead of the planner stalling.
 - Commands: `Load(worker, model)`, `Evict(worker, model)`, `Run(worker, model, tasks)`. A worker runs one command at a time.
 - Results: `Loaded(weights_bytes, timing)`, `Evicted(timing)`, `RunDone(outputs, timing, peak_bytes)`, `RunOom(tasks)`, `WorkerDied(reason)`. `RunOom` carries no memory figure: the planner knows what it expected to be free from its own accounting.
 - Children of a finished task (regions from layout, lines from det) are created through the workflow (§3.12); the planner tracks the page DAG without encoding the pipeline.
@@ -65,6 +70,8 @@ Memory comes from NVML (Paddle's counters miss predictor memory); readings settl
 - If the budget is short, evict the resident model needed furthest in the future given the queues and expected fan-out (Belady-like lookahead), never one with a running batch.
 
 ## 3.7. OOM recovery
+
+*Implemented so far (skeleton):* a batch OOM requeues the batch and halves the model's batch cap for the rest of the run; a single-input OOM fails its job. The rules below replace this in month 2.
 
 - Batch OOM (n > 1): halve the kind's cap, requeue all tasks, no retry counted.
 - Single-input OOM: record the memory that was free as that input's floor (grown ×1.25 on repeat, capped at an empty worker's room unless it already failed with that room); count one retry.
