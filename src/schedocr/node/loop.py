@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterable
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 
-from schedocr.core.commands import Command, Run
+from schedocr.core.commands import Command, Run, WorkerDied
 from schedocr.core.events import Ev, Event
 from schedocr.core.ids import JobId, PageId, WorkerId
 from schedocr.core.jobs import Job, Page
@@ -35,6 +35,10 @@ IDLE_WAIT_MS = 50
 # While pages are being assembled, the loop looks at them this often.
 ASSEMBLY_POLL_MS = 5
 MAX_ASSEMBLY_ATTEMPTS = 3
+# A worker that dies is replaced at most this many times (02-architecture §2.5).
+MAX_RESTARTS = 3
+# Work pending and nothing happening this long: the run stops with an error, not a hang.
+STALL_NS = 300_000_000_000
 JOB_ENDS = frozenset({Ev.JOB_DONE, Ev.JOB_FAILED, Ev.JOB_REJECTED})
 
 
@@ -59,6 +63,11 @@ class _Shipping:
 
     def drops(self, worker: WorkerId) -> tuple[PageId, ...]:
         return tuple(self.to_drop.pop(worker, ()))
+
+    def lost(self, worker: WorkerId) -> None:
+        """The worker's process is gone, and the pages it held with it."""
+        self.held.pop(worker, None)
+        self.to_drop.pop(worker, None)
 
 
 @dataclass(slots=True)
@@ -94,6 +103,8 @@ class Node:
         self._start = 0
         self._name = name
         self._intake: Intake = TraceIntake(())
+        self._restarts: dict[WorkerId, int] = {}
+        self._progress_ns = 0  # when something last happened
 
     def run(self, arrivals: Iterable[Arrival]) -> None:
         """Until every job has arrived and finished (or failed)."""
@@ -108,16 +119,34 @@ class Node:
             now = self._now()
             for job in intake.poll(now, lambda: self._planner.report(self._name, self._now())):
                 self._submit(job, now)
+                self._progress_ns = now
             for command in self._planner.step(now):
                 self._send(command)
+                self._progress_ns = now
             self._flush()
             self._collect_assembled()
             if not self._planner.idle and not self._planner.can_progress:
                 raise RuntimeError("no live worker can run the remaining work")
+            if not self._planner.idle and now - self._progress_ns > STALL_NS:
+                self._flush()
+                state = self._planner.describe()
+                self._record(Event(Ev.STALLED, now, {"state": state}))
+                raise RuntimeError(f"no progress for {STALL_NS // 10**9} s: {state}")
             for result in self._pool.receive(self._wait_ms(now)):
-                self._planner.on_result(result, self._now())
+                self._progress_ns = self._now()
+                self._planner.on_result(result, self._progress_ns)
+                if isinstance(result, WorkerDied):
+                    self._restart(result.worker)
         self._flush()
         self._record(Event(Ev.RUN_END, self._now()))
+
+    def _restart(self, worker: WorkerId) -> None:
+        self._shipping.lost(worker)
+        if self._restarts.get(worker, 0) >= MAX_RESTARTS:
+            return
+        self._restarts[worker] = self._restarts.get(worker, 0) + 1
+        if self._pool.restart(worker):
+            self._planner.worker_restarted(worker, self._now())
 
     def _wait_ms(self, now: int) -> int:
         wait = min(IDLE_WAIT_MS, self._intake.wait_ms(now))
@@ -148,6 +177,8 @@ class Node:
             if event.ev in JOB_ENDS:
                 self._intake.ended(JobId(event.fields["job"]), str(event.ev), event.ts_ns)
         for page in self._planner.take_ready():
+            if page.page.page_id not in self._pages:
+                continue  # its job failed
             attempt = self._attempts.get(page.page.page_id, 0) + 1
             self._attempts[page.page.page_id] = attempt
             image = self._images.get(page.page)
@@ -167,12 +198,15 @@ class Node:
     def _assembled(self, item: _Assembling) -> None:
         page = item.page.page
         now = self._now()
+        self._progress_ns = now
         if page.page_id not in self._pages:
             return  # its job failed meanwhile
         try:
             done = item.future.result()
         except Exception as e:
             self._planner.fail_job(page.job_id, f"assembly of {page.page_id}: {e!r}", now)
+            # at once: a sibling page assembled in this same pass must see the job is gone
+            self._forget_job_pages(page.job_id)
             return
         more = len(done.result.requests) if isinstance(done.result, NeedsTasks) else 0
         self._record(

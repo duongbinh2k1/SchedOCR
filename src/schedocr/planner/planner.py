@@ -74,6 +74,11 @@ class Planner:
         self._ready: list[PageOutputs] = []
         # Free memory when each worker's current batch was sent (for OOM floors).
         self._room: dict[WorkerId, int] = {}
+        # tasks that were running when a worker died: run alone after that; a second death
+        # fails their job (02-architecture §2.5)
+        self._crashed: set[TaskId] = set()
+        # kinds a live worker took over from a dead one, given back when it restarts
+        self._covering: dict[WorkerId, dict[WorkerId, frozenset[TaskKind]]] = {}
         self._stats = KindStats()
         self._fit_kinds = {
             w.worker_id: frozenset(
@@ -171,11 +176,62 @@ class Planner:
             case RunOom():
                 self._run_oom(worker, result, now_ns)
             case WorkerDied():
-                worker.alive = False
-                worker.resident.clear()
-                self._emit(Ev.WORKER_DIED, now_ns, worker=worker.worker_id, reason=result.reason)
-                if isinstance(command, Run):
-                    self._requeue(command.tasks)
+                self._worker_died(worker, command, result.reason, now_ns)
+
+    def worker_restarted(self, worker_id: WorkerId, now_ns: int) -> None:
+        """The node replaced a dead worker's process: it runs its former kinds again, empty."""
+        worker = self._workers[worker_id]
+        if worker.alive:
+            raise ValueError(f"{worker_id} is alive")
+        worker.alive = True
+        worker.running = None
+        self._emit(Ev.WORKER_RESTARTED, now_ns, worker=worker_id)
+        given = self._covering.pop(worker_id, {})
+        kinds = {w: self._workers[w].kinds - k for w, k in given.items()}
+        self._place({w: k for w, k in kinds.items() if k}, now_ns)
+
+    def _worker_died(
+        self, worker: WorkerState, command: Command | None, reason: str, now_ns: int
+    ) -> None:
+        worker.alive = False
+        worker.resident.clear()
+        worker.last_used_ns.clear()
+        self._room.pop(worker.worker_id, None)
+        self._emit(Ev.WORKER_DIED, now_ns, worker=worker.worker_id, reason=reason)
+        if isinstance(command, Run):
+            again = []
+            for task in command.tasks:
+                if task.task_id not in self._page_of_task:
+                    continue  # its job already failed
+                if task.task_id in self._crashed:
+                    self._fail_job(
+                        task.job_id, f"task {task.task_id} crashed a worker twice", now_ns
+                    )
+                else:
+                    self._crashed.add(task.task_id)
+                    again.append(task)
+            self._requeue(again)
+        self._cover(now_ns)
+
+    def _cover(self, now_ns: int) -> None:
+        """Every kind runs on some live worker: a kind left only on dead workers goes to the
+        live worker that fits it and runs the fewest kinds."""
+        live = [w for w in self._workers.values() if w.alive]
+        if not live:
+            return
+        covered = frozenset().union(*(w.kinds for w in live))
+        new = {w.worker_id: w.kinds for w in live}
+        for kind in sorted(self._workflow.kinds - covered):
+            fits = [w for w in new if kind in self._fit_kinds[w]]
+            if not fits:
+                continue  # no live worker can hold its model; its jobs fail when it is chosen
+            taker = min(fits, key=lambda w: (len(new[w]), w))
+            new[taker] = new[taker] | {kind}
+            owners = [w.worker_id for w in self._workers.values() if kind in w.kinds]
+            for owner in owners:
+                given = self._covering.setdefault(owner, {})
+                given[taker] = given.get(taker, frozenset()) | {kind}
+        self._place(new, now_ns)
 
     # --- decisions ----------------------------------------------------------------------
 
@@ -184,6 +240,7 @@ class Planner:
         update = self._policies.placement.update(self._placement_view(now_ns))
         if update is not None:
             self._place(update, now_ns)
+        self._cover(now_ns)
         commands: list[Command] = []
         for worker in self._workers.values():
             if not worker.idle:
@@ -220,6 +277,10 @@ class Planner:
         oom = self._policies.oom
         room = worker.free_bytes(self._profiles.context_bytes)
         window = self._queues.peek(kind, self._policies.batching.window(model, oom.cap(model)))
+        if window[0].task_id in self._crashed:
+            window = window[:1]  # it was running when a worker died: alone, to isolate it
+        else:
+            window = [t for t in window if t.task_id not in self._crashed]
         tasks = self._policies.batching.select(model, window, room, oom)
         if not tasks:
             # the head alone is expected not to fit: make room, else try it anyway (OOM
@@ -512,6 +573,7 @@ class Planner:
     def _fail_job(self, job_id: JobId, reason: str, now_ns: int) -> None:
         state = self._jobs.pop(job_id)
         self._queues.remove_job(job_id)
+        self._ready = [p for p in self._ready if p.page.job_id != job_id]
         for page_id in state.pages_left:
             self._forget_page(page_id)
         self._emit(
@@ -548,6 +610,7 @@ class Planner:
         if page is not None:
             for task_id in page.tasks:
                 self._page_of_task.pop(task_id, None)
+                self._crashed.discard(task_id)
 
     def _order_key(self, task: Task) -> tuple[int, ...]:
         return self._policies.ordering.key(
@@ -578,6 +641,23 @@ class Planner:
     def idle(self) -> bool:
         """No job in flight and no command running."""
         return not self._jobs and all(w.running is None for w in self._workers.values())
+
+    def describe(self) -> dict[str, object]:
+        """A summary of the state, for a stalled run's error report."""
+        return {
+            "queued": {str(k): self._queues.count(k) for k in sorted(self._workflow.kinds)},
+            "workers": {
+                str(w.worker_id): {
+                    "alive": w.alive,
+                    "kinds": sorted(str(k) for k in w.kinds),
+                    "resident": sorted(str(m) for m in w.resident),
+                    "running": repr(w.running)[:200],
+                }
+                for w in self._workers.values()
+            },
+            "jobs": {str(j): len(s.pages_left) for j, s in self._jobs.items()},
+            "ready_pages": len(self._ready),
+        }
 
     @property
     def can_progress(self) -> bool:

@@ -28,6 +28,8 @@ class Ev(StrEnum):
     JOB_DONE = "job_done"
     JOB_FAILED = "job_failed"
     WORKER_DIED = "worker_died"
+    WORKER_RESTARTED = "worker_restarted"
+    STALLED = "stalled"
     # dispatcher (phase 2)
     JOB_ROUTED = "job_routed"
     NODE_UP = "node_up"
