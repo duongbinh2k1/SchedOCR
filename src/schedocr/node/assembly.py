@@ -61,12 +61,15 @@ class ProcessAssembly:
     def warm_up(self) -> None:
         """Start every process (each loads its workflow's assembler) before the clock does."""
         pids: set[int] = set()
-        for _ in range(WARM_UP_ROUNDS):
-            # one slow ping per process at once: each is given to a different process
+        give_up = time.monotonic() + WARM_UP_TIMEOUT_S
+        while len(pids) < self._processes:
+            if time.monotonic() > give_up:
+                raise RuntimeError(
+                    f"only {len(pids)} of {self._processes} assembly processes started"
+                )
+            # slow pings, as many as processes: one that has started takes one, so a process
+            # still loading its assembler answers in a later round
             pids |= {f.result() for f in [self._pool.submit(_ping) for _ in range(self._processes)]}
-            if len(pids) >= self._processes:
-                return
-        raise RuntimeError(f"only {len(pids)} of {self._processes} assembly processes started")
 
     def submit(self, page: PageOutputs, image: Image, final: bool) -> Future[Assembled]:
         return self._pool.submit(_assemble, page, image, final)
@@ -77,7 +80,7 @@ class ProcessAssembly:
 
 _assembler: Assembler | None = None  # one per assembly process
 
-WARM_UP_ROUNDS = 5
+WARM_UP_TIMEOUT_S = 300.0  # each process loads its workflow's assembler (seconds)
 PING_S = 0.2
 
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib
 import json
 import logging
+import shutil
 from contextlib import ExitStack
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -38,6 +39,8 @@ from schedocr.workflow.base import workflows
 
 log = logging.getLogger(__name__)
 
+PROFILE_COPY = "profile.yaml"
+
 
 @dataclass(frozen=True, slots=True)
 class RunConfig:
@@ -48,7 +51,7 @@ class RunConfig:
     budget_bytes: int  # per worker
     workers: int = 1
     # policy switches (planner/policies.py), e.g. a baseline's
-    switches: dict[str, str] = field(default_factory=lambda: dict(BASELINES["B2"]))
+    switches: dict[str, str] = field(default_factory=lambda: dict(BASELINES["B1"]))
     assembly_processes: int = 2
     device_index: int = 0
     model_dir: Path = Path("models")
@@ -101,6 +104,8 @@ def run_node(
         "outside_allocator_bytes": overhead,
     }
     (cfg.out / "config.json").write_text(json.dumps(resolved, indent=2), encoding="utf-8")
+    # the profile as it was: calibrated profiles are edited in place later (04-experiments §4.1)
+    shutil.copyfile(cfg.profile, cfg.out / PROFILE_COPY)
 
     budget = BudgetSplit(cfg.budget_bytes, overhead)
     configs = [
@@ -140,7 +145,18 @@ def run_node(
             log.warning("%s fails the memory check: %s", cfg.out, check.as_dict())
 
 
-RESULT_FILES = ("config.json", "events.jsonl", "documents.jsonl")
+# everything a run writes at the top of its directory, so that an overwrite leaves nothing of
+# the run before (an old memory.json would decide whether the new run is reported)
+RESULT_FILES = (
+    "config.json",
+    "events.jsonl",
+    "documents.jsonl",
+    "metrics.json",
+    "memory.json",
+    "nvidia-smi.before.txt",
+    "nvidia-smi.after.txt",
+    PROFILE_COPY,
+)
 
 
 def prepare_out(out: Path, overwrite: bool) -> None:

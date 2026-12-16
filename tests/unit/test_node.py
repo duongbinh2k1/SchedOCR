@@ -38,7 +38,7 @@ def blank(page: Page) -> np.ndarray:
 def make_planner(catalog: Path, workers: list[WorkerId], residency: str = "lru") -> Planner:
     cat = load_catalog(catalog)
     specs = [WorkerSpec(w, 1000) for w in workers]
-    policies = make_policies(PROFILES, **{**BASELINES["B2"], "residency": residency})
+    policies = make_policies(PROFILES, **{**BASELINES["B1"], "residency": residency})
     return Planner(PPStructureV3(), PROFILES, cat.use, specs, policies)
 
 
@@ -147,5 +147,6 @@ def test_a_run_that_stops_progressing_ends_with_an_error(tmp_path: Path) -> None
     ticks = itertools.count(0, STALL_NS // 100)
     node = Node(planner, pool, PageImages(blank), InlineAssembly(fakes.FakeAssembler()),
                 lambda p, d: None, clock=lambda: next(ticks))  # fmt: skip
-    with pytest.raises(RuntimeError, match="no progress"):
+    # its one batch never answers: the limit while a batch runs applies, not the idle one
+    with pytest.raises(RuntimeError, match="no progress for 1800 s"):
         node.run([Arrival(0, job("j0", pages=1, size=200))])

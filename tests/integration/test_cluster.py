@@ -3,8 +3,10 @@ over ZeroMQ on localhost."""
 
 from __future__ import annotations
 
+import json
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -13,17 +15,18 @@ import zmq
 import fakes
 from helpers import job, profile
 from schedocr.bench.dispatch import dispatch_trace
+from schedocr.bench.metrics import compute
 from schedocr.bench.trace import Trace, TraceJob, TracePage
 from schedocr.cluster.link import DispatcherLink
 from schedocr.cluster.protocol import Ack, Assign, Ended, Report, decode, encode
 from schedocr.config.loader import load_catalog
-from schedocr.core.events import Ev
+from schedocr.core.events import Ev, Event
 from schedocr.core.ids import JobId, PageId, WorkerId
-from schedocr.core.jobs import Page
+from schedocr.core.jobs import Job, Page
 from schedocr.core.kinds import TaskKind
 from schedocr.core.profile import ProfileSet
 from schedocr.core.report import NodeReport
-from schedocr.eventlog import read_events
+from schedocr.eventlog import EventLog, read_events
 from schedocr.node.assembly import InlineAssembly
 from schedocr.node.loop import Node
 from schedocr.node.pool import InProcessPool
@@ -34,6 +37,7 @@ from schedocr.worker.worker import Worker
 from schedocr.workflow.ppstructure.workflow import PPStructureV3
 
 MS = 1_000_000
+S = 1000 * MS
 PROFILES = ProfileSet("test", 50, [profile(k, "fake", max_batch=4) for k in TaskKind])
 
 
@@ -155,3 +159,63 @@ def test_the_node_link_ignores_a_job_it_holds_and_resends_endings_until_acked() 
         link.close()
         router.close()
         ctx.term()
+
+
+def test_a_resumed_dispatcher_takes_over_without_running_anything_twice(tmp_path: Path) -> None:
+    """The first dispatcher logged three arrivals, routed j0 and j1 to node a, saw j0 end,
+    and died. The one that takes over must not route j0 or j1 again, must log every arrival
+    exactly once, and must not mark the nodes down for having reported before its clock."""
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    address = "tcp://127.0.0.1:5613"
+    out = tmp_path / "dispatch"
+    jobs = trace(6)
+    full = {j.job: Job.arrive(JobId(j.job), tuple(
+        Page(PageId(f"{j.job}-p{i}"), JobId(j.job), i, 200, 200) for i in range(2)), j.at_ns)
+        for j in jobs.jobs}  # fmt: skip
+    out.mkdir()
+    (out / "config.json").write_text(json.dumps({"clock_start_unix_ns": time.time_ns() - S}))
+    with EventLog(out / "events.jsonl", "old") as log:
+        for j in ("j0", "j1", "j2"):
+            log.write(Event(Ev.JOB_ARRIVED, 0, {"job": j, "pages": 2, "deadline_ns": 20 * S}))
+        log.write(Event(Ev.JOB_DONE, 1, {"job": "j0", "latency_ns": 1, "on_time": True}))
+
+    nodes = [start_node(n, address, catalog) for n in ("a", "b")]
+    # the old dispatcher: it hands j1 to a, then dies
+    ctx = zmq.Context()
+    old = ctx.socket(zmq.ROUTER)
+    old.setsockopt(zmq.LINGER, 1000)
+    old.bind(address.replace("127.0.0.1", "*"))
+    while old.recv_multipart()[0] != b"a":  # until a has reported
+        pass
+    refs = {p.page_id: PageRef(tmp_path / "p.png", 0) for p in full["j1"].pages}
+    old.send_multipart([b"a", encode(Assign(full["j1"], 20 * S, refs))])
+    time.sleep(0.2)
+    old.close()
+    ctx.term()
+
+    dispatch_trace(jobs, tmp_path, ["a", "b"], "rr", address.replace("127.0.0.1", "*"), out,
+                   resume=True)  # fmt: skip
+    for t in nodes:
+        t.join(timeout=10)
+        assert not t.is_alive()
+    events = list(read_events(out / "events.jsonl"))
+    count = Counter((e["ev"], e["job"]) for e in events if "job" in e)
+    assert all(count[(Ev.JOB_ARRIVED, f"j{i}")] == 1 for i in range(6))
+    assert all(count[(Ev.JOB_DONE, f"j{i}")] == 1 for i in range(6))
+    routed = {e["job"] for e in events if e["ev"] == Ev.JOB_ROUTED}
+    assert routed == {"j2", "j3", "j4", "j5"}
+    assert not [e for e in events if e["ev"] == Ev.NODE_DOWN]
+    assert compute(events).jobs_done == 6
+
+
+def test_a_node_goes_on_while_the_dispatcher_is_gone() -> None:
+    link = DispatcherLink("tcp://127.0.0.1:5614", "n0", {}, report_every_ns=0)  # nobody there
+    empty = NodeReport("n0", 0, (), (), None, 0.0, 0)
+    try:
+        start = time.monotonic()
+        for i in range(200):  # far more messages than the send queue holds
+            link.ended(JobId(f"j{i}"), "job_done", i)
+            link.poll(i, lambda: empty)
+        assert time.monotonic() - start < 5  # never blocked
+    finally:
+        link.close()

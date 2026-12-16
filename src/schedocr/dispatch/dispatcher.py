@@ -8,7 +8,7 @@ after it was thought down) or forgot it (the dispatcher restarted)."""
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from schedocr.core.events import Ev, Event
@@ -60,6 +60,11 @@ class Dispatcher:
         node = self._nodes[report.node]
         if not node.up:
             self._emit(Ev.NODE_UP, now_ns, node=node.name)
+        # deadlines in a report are on the node's clock; routing compares them with deadlines
+        # on ours, so move them by the difference (the report's transit time is ignored)
+        shift = now_ns - report.ts_ns
+        jobs = tuple(replace(j, deadline_ns=j.deadline_ns + shift) for j in report.jobs)
+        report = replace(report, jobs=jobs)
         node.report, node.seen_ns, node.up = report, now_ns, True
         for held in report.jobs:
             job = self._known.get(held.job)

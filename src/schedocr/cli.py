@@ -179,7 +179,7 @@ def replay(
     out: Annotated[Path, typer.Option(help="Result directory.")],
     budget_gib: Annotated[float, typer.Option(help="VRAM budget per worker.")] = 4.0,
     workers: int = 1,
-    baseline: Annotated[str, typer.Option(help="B0, B2, P or P+admission.")] = "B2",
+    baseline: Annotated[str, typer.Option(help="B0, B1, P or P+admission.")] = "B1",
     set_: Annotated[
         list[str] | None,
         typer.Option("--set", help="Override one policy switch of the baseline: switch=value."),
@@ -274,7 +274,7 @@ def node(
     out: Annotated[Path, typer.Option(help="Result directory of this node.")],
     budget_gib: Annotated[float, typer.Option(help="VRAM budget per worker.")] = 4.0,
     workers: int = 1,
-    baseline: Annotated[str, typer.Option(help="B0, B2, P, P+admission or P+length.")] = "P",
+    baseline: Annotated[str, typer.Option(help="B0, B1, P, P+admission or P+length.")] = "P",
     set_: Annotated[
         list[str] | None,
         typer.Option("--set", help="Override one policy switch of the baseline: switch=value."),

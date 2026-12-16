@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 import pytest
 
@@ -50,3 +51,12 @@ def test_provenance_names_the_commit_and_command() -> None:
 
     p = provenance()
     assert p["commit"] and len(p["commit"]) == 40 and isinstance(p["argv"], list)
+
+
+def test_an_overwrite_leaves_nothing_of_the_run_before(tmp_path: Path) -> None:
+    from schedocr.bench.replay import RESULT_FILES, prepare_out
+
+    for name in RESULT_FILES:
+        (tmp_path / name).write_text("old")
+    prepare_out(tmp_path, overwrite=True)
+    assert not [f for f in tmp_path.iterdir() if f.is_file()]

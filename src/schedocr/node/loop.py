@@ -39,6 +39,8 @@ MAX_ASSEMBLY_ATTEMPTS = 3
 MAX_RESTARTS = 3
 # Work pending and nothing happening this long: the run stops with an error, not a hang.
 STALL_NS = 300_000_000_000
+# The same while a worker runs a command: one batch may take minutes, a hung one never ends.
+RUN_STALL_NS = 1_800_000_000_000
 JOB_ENDS = frozenset({Ev.JOB_DONE, Ev.JOB_FAILED, Ev.JOB_REJECTED})
 
 
@@ -127,16 +129,17 @@ class Node:
             self._collect_assembled()
             if not self._planner.idle and not self._planner.can_progress:
                 raise RuntimeError("no live worker can run the remaining work")
-            if not self._planner.idle and now - self._progress_ns > STALL_NS:
+            limit = RUN_STALL_NS if self._planner.running else STALL_NS
+            if not self._planner.idle and now - self._progress_ns > limit:
                 self._flush()
                 state = self._planner.describe()
                 self._record(Event(Ev.STALLED, now, {"state": state}))
-                raise RuntimeError(f"no progress for {STALL_NS // 10**9} s: {state}")
+                raise RuntimeError(f"no progress for {limit // 10**9} s: {state}")
             for result in self._pool.receive(self._wait_ms(now)):
-                self._progress_ns = self._now()
-                self._planner.on_result(result, self._progress_ns)
+                self._planner.on_result(result, self._now())
                 if isinstance(result, WorkerDied):
-                    self._restart(result.worker)
+                    self._restart(result.worker)  # may take minutes: it warms the worker up
+                self._progress_ns = self._now()
         self._flush()
         self._record(Event(Ev.RUN_END, self._now()))
 

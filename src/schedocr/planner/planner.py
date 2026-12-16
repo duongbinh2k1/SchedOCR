@@ -643,6 +643,11 @@ class Planner:
         """No job in flight and no command running."""
         return not self._jobs and all(w.running is None for w in self._workers.values())
 
+    @property
+    def running(self) -> bool:
+        """Some worker is running a command."""
+        return any(w.running is not None for w in self._workers.values())
+
     def describe(self) -> dict[str, object]:
         """A summary of the state, for a stalled run's error report."""
         return {

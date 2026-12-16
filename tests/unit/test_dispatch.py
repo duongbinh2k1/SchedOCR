@@ -99,3 +99,15 @@ def test_a_restarted_dispatcher_rebuilds_from_its_log_and_the_reports() -> None:
     assert [r.job.job_id for r in routes] == ["nowhere"]  # lost with the old dispatcher
     assert not d.all_ended(["done", "on_a"])
     assert d.on_job_end("on_a", 2) and d.all_ended(["done", "on_a"])
+
+
+def test_reported_deadlines_are_moved_to_the_dispatcher_clock() -> None:
+    d = Dispatcher(LeastLoaded(), ["a"])
+    # the node's clock started 50 s before ours: its 60 s is our 10 s
+    shown = NodeReport("a", 70 * S, (WORKER,), (JobReport("old", 60 * S, 3),), S, 0.0, 0)
+    d.on_report(shown, 20 * S)
+    d.submit(job("new"), 20 * S)
+    [route] = d.step(20 * S)
+    assert route.node == "a"
+    candidate = d._candidate(d._nodes["a"])
+    assert candidate.report.jobs[0].deadline_ns == 10 * S
