@@ -56,7 +56,7 @@ page ─┬─► layout ──► regions ─┬─► table crops ──► ta
       └─► text_det ──► lines ──► text_rec ────────────────────────┴─► assembly ──► page done
 ```
 
-`layout` and `text_det` are the **head kinds**: every page needs them before anything else can start. Both run on the whole page, independently; their batches are short (tens to a hundred-odd milliseconds). `formula` (and, rarely, `table`) are **long-batch kinds**: autoregressive decoders whose batch time grows with the longest output in the batch. The planner learns fan-out (children per parent) online to anticipate work that does not exist yet. The graph itself is a pluggable workflow, and each kind's model a pluggable adapter on a pluggable runtime (03-design §3.12); PP-StructureV3 on Paddle is the first implementation.
+`layout` and `text_det` are the **head kinds**: every page needs them before anything else can start. Layout runs first; text detection follows on the whole page with the formula regions painted white, as in the reference pipeline. Their batches are short (tens to a hundred-odd milliseconds). `formula` (and, rarely, `table`) are **long-batch kinds**: autoregressive decoders whose batch time grows with the longest output in the batch. The planner learns fan-out (children per parent) online to anticipate work that does not exist yet. The graph itself is a pluggable workflow, and each kind's model a pluggable adapter on a pluggable runtime (03-design §3.12); PP-StructureV3 on Paddle is the first implementation.
 
 ## 2.4. VRAM budgets
 

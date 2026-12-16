@@ -1,12 +1,14 @@
 """PP-StructureV3 as task expansion.
 
-    page ─┬─► layout ──► table regions ──► table
-          │          └─► formula regions ──► formula
-          └─► text_det ──► text lines ──► text_rec
+    page ──► layout ─┬─► formula regions ──► formula
+                     ├─► table regions ──► table          (formulas painted white)
+                     └─► text_det ──► text lines ──► text_rec   (formulas painted white)
 
-Layout and text detection both run on the whole page, independently. Assembly (reading
-order, blocks, Markdown) is PaddleX's code, in ``assemble.py``, loaded only where pages are
-assembled.
+As in the reference pipeline, text detection runs after layout on the page with formula
+regions painted white, and every crop but the formulas' is cut from that page: the
+formula boxes travel with the tasks (``MASK_ATTR``) and are painted in the worker. Assembly
+(reading order, blocks, Markdown) is PaddleX's code, in ``assemble.py``, loaded only where
+pages are assembled.
 """
 
 from __future__ import annotations
@@ -27,6 +29,8 @@ from schedocr.workflow.base import Assembler, NewTaskId, workflows
 
 TABLE_LABELS = frozenset({"table"})
 FORMULA_LABELS = frozenset({"formula"})
+# Task attribute: page boxes painted white in the task's input (the page's formula regions).
+MASK_ATTR = "mask"
 
 
 @workflows.register("ppstructure-v3")
@@ -46,38 +50,40 @@ class PPStructureV3:
         return [
             Task(
                 new_id(),
-                kind,
+                TaskKind.LAYOUT,
                 page.page_id,
                 job.job_id,
                 job.deadline_ns,
                 page.width,
                 page.height,
             )
-            for kind in (TaskKind.LAYOUT, TaskKind.TEXT_DET)
         ]
 
     def children(self, task: Task, output: TaskOutput, new_id: NewTaskId) -> list[Task]:
         if task.kind is TaskKind.LAYOUT:
             assert isinstance(output, LayoutOutput)
-            out = []
+            formulas = tuple(r.box for r in output.regions if r.label in self._formula_labels)
+            mask: dict[str, object] = {MASK_ATTR: formulas} if formulas else {}
+            out = [replace(task, task_id=new_id(), kind=TaskKind.TEXT_DET, parent=task.task_id,
+                           attrs=mask)]  # fmt: skip
             for region in output.regions:
                 if region.label in self._table_labels:
-                    kind = TaskKind.TABLE
+                    attrs = {"label": region.label, **mask}
+                    out.append(_crop(task, TaskKind.TABLE, region.box, new_id, attrs))
                 elif region.label in self._formula_labels:
-                    kind = TaskKind.FORMULA
-                else:
-                    continue
-                out.append(_crop(task, kind, region.box, new_id, {"label": region.label}))
+                    attrs = {"label": region.label}
+                    out.append(_crop(task, TaskKind.FORMULA, region.box, new_id, attrs))
             return out
         if task.kind is TaskKind.TEXT_DET:
             assert isinstance(output, TextDetOutput)
+            mask = {MASK_ATTR: task.attrs[MASK_ATTR]} if MASK_ATTR in task.attrs else {}
             return [
                 _crop(
                     task,
                     TaskKind.TEXT_REC,
                     bounding_box(line.polygon),
                     new_id,
-                    {"polygon": line.polygon},
+                    {"polygon": line.polygon, **mask},
                 )
                 for line in output.lines
             ]
@@ -85,14 +91,15 @@ class PPStructureV3:
 
     def input_image(self, task: Task, page: Image) -> Image:
         # imported here: OpenCV is for the worker; the planner only expands tasks
-        from schedocr.workflow.ppstructure.inputs import crop_box, crop_quad
+        from schedocr.workflow.ppstructure.inputs import crop_box, crop_quad, paint_white
 
+        mask = mask_of(task)
         if task.box is None:
-            return page
+            return paint_white(page, mask)
         polygon = task.attrs.get("polygon")
         if task.kind is TaskKind.TEXT_REC and isinstance(polygon, tuple) and len(polygon) == 4:
-            return crop_quad(page, polygon)
-        return crop_box(page, task.box)
+            return crop_quad(page, polygon, mask)
+        return crop_box(page, task.box, mask)
 
     def assembler(self) -> Assembler:
         # imported here: PaddleX's assembly code takes seconds to import, and only the
@@ -100,6 +107,12 @@ class PPStructureV3:
         from schedocr.workflow.ppstructure.assemble import PaddleXAssembler
 
         return PaddleXAssembler()
+
+
+def mask_of(task: Task) -> tuple[Box, ...]:
+    mask = task.attrs.get(MASK_ATTR, ())
+    assert isinstance(mask, tuple)
+    return mask
 
 
 def bounding_box(polygon: Polygon) -> Box:

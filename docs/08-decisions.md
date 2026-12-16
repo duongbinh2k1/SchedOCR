@@ -52,8 +52,14 @@ Each entry: context, decision, consequences. Newest last.
 ### D-10 · 2026-12-16 · Page assembly with PaddleX's code; its extra recognitions are planner tasks
 
 - **Context:** PP-StructureV3's assembly (reading order, block grouping, table cells, Markdown) is about 4,000 lines of heuristics in PaddleX, and it calls the text recognizer itself while assembling (about half of OmniDocBench pages need a few such reads). Rewriting it would change quality; calling a model from assembly would bypass the planner and the VRAM budgets.
-- **Decision:** the PP-StructureV3 assembler reuses PaddleX's pure-Python assembly code behind the `Assembler` interface, in CPU processes. Its recognitions are returned as task requests; the planner runs them as tasks of the page and the page is assembled again (at most 3 attempts). Detection runs in parallel with layout on the original page; lines mostly inside a formula are dropped at assembly.
+- **Decision:** the PP-StructureV3 assembler reuses PaddleX's pure-Python assembly code behind the `Assembler` interface, in CPU processes. Its recognitions are returned as task requests; the planner runs them as tasks of the page and the page is assembled again (at most 3 attempts). Model inputs are cut as the reference pipeline cuts them (03-design §3.12); an earlier version ran detection in parallel with layout on the unpainted page and lost text next to inline formulas (text edit distance +0.0035 on 100 pages).
 - **Consequences:** quality is the reference pipeline's given the same model outputs; the assembler depends on PaddleX 3.7.2 internals, so upgrading PaddleX means re-checking assembly against the reference pipeline. A page is done only once assembled, so latency includes assembly.
+
+### D-11 · 2026-12-16 · Quality scoring and the reference
+
+- **Context:** the systems compared must parse as well as PaddleOCR's own pipeline; OmniDocBench's scorer pins old libraries, and its formula metric (CDM) needs a TeX installation.
+- **Decision:** OmniDocBench v1.6 scored with the official evaluation at commit `3b9b0bb6c778fff2a28c9123e2616443f1888296`, out of process: `.venv-eval` without CDM, the official Docker image with the pinned source mounted over it for CDM (`bench/quality.py`). The reference is `PPStructureV3` with the catalog's models and text-detection limit, the stages SchedOCR does not schedule switched off (`bench/reference.py`). A system matches the reference when Overall is within 1 point and no headline metric is clearly worse.
+- **Consequences:** first check, 100 random pages (`schedocr trace --each-page-once --limit 100 --seed 0`): reference Overall 77.93 (text ED 0.0848, CDM 96.85, TEDS 45.42), B0 at 8 GiB 78.14 (0.0840, 96.85, 45.97); reading-order ED 0.2577 vs 0.2569. The venv and Docker runtimes give identical non-CDM scores. Getting there needed the reference's exact inputs (formula painting, truncated crops).
 
 ## Open
 

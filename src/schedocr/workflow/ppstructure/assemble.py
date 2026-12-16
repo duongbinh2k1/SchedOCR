@@ -14,17 +14,15 @@ recognizer answers from the page's ``assembly`` recognition tasks and notes ever
 cannot answer; the page then comes back as :class:`NeedsTasks` and is assembled again once
 the planner has run them.
 
-Two deliberate differences from ``PPStructureV3.predict``:
-
-* text detection runs on the original page, in parallel with layout, instead of on a page
-  with formula regions painted white; lines mostly inside a formula box are dropped here;
-* extra recognitions see the original page too.
+As in ``PPStructureV3.predict``, embedded images are gathered from the original page and
+everything else (including extra recognitions) sees the page with formula regions painted
+white.
 """
 
 from __future__ import annotations
 
 import copy
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
@@ -52,6 +50,8 @@ from schedocr.core.contracts import (
 from schedocr.core.jobs import Task
 from schedocr.core.kinds import TaskKind
 from schedocr.workflow.base import Block, NeedsTasks, PageDocument, PageOutputs, TaskRequest
+from schedocr.workflow.ppstructure.inputs import paint_white
+from schedocr.workflow.ppstructure.workflow import MASK_ATTR
 
 # A recognition task assembly asked for carries this attribute.
 ASSEMBLY_ATTR = "assembly"
@@ -66,8 +66,6 @@ MARKDOWN_IGNORE_LABELS = (
     "aside_text",
 )
 TEXT_REC_SCORE_THRESH = 0.0
-# A text line at least this much inside a formula box belongs to the formula.
-FORMULA_COVER = 0.5
 # ``SortQuadBoxes``: lines whose top-left corners are this close in y form one row.
 SAME_ROW_PX = 10
 # What an unanswered recognition returns: below any threshold, so PaddleX discards it.
@@ -110,7 +108,6 @@ class PaddleXAssembler:
         if image.shape[:2] != (page.page.height, page.page.width):
             raise ValueError(f"image {image.shape[:2]} is not page {page.page.page_id}")
         parts = _parts(page)
-        recognizer = _Recognizer(parts.recognized, image.shape[:2])
         layout = {
             "boxes": [
                 {"label": r.label, "score": r.score, "coordinate": list(map(float, r.box))}
@@ -121,7 +118,10 @@ class PaddleXAssembler:
             {"rec_formula": f.latex, "dt_polys": list(map(float, box))} for box, f in parts.formulas
         ]
         imgs_in_doc = gather_imgs(image, layout["boxes"])
-        ocr = _ocr_result(parts.lines, [box for box, _ in parts.formulas], image)
+        mask = tuple(box for box, _ in parts.formulas)
+        image = paint_white(image, mask)
+        recognizer = _Recognizer(parts.recognized, image.shape[:2])
+        ocr = _ocr_result(parts.lines, image)
         tables = _tables(parts.tables, ocr, formulas, imgs_in_doc)
 
         pipeline = object.__new__(_LayoutParsingPipelineV2)
@@ -147,7 +147,7 @@ class PaddleXAssembler:
         if recognizer.missing and not final:
             return NeedsTasks(
                 tuple(
-                    TaskRequest(TaskKind.TEXT_REC, box, {ASSEMBLY_ATTR: True})
+                    TaskRequest(TaskKind.TEXT_REC, box, {ASSEMBLY_ATTR: True, MASK_ATTR: mask})
                     for box in recognizer.missing
                 )
             )
@@ -258,23 +258,9 @@ def _row_sorted(lines: Sequence[_Line]) -> list[_Line]:
     return order
 
 
-def _covered(line: _Line, boxes: Iterable[Box]) -> bool:
-    xs = [x for x, _ in line.polygon]
-    ys = [y for _, y in line.polygon]
-    lx0, ly0, lx1, ly1 = min(xs), min(ys), max(xs), max(ys)
-    area = max((lx1 - lx0) * (ly1 - ly0), 1e-6)
-    for x0, y0, x1, y1 in boxes:
-        w = min(lx1, x1) - max(lx0, x0)
-        h = min(ly1, y1) - max(ly0, y0)
-        if w > 0 and h > 0 and w * h / area >= FORMULA_COVER:
-            return True
-    return False
-
-
-def _ocr_result(lines: Sequence[_Line], formula_boxes: Sequence[Box], image: Image) -> OCRResult:
+def _ocr_result(lines: Sequence[_Line], image: Image) -> OCRResult:
     """The page's OCR as PaddleX's OCR pipeline returns it (``text_type: general``)."""
-    kept = [ln for ln in _row_sorted(lines) if not _covered(ln, formula_boxes)]
-    kept = [ln for ln in kept if ln.score >= TEXT_REC_SCORE_THRESH]
+    kept = [ln for ln in _row_sorted(lines) if ln.score >= TEXT_REC_SCORE_THRESH]
     polys = [np.asarray(ln.polygon, dtype=np.int32) for ln in kept]
     return OCRResult(
         {

@@ -211,5 +211,47 @@ def replay(
     )
 
 
+@app.command()
+def reference(
+    trace_file: Annotated[Path, typer.Argument(help="Trace whose pages to run.")],
+    out: Annotated[Path, typer.Option(help="Result directory.")],
+    pages_root: Path = DATASET / "images",
+    catalog: Path = Path("configs/models.yaml"),
+    device: int = 0,
+) -> None:
+    """Run PaddleOCR's own PP-StructureV3 on a trace's pages (the quality reference)."""
+    from schedocr.bench.reference import run_reference
+    from schedocr.bench.trace import read_trace
+    from schedocr.config.loader import load_catalog
+
+    run_reference(
+        read_trace(trace_file), pages_root, load_catalog(catalog), out, device_index=device
+    )
+    typer.echo(f"reference pages in {out / 'pages'}")
+
+
+@app.command()
+def score(
+    runs: Annotated[list[Path], typer.Argument(help="Result directories (with pages/*.md).")],
+    cdm: Annotated[bool, typer.Option(help="Score formulas with CDM (Docker image).")] = False,
+    annotations: Path = DATASET / "OmniDocBench.json",
+    workers: int = 4,
+) -> None:
+    """Score runs with OmniDocBench's official evaluation (``make setup-eval`` first)."""
+    from schedocr.bench.quality import score_run
+
+    header = f"{'run':40} {'pages':>5} {'text ED':>8} {'form ED':>8} {'TEDS':>6} {'RO ED':>7}"
+    rows = []
+    for run in runs:
+        s = score_run(run, annotations, cdm=cdm, workers=workers)
+        cdm_cols = "" if s.formula_cdm is None else f" {s.formula_cdm:6.2f} {s.overall:7.2f}"
+        rows.append(
+            f"{run.name:40} {s.pages:5d} {s.text_edit:8.4f} {s.formula_edit:8.4f} "
+            f"{s.table_teds:6.2f} {s.reading_order_edit:7.4f}{cdm_cols}"
+        )
+    typer.echo(header + (f" {'CDM':>6} {'Overall':>7}" if cdm else ""))
+    typer.echo("\n".join(rows))
+
+
 if __name__ == "__main__":
     app()

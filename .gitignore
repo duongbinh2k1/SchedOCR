@@ -20,3 +20,6 @@ __pycache__/
 
 # Local-only context
 CLAUDE.local.md
+
+# Third-party sources fetched by make
+/external/
