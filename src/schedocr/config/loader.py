@@ -23,7 +23,7 @@ Profile (``configs/profiles/<gpu>_<date>.yaml``)::
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +33,8 @@ from schedocr.core.errors import ConfigError
 from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ModelProfile, ProfileSet
 from schedocr.core.spec import AdapterSpec, InputResize
+
+NO_RESIZE = InputResize()
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +83,44 @@ def load_profiles(path: Path) -> ProfileSet:
         )
     except (KeyError, TypeError, ValueError) as e:
         raise ConfigError(f"{path}: {e}") from e
+
+
+def save_profiles(profiles: ProfileSet, path: Path, source: str) -> None:
+    """Write ``profiles`` in the format :func:`load_profiles` reads."""
+    doc = {
+        "gpu": profiles.gpu,
+        "context_bytes": profiles.context_bytes,
+        "source": source,
+        "models": [_profile_doc(p) for p in sorted(profiles, key=lambda p: p.model)],
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+
+
+def _profile_doc(p: ModelProfile) -> dict[str, Any]:
+    resize = {k: v for k, v in asdict(p.spec.resize).items() if v != getattr(NO_RESIZE, k)}
+    return {
+        "model": str(p.model),
+        "spec": {
+            "max_batch": p.spec.max_batch,
+            "autoregressive": p.spec.autoregressive,
+            "resize": resize,
+        },
+        "weights_bytes": p.weights_bytes,
+        "load_ns": p.load_ns,
+        "evict_ns": p.evict_ns,
+        "activation": {
+            "base_bytes": p.act_base_bytes,
+            "per_item_bytes": p.act_per_item_bytes,
+            "per_px_bytes": p.act_per_px_bytes,
+        },
+        "run": {
+            "base_ns": p.run_base_ns,
+            "per_item_ns": p.run_per_item_ns,
+            "per_px_ns": p.run_per_px_ns,
+            "per_out_ns": p.run_per_out_ns,
+        },
+    }
 
 
 def _profile(m: Mapping[str, Any]) -> ModelProfile:

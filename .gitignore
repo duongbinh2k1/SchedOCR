@@ -10,7 +10,7 @@ __pycache__/
 
 # Models, data and run outputs (large, reproducible)
 /models
-/data/
+/data
 /results/
 *.log
 

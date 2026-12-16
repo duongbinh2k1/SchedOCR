@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Annotated
+
 import typer
 
 from schedocr import __version__
@@ -39,8 +42,8 @@ def env_check(device: int = 0) -> None:
 
 @app.command("check-budget")
 def check_budget(
-    budget_gib: float = typer.Option(4.0, help="Worker budget to verify."),
-    context_mib: int = typer.Option(230, help="Device memory outside the allocator."),
+    budget_gib: Annotated[float, typer.Option(help="Worker budget to verify.")] = 4.0,
+    context_mib: Annotated[int, typer.Option(help="Device memory outside the allocator.")] = 230,
     device: int = 0,
 ) -> None:
     """Fill a worker's allocator until it refuses; fail unless it stopped within the budget."""
@@ -63,6 +66,51 @@ def check_budget(
         typer.echo("FAIL", err=True)
         raise typer.Exit(1)
     typer.echo("PASS")
+
+
+@app.command()
+def profile(
+    out: Annotated[Path, typer.Argument(help="Profile YAML to write.")],
+    pages: Annotated[Path, typer.Option(help="Page images.")] = Path("data/omnidocbench/images"),
+    catalog: Path = Path("configs/models.yaml"),
+    gpu: Annotated[str, typer.Option(help="Recorded in the profile.")] = "RTX 5060 Ti 16GB",
+    min_pages: Annotated[int, typer.Option(help="Pages to take inputs from, at least.")] = 30,
+    min_per_kind: Annotated[int, typer.Option(help="Inputs per kind, at least.")] = 24,
+    kind: Annotated[list[str] | None, typer.Option(help="Only these kinds.")] = None,
+    seed: int = 0,
+    device: int = 0,
+) -> None:
+    """Measure every model the catalog uses and write a profile."""
+    import logging
+    import multiprocessing as mp
+
+    from schedocr.core.kinds import TaskKind
+    from schedocr.profiling.session import SessionConfig, run_session
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    cfg = SessionConfig(
+        catalog=catalog,
+        pages=pages,
+        out=out,
+        gpu=gpu,
+        min_pages=min_pages,
+        min_per_kind=min_per_kind,
+        seed=seed,
+        device_index=device,
+        kinds=tuple(TaskKind(k) for k in kind or ()),
+    )
+    pool = mp.get_context("spawn").Pool(1)  # the runtime must be configured before Paddle loads
+    try:
+        reports = pool.apply(run_session, (cfg,))
+    finally:
+        pool.close()
+        pool.join()
+    for r in reports:
+        typer.echo(
+            f"{r.model}: {len(r.samples)} batches ({r.ooms} OOM); median error of the fit: "
+            f"activation {r.activation.rel_err:.1%}, run time {r.run_time.rel_err:.1%}"
+        )
+    typer.echo(f"wrote {out}")
 
 
 if __name__ == "__main__":

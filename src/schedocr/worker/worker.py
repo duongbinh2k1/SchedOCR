@@ -27,6 +27,7 @@ from schedocr.core.contracts import Image, TaskInput
 from schedocr.core.errors import OutOfMemory
 from schedocr.core.ids import PageId, WorkerId
 from schedocr.core.kinds import ModelKey
+from schedocr.core.spec import AdapterSpec
 from schedocr.models.base import ModelAdapter, build_adapter
 from schedocr.runtime.base import Runtime
 from schedocr.workflow.base import Workflow
@@ -54,6 +55,10 @@ class Worker:
     @property
     def loaded(self) -> frozenset[ModelKey]:
         return frozenset(self._loaded)
+
+    def spec(self, model: ModelKey) -> AdapterSpec:
+        """The loaded model's spec (the profiling tool copies it into the profile)."""
+        return self._adapter(model).spec
 
     def put_page(self, page_id: PageId, image: Image) -> None:
         self._pages[page_id] = image

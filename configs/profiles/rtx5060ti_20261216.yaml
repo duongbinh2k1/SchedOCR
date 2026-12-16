@@ -1,0 +1,93 @@
+gpu: RTX 5060 Ti 16GB
+context_bytes: 214929408
+source: 'schedocr profile: 40 pages from images, seed 0'
+models:
+- model: formula/pp-formulanet-plus-l
+  spec:
+    max_batch: 8
+    autoregressive: true
+    resize: {}
+  weights_bytes: 822411264
+  load_ns: 7741119426
+  evict_ns: 133903142
+  activation:
+    base_bytes: 8337862
+    per_item_bytes: 375479100.6551812
+    per_px_bytes: 8.165836334228516e-06
+  run:
+    base_ns: 10809218
+    per_item_ns: 103361219.1255416
+    per_px_ns: 0.0
+    per_out_ns: 6295682.564293072
+- model: layout/pp-doclayout-plus-l
+  spec:
+    max_batch: 2
+    autoregressive: false
+    resize: {}
+  weights_bytes: 163577856
+  load_ns: 1635089024
+  evict_ns: 106648250
+  activation:
+    base_bytes: 2082595
+    per_item_bytes: 260061405.0589532
+    per_px_bytes: 0.0
+  run:
+    base_ns: 8302722
+    per_item_ns: 35425098.75576464
+    per_px_ns: 0.7116345092654228
+    per_out_ns: 0.0
+- model: table/slanet-plus
+  spec:
+    max_batch: 1
+    autoregressive: true
+    resize: {}
+  weights_bytes: 8388608
+  load_ns: 732643708
+  evict_ns: 94748245
+  activation:
+    base_bytes: 37838872
+    per_item_bytes: 0.0
+    per_px_bytes: 0.0
+  run:
+    base_ns: 8194851
+    per_item_ns: 8194850.797170207
+    per_px_ns: 0.0
+    per_out_ns: 1237448.6877363073
+- model: text_det/pp-ocrv5-server-det-1280
+  spec:
+    max_batch: 1
+    autoregressive: false
+    resize:
+      max_side: 1280
+  weights_bytes: 109051904
+  load_ns: 947977325
+  evict_ns: 95761266
+  activation:
+    base_bytes: 0
+    per_item_bytes: 0.0
+    per_px_bytes: 1400.532765990539
+  run:
+    base_ns: 96311111
+    per_item_ns: 0.0
+    per_px_ns: 12.476345847267002
+    per_out_ns: 0.0
+- model: text_rec/pp-ocrv5-server-rec-fp16
+  spec:
+    max_batch: 32
+    autoregressive: false
+    resize:
+      height: 48
+      min_width: 320
+      max_width: 3200
+  weights_bytes: 65011712
+  load_ns: 2083212390
+  evict_ns: 98504710
+  activation:
+    base_bytes: 1008047
+    per_item_bytes: 0.0
+    per_px_bytes: 777.9044277955934
+  run:
+    base_ns: 25844504
+    per_item_ns: 0.0
+    per_px_ns: 109.6490986957584
+    per_out_ns: 0.0

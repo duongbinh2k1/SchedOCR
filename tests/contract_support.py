@@ -17,6 +17,7 @@ from schedocr.core.jobs import Task
 from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.units import GIB
 from schedocr.models.base import ModelAdapter, build_adapter
+from schedocr.plugins import load_builtin
 from schedocr.runtime.base import Runtime, runtimes
 from schedocr.runtime.budget import BudgetSplit
 
@@ -55,11 +56,9 @@ def sample_inputs(kind: TaskKind, n: int, scale: int = 1) -> list[TaskInput]:
 
 
 def _setup(key: str, budget_gib: float | None) -> tuple[ModelAdapter, Runtime]:
+    load_builtin()
     catalog = load_catalog(CATALOG)
     entry = catalog.models[ModelKey.parse(key)]
-    import schedocr.models.paddle
-    import schedocr.runtime.paddle  # noqa: F401 - registers the runtime
-
     runtime = runtimes.get(entry.runtime)(device_index=0, model_dir=model_dir().resolve())
     budget = None if budget_gib is None else BudgetSplit(round(budget_gib * GIB), CONTEXT_BYTES)
     runtime.configure(budget)

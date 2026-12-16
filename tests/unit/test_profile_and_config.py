@@ -67,3 +67,14 @@ def test_a_catalog_must_use_models_it_lists(tmp_path: Path) -> None:
     (tmp_path / "models.yaml").write_text(CATALOG.replace("use: {formula", "use: {table"))
     with pytest.raises(ConfigError):
         load_catalog(tmp_path / "models.yaml")
+
+
+def test_saved_profiles_load_back_unchanged(tmp_path: Path) -> None:
+    from schedocr.config.loader import save_profiles
+    from schedocr.core.spec import InputResize
+
+    rec = profile(TaskKind.TEXT_REC, "r", resize=InputResize(height=48, min_width=320))
+    formula = profile(TaskKind.FORMULA, "f", autoregressive=True)
+    save_profiles(ProfileSet("gpu", 123, [rec, formula]), tmp_path / "p.yaml", source="test")
+    back = load_profiles(tmp_path / "p.yaml")
+    assert back.context_bytes == 123 and back[rec.model] == rec and back[formula.model] == formula
