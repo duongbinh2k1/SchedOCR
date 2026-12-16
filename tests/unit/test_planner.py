@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 import pytest
 
+from fakes import fake_output
 from helpers import job, profile
 from schedocr.core.commands import (
     Command,
@@ -18,19 +19,8 @@ from schedocr.core.commands import (
     Timing,
     WorkerDied,
 )
-from schedocr.core.contracts import (
-    FormulaOutput,
-    LayoutOutput,
-    Region,
-    TableOutput,
-    TaskOutput,
-    TextDetOutput,
-    TextLine,
-    TextRecOutput,
-)
 from schedocr.core.events import Ev
 from schedocr.core.ids import WorkerId
-from schedocr.core.jobs import Task
 from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ProfileSet
 from schedocr.planner.planner import Planner, WorkerSpec
@@ -40,24 +30,6 @@ from schedocr.workflow.ppstructure.workflow import PPStructureV3
 W0, W1 = WorkerId("w0"), WorkerId("w1")
 USE = {k: ModelKey(k, "m") for k in TaskKind}
 PROFILES = ProfileSet("test", 50, [profile(k, "m", max_batch=4) for k in TaskKind])
-LINE = ((10, 10), (90, 10), (90, 30), (10, 30))
-
-
-def output(task: Task) -> TaskOutput:
-    """One table, one formula and two text lines per page."""
-    match task.kind:
-        case TaskKind.LAYOUT:
-            return LayoutOutput(
-                (Region((0, 0, 50, 50), "table", 1.0), Region((0, 60, 50, 90), "formula", 1.0))
-            )
-        case TaskKind.TEXT_DET:
-            return TextDetOutput((TextLine(LINE, 1.0), TextLine(LINE, 1.0)))
-        case TaskKind.TEXT_REC:
-            return TextRecOutput("x", 1.0)
-        case TaskKind.TABLE:
-            return TableOutput(("<td>",), (), 1)
-        case TaskKind.FORMULA:
-            return FormulaOutput("x", 1)
 
 
 def planner(baseline: str = "B2", budget: int = 1000, workers: int = 1) -> Planner:
@@ -77,7 +49,9 @@ def execute(cmd: Command, oom: Callable[[Run], bool] = lambda _: False) -> Resul
         case Run():
             if oom(cmd):
                 return RunOom(cmd.worker, cmd.model, cmd.tasks)
-            return RunDone(cmd.worker, cmd.model, {x.task_id: output(x) for x in cmd.tasks}, t, 0)
+            return RunDone(
+                cmd.worker, cmd.model, {x.task_id: fake_output(x.kind) for x in cmd.tasks}, t, 0
+            )
 
 
 def drive(

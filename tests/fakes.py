@@ -3,21 +3,33 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
-from schedocr.core.contracts import FormulaOutput, TaskInput, TaskOutput
+from schedocr.core.contracts import (
+    FormulaOutput,
+    LayoutOutput,
+    Region,
+    TableOutput,
+    TaskInput,
+    TaskOutput,
+    TextDetOutput,
+    TextLine,
+    TextRecOutput,
+)
 from schedocr.core.errors import OutOfMemory
 from schedocr.core.kinds import TaskKind
 from schedocr.core.spec import AdapterSpec
 from schedocr.models.base import adapters
-from schedocr.runtime.base import MemoryStats, Runtime
+from schedocr.runtime.base import MemoryStats, Runtime, runtimes
 from schedocr.runtime.budget import BudgetSplit
 
 
+@runtimes.register("fake")
 class FakeRuntime:
     name = "fake"
 
-    def __init__(self) -> None:
+    def __init__(self, device_index: int = 0, model_dir: object = None) -> None:
         self.used = 0
         self.peak = 0
         self.releases = 0
@@ -74,3 +86,92 @@ class FakeFormula:
         return [
             FormulaOutput("x" * i.image.shape[1], output_tokens=i.image.shape[1]) for i in inputs
         ]
+
+
+def fake_output(kind: TaskKind) -> TaskOutput:
+    """One table, one formula and two text lines per page."""
+    line = ((10, 10), (90, 10), (90, 30), (10, 30))
+    match kind:
+        case TaskKind.LAYOUT:
+            return LayoutOutput(
+                (Region((0, 0, 50, 50), "table", 1.0), Region((0, 60, 50, 90), "formula", 1.0))
+            )
+        case TaskKind.TEXT_DET:
+            return TextDetOutput((TextLine(line, 1.0), TextLine(line, 1.0)))
+        case TaskKind.TEXT_REC:
+            return TextRecOutput("x", 1.0)
+        case TaskKind.TABLE:
+            return TableOutput(("<td>",), (), 1)
+        case TaskKind.FORMULA:
+            return FormulaOutput("x", 1)
+
+
+class FakeModel:
+    """Any kind: fixed outputs. ``die_on`` (a job id) makes the process exit when it meets
+    that job; with ``die_once`` (a marker file) only the first process to meet it exits."""
+
+    kind: TaskKind
+    runtime = "fake"
+
+    def __init__(self, options: Mapping[str, Any]) -> None:
+        self.kind = TaskKind(options["kind"])
+        self._die_on = options.get("die_on")
+        self._die_once = options.get("die_once")
+        self._runtime: FakeRuntime | None = None
+
+    @property
+    def spec(self) -> AdapterSpec:
+        return AdapterSpec(max_batch=4)
+
+    def load(self, runtime: Runtime) -> None:
+        assert isinstance(runtime, FakeRuntime)
+        self._runtime = runtime
+        runtime.used += 100
+
+    def unload(self) -> None:
+        assert self._runtime is not None
+        self._runtime.used -= 100
+
+    def run(self, inputs: Sequence[TaskInput]) -> list[TaskOutput]:
+        meets = self._die_on is not None and any(i.task.job_id == self._die_on for i in inputs)
+        if meets and (self._die_once is None or _first_to_claim(Path(self._die_once))):
+            import os
+
+            os._exit(3)
+        return [fake_output(self.kind) for _ in inputs]
+
+
+adapters.register("fake-model")(FakeModel)
+
+
+def _first_to_claim(marker: Path) -> bool:
+    try:
+        marker.touch(exist_ok=False)
+    except FileExistsError:
+        return False
+    return True
+
+
+def fake_catalog(path: Path, die_on: str | None = None, die_once: Path | None = None) -> Path:
+    """A catalog of fake models, one per kind, for the PP-StructureV3 workflow."""
+    import yaml
+
+    models = {
+        f"{k}/fake": {
+            "adapter": "fake-model",
+            "runtime": "fake",
+            "options": {
+                "kind": str(k),
+                **({"die_on": die_on} if die_on else {}),
+                **({"die_once": str(die_once)} if die_once else {}),
+            },
+        }
+        for k in TaskKind
+    }
+    doc = {
+        "workflow": "ppstructure-v3",
+        "models": models,
+        "use": {str(k): "fake" for k in TaskKind},
+    }
+    path.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    return path

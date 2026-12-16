@@ -109,7 +109,9 @@ With `N ≥ 2` workers on one GPU, each worker gets budget `B/N` and a set of ki
 - One process, one CUDA context, one runtime (§3.12), one VRAM budget enforced by that runtime.
 - Executes one command at a time; reports wall time, compute time, input-transfer time, peak allocator bytes, output lengths.
 - Page images arrive once per page (`put_page`) and stay cached until the page is released (`drop_page`); each task's input is cut from its page by the workflow (`input_image`: the page itself, a box crop, or a perspective crop for a text line).
-- The worker logic (`worker/worker.py`) is transport-free: it maps a command to a result and is unit-tested with a fake runtime; the process loop around it only moves messages.
+- The worker logic (`worker/worker.py`) is transport-free: it maps a command to a result and is unit-tested with a fake runtime; the process loop around it (`worker/process.py`) only moves messages.
+- **Protocol** (`worker/protocol.py`): strict request/reply over ZeroMQ (REQ on the node, REP in the worker). One message type, `Request(command, put, drop)`: the images of pages the worker does not hold yet travel with the first `Run` that needs them; pages to release ride on the next request. Encoding is pickle protocol 5 (numpy arrays without per-element conversion); both ends are this package's processes on one machine and the socket listens on loopback only.
+- **Failure**: an error other than `OutOfMemory` makes the worker reply `WorkerDied(reason)` and exit; a worker that exits without replying (killed, crash) is detected by the pool from its process state. The planner requeues the running batch; if no worker is left, the run stops with an error rather than hang. Restarting workers comes with phase 2's node-failure work.
 - The runtime translates its out-of-memory error into the standard `OutOfMemory`; any other CUDA error is fatal for the process (the node restarts it).
 
 ## 3.12. Models, runtimes and workflows

@@ -42,7 +42,7 @@ The node is **centralized**: one planner owns every decision for one GPU. That i
 | Intake | node | Accepts jobs (in-process for trace replay; HTTP in phase 2), stamps arrival time and deadline, applies admission control (planner decision) |
 | Render pool | CPU processes | PDF → page images (PyMuPDF), decoding, bounded queue so memory stays flat on long runs |
 | Planner | node (library) | All scheduling decisions. No I/O, no clock, no Paddle: driven by events, returns commands |
-| Node loop | node | The only place with I/O: feeds events (arrivals, results, timer ticks) to the planner, sends its commands to workers, hands finished pages to assembly |
+| Node loop | node | The only place with I/O: feeds events (arrivals, results, timer ticks) to the planner, sends its commands to workers through a `WorkerPool` (worker processes over ZeroMQ, or in-process workers for tests), hands finished pages to assembly, writes the event log |
 | Worker transport | node ↔ workers | ZeroMQ request/reply per worker; images are sent once per page and referenced by id afterwards |
 | GPU worker | one process per budget | Hosts one runtime and the model adapters; loads, evicts and runs models; one command at a time; reports run time, peak memory, output tokens and OOM per batch |
 | Assembly pool | CPU processes | Crops regions, assembles a page's results into Markdown and JSON, off the GPU loop |
