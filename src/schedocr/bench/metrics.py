@@ -29,6 +29,8 @@ class RunMetrics:
     jobs_failed: int
     jobs_rejected: int
     on_time_rate: float
+    short_on_time_rate: float  # jobs of <= SHORT_JOB_PAGES pages
+    long_on_time_rate: float  # longer jobs
     goodput_pages_s: float  # pages of on-time jobs per second
     throughput_pages_s: float  # pages finished per second
     span_s: float
@@ -87,10 +89,19 @@ def compute(events: Iterable[Mapping[str, Any]]) -> RunMetrics:
     span_s = 0.0 if first is None or last is None else (last - first) / NS_PER_S
     pages = sum(a["pages"] for a in arrived.values())
     on_time = [j for j, e in done.items() if e["on_time"]]
-    short = [e["latency_ns"] / NS_PER_S for j, e in done.items()
-             if arrived[j]["pages"] <= SHORT_JOB_PAGES]  # fmt: skip
-    long_per_page = [e["latency_ns"] / NS_PER_S / arrived[j]["pages"] for j, e in done.items()
-                     if arrived[j]["pages"] > SHORT_JOB_PAGES]  # fmt: skip
+
+    def is_short(job: str) -> bool:
+        return bool(arrived[job]["pages"] <= SHORT_JOB_PAGES)
+
+    def on_time_rate(jobs: list[str]) -> float:
+        return sum(j in done and done[j]["on_time"] for j in jobs) / len(jobs) if jobs else math.nan
+
+    short = [e["latency_ns"] / NS_PER_S for j, e in done.items() if is_short(j)]
+    long_per_page = [
+        e["latency_ns"] / NS_PER_S / arrived[j]["pages"] for j, e in done.items() if not is_short(j)
+    ]
+    # page events are in node logs; a dispatcher's log counts pages of finished jobs
+    pages_done = len(page_latency) or sum(arrived[j]["pages"] for j in done)
     rate = (lambda n: n / span_s) if span_s > 0 else (lambda n: math.nan)
     return RunMetrics(
         jobs=len(arrived),
@@ -98,9 +109,11 @@ def compute(events: Iterable[Mapping[str, Any]]) -> RunMetrics:
         jobs_done=len(done),
         jobs_failed=len(failed),
         jobs_rejected=len(rejected),
-        on_time_rate=len(on_time) / len(arrived) if arrived else math.nan,
+        on_time_rate=on_time_rate(list(arrived)),
+        short_on_time_rate=on_time_rate([j for j in arrived if is_short(j)]),
+        long_on_time_rate=on_time_rate([j for j in arrived if not is_short(j)]),
         goodput_pages_s=rate(sum(arrived[j]["pages"] for j in on_time)),
-        throughput_pages_s=rate(len(page_latency)),
+        throughput_pages_s=rate(pages_done),
         span_s=span_s,
         page_p50_s=percentile(page_latency, 50),
         page_p95_s=percentile(page_latency, 95),
