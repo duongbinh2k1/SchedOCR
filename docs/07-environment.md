@@ -32,4 +32,14 @@ A trace is JSON lines (a `meta` header, then one job per line with its arrival t
 
 ## 7.4. Evaluation environment
 
-OmniDocBench's official scorer pins old libraries (numpy 1.24, pandas 2.0), so scoring runs in a separate venv (`make setup-eval`). CDM for formulas needs TeX Live and ImageMagick; use the official Docker image when Docker is available.
+OmniDocBench's official scorer pins old libraries (numpy 1.24, pandas 2.0), so it runs out of process (`bench/quality.py`), from its source at a pinned commit (`external/OmniDocBench`, D-11):
+
+```bash
+make setup-eval                                   # clone at the pinned commit, .venv-eval
+schedocr reference results/traces/q100.jsonl --out results/runs/q100_ref
+schedocr score results/runs/q100_ref results/runs/q100_b0_8g [--cdm]
+```
+
+`score` scores `pages/*.md` of each result directory against the annotations of those pages only, and writes `score/` (scorer configuration, log, raw results, `scores.json`). Without `--cdm` it runs in `.venv-eval` and scores formulas by edit distance. CDM needs TeX Live, ImageMagick and Ghostscript, so `--cdm` runs the official Docker image (`ghcr.io/zeng-weijun/omnidocbench-eval:repro-ubuntu2204`, about 32 GB) with the pinned source mounted over the image's copy; Overall needs CDM.
+
+`reference` runs PaddleOCR's own `PPStructureV3` on a trace's pages with the catalog's models and text-detection limit, the stages SchedOCR does not schedule switched off, and its own precision (FP32).

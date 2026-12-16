@@ -20,7 +20,7 @@ If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything
 ## 5.2. Checklist (month 1)
 
 - [x] `pyproject.toml`, Makefile, ruff, mypy, pytest
-- [ ] pre-commit hooks
+- [x] pre-commit hooks
 - [x] Import-rule test for the pure packages
 - [x] Core types: units, ids, task kinds, model keys, jobs, pages, tasks, deadlines
 - [x] Config loading: model catalog, profiles
@@ -38,4 +38,4 @@ If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything
 - [x] Node loop and ZeroMQ transport (GPU test: 3 OmniDocBench pages end to end on a 4 GiB worker; dead workers detected, work requeued)
 - [x] Render and assembly pools (PDF and images; PaddleX assembly in CPU processes, extra recognitions scheduled as page tasks; GPU test: 5 pages to Markdown)
 - [x] Trace generator and replay CLI (`schedocr trace`, `schedocr replay`; workers warm up before the run clock starts)
-- [ ] OmniDocBench scoring in a separate venv
+- [x] OmniDocBench scoring in a separate venv (`schedocr score`, `schedocr reference`; B0 matches the reference on 100 pages, D-11)

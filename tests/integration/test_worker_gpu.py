@@ -29,7 +29,7 @@ def _parse() -> list[str]:
     load_builtin()
     from schedocr.config.loader import load_catalog
     from schedocr.core.commands import Load, Run, RunDone
-    from schedocr.core.contracts import TextRecOutput
+    from schedocr.core.contracts import LayoutOutput, TextRecOutput
     from schedocr.core.ids import JobId, PageId, TaskId, WorkerId
     from schedocr.core.jobs import Job, Page
     from schedocr.core.kinds import TaskKind
@@ -52,7 +52,8 @@ def _parse() -> list[str]:
     new_id = lambda: TaskId(next(ids))  # noqa: E731
 
     texts: list[str] = []
-    _, det = workflow.start(job, page, new_id)
+    [layout] = workflow.start(job, page, new_id)
+    [det] = workflow.children(layout, LayoutOutput(()), new_id)  # no regions: nothing painted
     det_model = catalog.use[TaskKind.TEXT_DET]
     rec_model = catalog.use[TaskKind.TEXT_REC]
     worker.handle(Load(w, det_model))

@@ -50,7 +50,7 @@
 | Latency | Page p50/p95/p99; short-job (≤ 2 pages) p95; long-job seconds per page |
 | Memory | Peak per worker vs. budget; OOM count; failed jobs |
 | Model churn | Loads and evictions per run; placement changes |
-| Quality | OmniDocBench text edit distance, formula edit distance (CDM when available), table TEDS, reading-order edit distance; must match the reference PP-StructureV3 pipeline within noise |
+| Quality | OmniDocBench Overall (text edit distance, formula CDM, table TEDS), formula and reading-order edit distance (`schedocr score`); must match the reference PP-StructureV3 pipeline (`schedocr reference`): Overall within 1 point, no headline metric clearly worse (D-11) |
 
 ## 4.6. Experiment list
 

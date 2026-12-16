@@ -62,13 +62,16 @@ def _page(extra: Mapping[Task, TaskOutput] | None = None) -> PageOutputs:
 
 def test_a_page_is_assembled_and_asks_for_the_text_no_line_covers() -> None:
     from schedocr.workflow.ppstructure.assemble import ASSEMBLY_ATTR, PaddleXAssembler
+    from schedocr.workflow.ppstructure.workflow import MASK_ATTR
 
     image = np.full((600, 800, 3), 255, dtype=np.uint8)
     assembler = PaddleXAssembler()
     first = assembler.assemble(_page(), image)
     assert isinstance(first, NeedsTasks)
     [request] = first.requests
-    assert request.kind is TaskKind.TEXT_REC and request.attrs == {ASSEMBLY_ATTR: True}
+    assert request.kind is TaskKind.TEXT_REC and request.attrs[ASSEMBLY_ATTR] is True
+    # it is read from the page with formulas painted white, as the reference reads it
+    assert request.attrs[MASK_ATTR] == ((90, 300, 520, 360),)
 
     answer = {
         _task(6, TaskKind.TEXT_REC, request.box, **{ASSEMBLY_ATTR: True}): TextRecOutput(

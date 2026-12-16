@@ -208,7 +208,9 @@ def polygon(values: Any) -> Polygon:
 
 
 def _box(values: Any) -> Box:
-    x0, y0, x1, y1 = (round(float(v)) for v in values)
+    """Truncated, not rounded: PaddleX crops regions at ``int(coordinate)``, and a table's
+    structure can change with a one-pixel shift of its crop."""
+    x0, y0, x1, y1 = (int(float(v)) for v in values)
     return x0, y0, x1, y1
 
 

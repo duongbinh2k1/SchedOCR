@@ -10,42 +10,50 @@ from schedocr.core.ids import TaskId
 from schedocr.core.kinds import TaskKind
 from schedocr.eventlog import EventLog, read_events
 from schedocr.workflow.base import workflows
-from schedocr.workflow.ppstructure.workflow import PPStructureV3
+from schedocr.workflow.ppstructure.workflow import MASK_ATTR, PPStructureV3
 
 
 def _ids() -> itertools.count[int]:
     return itertools.count(1)
 
 
-def test_a_page_starts_with_layout_and_text_detection() -> None:
+def test_a_page_starts_with_layout() -> None:
     j = job(pages=1)
     ids = _ids()
-    roots = PPStructureV3().start(j, j.pages[0], lambda: TaskId(next(ids)))
-    assert [t.kind for t in roots] == [TaskKind.LAYOUT, TaskKind.TEXT_DET]
-    assert all(t.deadline_ns == j.deadline_ns and t.box is None for t in roots)
+    [root] = PPStructureV3().start(j, j.pages[0], lambda: TaskId(next(ids)))
+    assert root.kind is TaskKind.LAYOUT
+    assert root.deadline_ns == j.deadline_ns and root.box is None
 
 
-def test_layout_creates_table_and_formula_crops_and_detection_creates_lines() -> None:
+def test_layout_creates_detection_and_crops_and_detection_creates_lines() -> None:
     j = job()
     ids = _ids()
     new_id = lambda: TaskId(next(ids))  # noqa: E731
     wf = PPStructureV3()
-    layout, det = wf.start(j, j.pages[0], new_id)
+    [layout] = wf.start(j, j.pages[0], new_id)
     regions = (
         Region((0, 0, 100, 50), "table", 0.9),
         Region((0, 60, 40, 80), "formula", 0.9),
         Region((0, 90, 100, 120), "text", 0.9),
     )
-    kids = wf.children(layout, LayoutOutput(regions), new_id)
-    assert [(k.kind, k.width, k.height, k.parent) for k in kids] == [
+    det, table, formula = wf.children(layout, LayoutOutput(regions), new_id)
+    assert [(k.kind, k.width, k.height, k.parent) for k in (det, table, formula)] == [
+        (TaskKind.TEXT_DET, layout.width, layout.height, layout.task_id),
         (TaskKind.TABLE, 100, 50, layout.task_id),
         (TaskKind.FORMULA, 40, 20, layout.task_id),
     ]
+    # the formula region is painted white in detection, tables and lines, not in formulas
+    mask = ((0, 60, 40, 80),)
+    assert det.attrs[MASK_ATTR] == mask and table.attrs[MASK_ATTR] == mask
+    assert MASK_ATTR not in formula.attrs
     lines = wf.children(
         det, TextDetOutput((TextLine(((5, 5), (60, 5), (60, 25), (5, 25)), 1.0),)), new_id
     )
     assert lines[0].kind is TaskKind.TEXT_REC and lines[0].box == (5, 5, 60, 25)
-    assert wf.children(kids[0], LayoutOutput(()), new_id) == []
+    assert lines[0].attrs[MASK_ATTR] == mask
+    assert wf.children(table, LayoutOutput(()), new_id) == []
+    [plain_det] = wf.children(layout, LayoutOutput(()), new_id)
+    assert plain_det.attrs == {}
     assert "ppstructure-v3" in workflows
 
 
@@ -63,16 +71,23 @@ def test_events_round_trip_through_the_log(tmp_path: Path) -> None:
 def test_inputs_are_cut_from_the_page() -> None:
     import numpy as np
 
-    page = np.arange(100 * 200 * 3, dtype=np.uint8).reshape(100, 200, 3)
+    page = np.zeros((100, 200, 3), dtype=np.uint8)
     j = job()
     ids = _ids()
+    new_id = lambda: TaskId(next(ids))  # noqa: E731
     wf = PPStructureV3()
-    layout, det = wf.start(j, j.pages[0], lambda: TaskId(next(ids)))
+    [layout] = wf.start(j, j.pages[0], new_id)
     assert wf.input_image(layout, page) is page
-    [table] = wf.children(
-        layout, LayoutOutput((Region((10, 20, 60, 50), "table", 1.0),)), lambda: TaskId(next(ids))
-    )
-    assert wf.input_image(table, page).shape == (30, 50, 3)
+    regions = (Region((10, 20, 60, 50), "table", 1.0), Region((40, 30, 120, 45), "formula", 1.0))
+    det, table, formula = wf.children(layout, LayoutOutput(regions), new_id)
+    whole = wf.input_image(det, page)
+    assert (whole[30:45, 40:120] == 255).all() and int(whole.sum()) == 255 * 3 * 15 * 80
+    assert not page.any()  # the page itself is never painted
+    crop = wf.input_image(table, page)
+    assert crop.shape == (30, 50, 3) and (crop[10:25, 30:] == 255).all() and not crop[:10].any()
+    assert not wf.input_image(formula, page).any()
     quad = ((10, 10), (110, 10), (110, 40), (10, 40))
-    [line] = wf.children(det, TextDetOutput((TextLine(quad, 1.0),)), lambda: TaskId(next(ids)))
-    assert wf.input_image(line, page).shape == (30, 100, 3)
+    [line] = wf.children(det, TextDetOutput((TextLine(quad, 1.0),)), new_id)
+    out = wf.input_image(line, page)
+    assert out.shape == (30, 100, 3)
+    assert out[25, 40:].min() == 255 and out[5].max() == 0 and out[25, :25].max() == 0
