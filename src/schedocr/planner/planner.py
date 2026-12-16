@@ -31,6 +31,7 @@ from schedocr.core.ids import JobId, PageId, TaskId, WorkerId
 from schedocr.core.jobs import Job, Task
 from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ProfileSet
+from schedocr.core.report import JobReport, NodeReport, WorkerReport
 from schedocr.planner.admission import AdmissionView
 from schedocr.planner.placement import LONG_BATCH_NS, PlacementView
 from schedocr.planner.policies import Policies
@@ -288,13 +289,46 @@ class Planner:
             workers={w: sorted(self._workers[w].kinds) for w in sorted(self._workers)},
         )
 
-    def _placement_view(self, now_ns: int) -> PlacementView:
-        kinds = self._workflow.kinds
+    def report(self, node: str, now_ns: int) -> NodeReport:
+        """The node's state for the dispatcher (02-architecture §2.6)."""
+        workers = tuple(
+            WorkerReport(
+                worker=str(w.worker_id),
+                alive=w.alive,
+                kinds=tuple(sorted(str(k) for k in w.kinds)),
+                resident=tuple(sorted(str(m) for m in w.resident)),
+                free_bytes=w.free_bytes(self._profiles.context_bytes),
+            )
+            for w in self._workers.values()
+        )
+        jobs = tuple(
+            JobReport(str(s.job.job_id), s.job.deadline_ns, len(s.pages_left))
+            for s in self._jobs.values()
+        )
+        resident = {m for w in self._workers.values() if w.alive for m in w.resident}
+        heads = [self._use[k] for k in self._workflow.head_kinds]
+        cold = sum(self._profiles[m].load_ns for m in heads if m not in resident)
+        return NodeReport(
+            node=node,
+            ts_ns=now_ns,
+            workers=workers,
+            jobs=jobs,
+            page_gpu_ns=self._stats.page_ns,
+            queued_ns=sum(self._demand(self._pending()).values()),
+            cold_ns=cold,
+        )
+
+    def _pending(self) -> dict[TaskKind, int]:
+        """Queued and running tasks per kind."""
         running: Counter[TaskKind] = Counter()
         for w in self._workers.values():
             if isinstance(w.running, Run):
                 running[w.running.model.kind] += len(w.running.tasks)
-        pending = {k: self._queues.count(k) + running[k] for k in kinds}
+        return {k: self._queues.count(k) + running[k] for k in self._workflow.kinds}
+
+    def _placement_view(self, now_ns: int) -> PlacementView:
+        kinds = self._workflow.kinds
+        pending = self._pending()
         stats = self._stats
         measured = frozenset(k for k in kinds if stats.measured(k))
         autoregressive = frozenset(

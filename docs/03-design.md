@@ -229,4 +229,12 @@ PP-StructureV3's assembler (`workflow/ppstructure/assemble.py`) reuses PaddleX 3
 - `configs/models.yaml`: per kind, the adapter, runtime and options (precision included).
 - `configs/profiles/*.yaml`: cost-model coefficients per GPU, with the calibration run that produced them.
 - Run options (budget, workers, policy switches, trace) on the CLI; every run writes its full resolved config next to its event log.
-- Policy switches instead of separate policies: `order={fifo,edf}`, `batch={fixed,memory}`, `residency={all,lru,lookahead}`, `oom={basic,recover}`, `admission={off,late,horizon}`, `placement={shared,fixed,auto}`, `length_aware={off,on}`, `admission={off,...}`. Baselines are named combinations (§4.3 of 04-experiments).
+- Policy switches instead of separate policies: `order={fifo,edf}`, `batch={fixed,memory}`, `residency={all,lru,lookahead}`, `oom={basic,recover}`, `admission={off,late,horizon}`, `placement={shared,fixed,auto}`, with `batch=length` for length-aware batching. Baselines are named combinations (`BASELINES`: B0, B2, P, P+admission, P+length; §4.3 of 04-experiments); `replay --set switch=value` overrides one switch.
+
+## 3.15. Dispatcher (phase 2, C6)
+
+- Sans-I/O like the planner (`dispatch/`): reports and job ends in, routes out; it imports only `core`.
+- **Node report** (`core/report.py`, `Planner.report`): per worker its kinds, resident models and free budget; admitted unfinished jobs with deadline and pages left; measured GPU time per page; queued GPU time (with learned fan-out); `cold_ns`, the load time of head-kind models that no worker holds.
+- **Routing** (`dispatch/routing.py`, `ROUTERS`): `rr` round-robin; `ll` fewest pages left; `state` earliest predicted finish = `cold_ns` + (pages due no later than the job + the job's pages) × the node's page time / its live workers. A node with no measured page time is assumed as fast as the others; with nothing measured, `state` is `ll`. Each node is seen as its last report plus the jobs routed to it since that the report does not show, so a burst does not all go to one node.
+- **Dispatcher** (`dispatch/dispatcher.py`): jobs are held until a node has reported. A node silent for 3 s is down (`node_down`). Its jobs that have not ended are routed again, earliest deadline first: a page is idempotent, so the first end of a job counts. A node that reports again is up (`node_up`). Events: `job_arrived`, `job_routed`, `node_up`, `node_down`.
+- Not done yet: the transport between dispatcher and nodes (ZeroMQ, as for workers), HTTP intake, and nodes emulated on one machine.
