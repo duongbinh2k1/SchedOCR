@@ -7,6 +7,17 @@ from dataclasses import dataclass
 
 from schedocr.core.units import MIB
 
+# Device memory outside the allocator grows while a worker runs (kernels loaded lazily on
+# first use of each shape, library workspaces): measured up to 39 MiB over the idle context
+# on long runs. Kept free of the allocator so the device total stays within the budget.
+RUN_GROWTH_BYTES = 64 * MIB
+
+
+def outside_allocator(context_bytes: int) -> int:
+    """What a worker holds outside its allocator while running: the idle context measured in
+    the profile plus the growth while running."""
+    return context_bytes + RUN_GROWTH_BYTES
+
 
 @dataclass(frozen=True, slots=True)
 class BudgetSplit:

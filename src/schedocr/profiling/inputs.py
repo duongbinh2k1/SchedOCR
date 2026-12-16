@@ -70,6 +70,10 @@ def collect_tasks(
     return tasks, read
 
 
+# Tasks of a kind run to find children until this many in a row give none (a leaf kind).
+LEAF_AFTER = 3
+
+
 def _expand(
     worker: Worker,
     workflow: Workflow,
@@ -78,21 +82,38 @@ def _expand(
     tasks: dict[TaskKind, list[Task]],
     new_id: NewTaskId,
 ) -> None:
-    roots: list[Task] = []
+    """Collect the pages' tasks level by level: run each kind's tasks to get their children,
+    except kinds whose first tasks give none (leaves: running them all would only cost)."""
+    frontier: list[Task] = []
     for page, image in pages:
         worker.put_page(page.page_id, image)
-        roots += workflow.start(Job.arrive(page.job_id, (page,), 0), page, new_id)
-    for kind in sorted({t.kind for t in roots}):
-        model = use[kind]
-        worker.handle(Load(worker.worker_id, model))
-        for task in (t for t in roots if t.kind is kind):
-            tasks[kind].append(task)
-            done = worker.handle(Run(worker.worker_id, model, (task,)))
-            if not isinstance(done, RunDone):
-                continue  # a page too large for the budget yields no children
-            for child in workflow.children(task, done.outputs[task.task_id], new_id):
-                tasks[child.kind].append(child)
-        worker.handle(Evict(worker.worker_id, model))
+        frontier += workflow.start(Job.arrive(page.job_id, (page,), 0), page, new_id)
+    while frontier:
+        children: list[Task] = []
+        for kind in sorted({t.kind for t in frontier}):
+            same = [t for t in frontier if t.kind is kind]
+            tasks[kind] += same
+            children += _run_for_children(worker, workflow, use[kind], same, new_id)
+        frontier = children
+
+
+def _run_for_children(
+    worker: Worker, workflow: Workflow, model: ModelKey, tasks: Sequence[Task], new_id: NewTaskId
+) -> list[Task]:
+    worker.handle(Load(worker.worker_id, model))
+    children: list[Task] = []
+    childless = 0
+    for task in tasks:
+        done = worker.handle(Run(worker.worker_id, model, (task,)))
+        if not isinstance(done, RunDone):
+            continue  # an input too large for the budget yields no children
+        new = workflow.children(task, done.outputs[task.task_id], new_id)
+        children += new
+        childless = 0 if new else childless + 1
+        if childless >= LEAF_AFTER and not children:
+            break
+    worker.handle(Evict(worker.worker_id, model))
+    return children
 
 
 def batches(tasks: Sequence[Task], sizes: Sequence[int], total: int) -> list[tuple[Task, ...]]:

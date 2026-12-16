@@ -79,13 +79,16 @@ def profile(
     kind: Annotated[list[str] | None, typer.Option(help="Only these kinds.")] = None,
     seed: int = 0,
     device: int = 0,
+    context_only: Annotated[
+        bool, typer.Option(help="Only re-measure the worker's fixed cost of an existing profile.")
+    ] = False,
 ) -> None:
     """Measure every model the catalog uses and write a profile."""
     import logging
     import multiprocessing as mp
 
     from schedocr.core.kinds import TaskKind
-    from schedocr.profiling.session import SessionConfig, run_session
+    from schedocr.profiling.session import SessionConfig, measure_context, run_session
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     cfg = SessionConfig(
@@ -100,6 +103,15 @@ def profile(
         kinds=tuple(TaskKind(k) for k in kind or ()),
     )
     pool = mp.get_context("spawn").Pool(1)  # the runtime must be configured before Paddle loads
+    if context_only:
+        try:
+            context = pool.apply(measure_context, (cfg,))
+        finally:
+            pool.close()
+            pool.join()
+        _set_context(out, context)
+        typer.echo(f"{out}: context {context / 2**20:.0f} MiB")
+        return
     try:
         reports = pool.apply(run_session, (cfg,))
     finally:
@@ -111,6 +123,16 @@ def profile(
             f"activation {r.activation.rel_err:.1%}, run time {r.run_time.rel_err:.1%}"
         )
     typer.echo(f"wrote {out}")
+
+
+def _set_context(profile: Path, context: int) -> None:
+    """Replace a profile's ``context_bytes``, keeping everything else."""
+    from schedocr.config.loader import load_profiles, save_profiles
+    from schedocr.core.profile import ProfileSet
+
+    profiles = load_profiles(profile)
+    source = yaml_source(profile) + f"; context re-measured after every model ran ({context} B)"
+    save_profiles(ProfileSet(profiles.gpu, context, list(profiles)), profile, source)
 
 
 DATASET = Path("data/omnidocbench")
@@ -245,9 +267,10 @@ def paddlex_serving(
     from schedocr.bench.paddlex_serving import serve_trace
     from schedocr.bench.trace import read_trace
     from schedocr.config.loader import load_catalog, load_profiles
-    from schedocr.runtime.budget import BudgetSplit
+    from schedocr.runtime.budget import BudgetSplit, outside_allocator
 
-    budget = BudgetSplit(gib_to_bytes(budget_gib), load_profiles(profile).context_bytes)
+    context = load_profiles(profile).context_bytes
+    budget = BudgetSplit(gib_to_bytes(budget_gib), outside_allocator(context))
     serve_trace(
         read_trace(trace_file),
         pages_root,

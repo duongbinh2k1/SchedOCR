@@ -170,7 +170,7 @@ class Runtime(Protocol):               # built as factory(device_index=..., mode
     def release(self) -> None          # return cached memory to the device
 ```
 
-`BudgetSplit` = budget, of which the part outside the allocator; the runtime limits its allocator to the rest. Paddle's own counters miss predictor memory, so the Paddle runtime reads device memory from NVML relative to its start (on WSL2 that is a worker's footprint only while it is the sole GPU process; the allocator limit is what enforces the budget).
+`BudgetSplit` = budget, of which the part outside the allocator; the runtime limits its allocator to the rest. The part outside is the profile's idle context plus `RUN_GROWTH_BYTES` (64 MiB) for what grows outside the allocator while a worker runs (D-14); the planner accounts for the same amount per worker, and the PaddleX baseline gets the same split. Paddle's own counters miss predictor memory, so the Paddle runtime reads device memory from NVML relative to its start (on WSL2 that is a worker's footprint only while it is the sole GPU process; the allocator limit is what enforces the budget).
 
 - Paddle: allocator limit (`FLAGS_gpu_memory_limit_mb`, retry time 1 ms). Other runtimes bring their own limit (e.g. ONNX Runtime `gpu_mem_limit`, PyTorch per-process memory fraction) and, if their dependencies conflict, their own venv; a worker runs one runtime, so they never share a process.
 
