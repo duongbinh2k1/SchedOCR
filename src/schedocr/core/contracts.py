@@ -1,8 +1,8 @@
 """Task contracts: the typed input and output of each task kind, independent of any model.
 
 An adapter for kind K takes :class:`TaskInput` items and returns K's output type. Outputs
-carry ``output_tokens``: the length of what an autoregressive model generated (0 otherwise),
-which the planner learns run time and output-length prediction from.
+carry ``output_tokens``: the decoding steps an autoregressive model spent on the output
+(0 for other models), from which the planner learns run time and output-length prediction.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import numpy.typing as npt
 from schedocr.core.jobs import Task
 from schedocr.core.kinds import TaskKind
 
-Image: TypeAlias = npt.NDArray[np.uint8]  # H x W x 3, RGB
+Image: TypeAlias = npt.NDArray[np.uint8]  # H x W x 3, BGR (as OpenCV decodes it)
 Box: TypeAlias = tuple[int, int, int, int]  # x0, y0, x1, y1 in page pixels
 Polygon: TypeAlias = tuple[tuple[int, int], ...]  # points in page pixels
 
@@ -62,8 +62,8 @@ class TextRecOutput:
 
 @dataclass(frozen=True, slots=True)
 class TableOutput:
-    html: str
-    cell_boxes: tuple[Box, ...]
+    structure: tuple[str, ...]  # HTML tokens with empty cells, e.g. ("<tr>", "<td></td>", ...)
+    cells: tuple[Polygon, ...]  # cells[i]: the i-th cell, in crop pixels
     output_tokens: int = 0
 
 

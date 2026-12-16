@@ -3,27 +3,33 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Protocol
 
 from schedocr.core.registry import Registry
+from schedocr.runtime.budget import BudgetSplit
 
 
 @dataclass(frozen=True, slots=True)
 class MemoryStats:
-    """Device memory as the runtime itself accounts it."""
-
-    allocated_bytes: int  # held by live tensors and weights
-    reserved_bytes: int  # held by the allocator (allocated + cached)
-    peak_bytes: int  # highest allocated since the last reset_peak()
-    limit_bytes: int  # the allocator limit in force
+    used_bytes: int  # the worker's device memory now
+    peak_bytes: int  # highest used_bytes seen since the last reset_peak()
+    limit_bytes: int | None  # the allocator limit in force; None: unlimited
 
 
 class Runtime(Protocol):
+    """Built by the registry as ``factory(device_index=..., model_dir=...)``."""
+
     name: str
 
-    def configure(self, budget_bytes: int, context_bytes: int) -> None:
-        """Enforce the worker's budget: at most ``budget_bytes`` on the device, of which
-        ``context_bytes`` lie outside the allocator. Called once, before any model."""
+    @property
+    def device(self) -> str:
+        """The device string the engine uses, e.g. ``gpu:0``."""
+        ...
+
+    def configure(self, budget: BudgetSplit | None) -> None:
+        """Enforce ``budget`` (None: no limit) and initialise the engine. Called once per
+        process, before any model is loaded."""
+        ...
 
     def memory_stats(self) -> MemoryStats: ...
 
@@ -31,9 +37,7 @@ class Runtime(Protocol):
 
     def release(self) -> None:
         """Return cached memory to the device (after an eviction or an OOM)."""
-
-    def handle(self) -> Any:
-        """Engine-specific object adapters use to build models (e.g. a device string)."""
+        ...
 
 
 runtimes: Registry[Runtime] = Registry("runtime")

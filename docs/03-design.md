@@ -103,20 +103,22 @@ Goal: a new model, runtime, task kind or pipeline is added as new files plus con
 | `layout` | page image | regions: box, class, score, reading order |
 | `text_det` | page image (or region) | text-line polygons |
 | `text_rec` | line crop | text, confidence, output tokens |
-| `table` | table crop | structure (HTML) and cell boxes, output tokens |
+| `table` | table crop | structure (HTML tokens) and cell polygons, output tokens |
 | `formula` | formula crop | LaTeX, output tokens |
 
-Every output also carries what the planner learns from: output tokens (for autoregressive kinds) and nothing model-specific.
+Every output also carries what the planner learns from: `output_tokens`, the decoding steps an autoregressive model spent (LaTeX characters for a formula, structure tokens for a table; 0 for other kinds). Images are BGR arrays, as OpenCV decodes them.
 
 **Model adapter** (strategy, one per model):
 
 ```python
-class ModelAdapter(Protocol):
+class ModelAdapter(Protocol):          # built as factory(options) from the catalog entry
     kind: TaskKind
-    spec: AdapterSpec            # max_batch, input resize rule, autoregressive: bool
-    def load(self, runtime: Runtime) -> None
+    runtime: str                       # the runtime it needs
+    @property
+    def spec(self) -> AdapterSpec      # max_batch, input resize rule, autoregressive; known after load
+    def load(self, runtime: Runtime) -> None   # includes a warm-up run
     def unload(self) -> None
-    def run(self, inputs: Sequence[TaskInput]) -> Sequence[TaskOutput]
+    def run(self, inputs: Sequence[TaskInput]) -> list[TaskOutput]   # raises OutOfMemory
 ```
 
 - The planner sees only the model's profile; it never sees the adapter. The profiling tool copies the adapter's `spec` into the profile, so the planner gets the spec from there.
@@ -125,12 +127,17 @@ class ModelAdapter(Protocol):
 **Runtime** (one per worker process):
 
 ```python
-class Runtime(Protocol):
-    name: str                                    # "paddle", later e.g. "onnxruntime", "torch"
-    def configure(self, budget_bytes: int) -> None   # enforce the VRAM budget, before any model
-    def memory_stats(self) -> MemoryStats            # allocated / peak, from the runtime itself
-    def release(self) -> None                        # return freed memory to the device
+class Runtime(Protocol):               # built as factory(device_index=..., model_dir=...)
+    name: str                          # "paddle", later e.g. "onnxruntime", "torch"
+    @property
+    def device(self) -> str            # e.g. "gpu:0"
+    def configure(self, budget: BudgetSplit | None) -> None   # enforce the budget, init the engine
+    def memory_stats(self) -> MemoryStats   # used / peak / limit
+    def reset_peak(self) -> None
+    def release(self) -> None          # return cached memory to the device
 ```
+
+`BudgetSplit` = budget, of which the part outside the allocator; the runtime limits its allocator to the rest. Paddle's own counters miss predictor memory, so the Paddle runtime reads device memory from NVML relative to its start (on WSL2 that is a worker's footprint only while it is the sole GPU process; the allocator limit is what enforces the budget).
 
 - Paddle: allocator limit (`FLAGS_gpu_memory_limit_mb`, retry time 1 ms). Other runtimes bring their own limit (e.g. ONNX Runtime `gpu_mem_limit`, PyTorch per-process memory fraction) and, if their dependencies conflict, their own venv; a worker runs one runtime, so they never share a process.
 
@@ -149,7 +156,7 @@ The planner calls the workflow to expand tasks and never encodes the pipeline it
 
 **Admission of a new model.** A model can be used only when:
 
-1. its adapter passes the **contract test suite**: outputs match the kind's contract; an over-budget batch raises `OutOfMemory` and the model still works afterwards; `unload` returns the memory; peak memory stays within the configured budget;
+1. its adapter passes the **contract checks** (`models/contract.py`, run by `tests/contract/`): outputs match the kind's contract; an over-budget batch raises `OutOfMemory` and the model still works afterwards; a second load/unload cycle leaves no more memory behind than the first (the first load also creates the process's CUDA context and handles, ~190 MiB); peak memory stays within the configured budget;
 2. a **profile** exists for it on the target GPU, produced by the profiling tool (the same tool for every adapter). Without a profile the planner refuses the model rather than guess its costs.
 
 | To add | New files | Existing code changed |
