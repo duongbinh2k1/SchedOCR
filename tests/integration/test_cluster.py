@@ -4,20 +4,21 @@ over ZeroMQ on localhost."""
 from __future__ import annotations
 
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
 import zmq
 
 import fakes
-from helpers import profile
+from helpers import job, profile
 from schedocr.bench.trace import Trace, TraceJob, TracePage
 from schedocr.cluster.link import DispatcherLink
-from schedocr.cluster.protocol import Report, encode
+from schedocr.cluster.protocol import Ack, Assign, Ended, Report, decode, encode
 from schedocr.cluster.server import dispatch_trace
 from schedocr.config.loader import load_catalog
 from schedocr.core.events import Ev
-from schedocr.core.ids import PageId, WorkerId
+from schedocr.core.ids import JobId, PageId, WorkerId
 from schedocr.core.jobs import Page
 from schedocr.core.kinds import TaskKind
 from schedocr.core.profile import ProfileSet
@@ -117,3 +118,40 @@ def test_jobs_of_a_silent_node_move_to_a_live_one(tmp_path: Path) -> None:
     assert [e["node"] for e in events if e["ev"] == Ev.NODE_DOWN] == ["b"]
     routed_to_b = [e["job"] for e in events if e["ev"] == Ev.JOB_ROUTED and e["node"] == "b"]
     assert routed_to_b  # some went to b first, then moved
+
+
+def test_the_node_link_ignores_a_job_it_holds_and_resends_endings_until_acked() -> None:
+    ctx = zmq.Context()
+    router = ctx.socket(zmq.ROUTER)
+    port = router.bind_to_random_port("tcp://127.0.0.1")
+    link = DispatcherLink(f"tcp://127.0.0.1:{port}", "n0", {}, report_every_ns=10)
+    try:
+
+        def received() -> list[object]:
+            got: list[object] = []
+            while router.poll(200):
+                got.append(decode(router.recv_multipart()[1]))
+            return got
+
+        empty = NodeReport("n0", 0, (), (), None, 0.0, 0)
+        link.poll(0, lambda: empty)
+        assert isinstance(received()[0], Report)
+        late = Assign(job("j1"), -5, {})  # already 5 ns late when routed
+        for _ in range(2):  # the second time from a dispatcher that lost track of it
+            router.send_multipart([b"n0", encode(late)])
+        time.sleep(0.2)
+        [taken] = link.poll(1, lambda: empty)
+        assert taken.deadline_ns == 1 - 5  # keeps its real deadline
+        assert taken.deadline_ns - taken.arrival_ns == late.job.deadline_ns - late.job.arrival_ns
+        link.ended(JobId("j1"), "job_done", 2)
+        assert [m for m in received() if isinstance(m, Ended)] == [Ended("j1", "job_done")]
+        link.poll(20, lambda: empty)  # next report: not acknowledged, so sent again
+        assert Ended("j1", "job_done", 18) in received()
+        router.send_multipart([b"n0", encode(Ack("j1"))])
+        time.sleep(0.2)
+        link.poll(40, lambda: empty)
+        assert not [m for m in received() if isinstance(m, Ended)]
+    finally:
+        link.close()
+        router.close()
+        ctx.term()

@@ -326,6 +326,9 @@ def dispatch(
     bind: str = "tcp://127.0.0.1:5600",
     pages_root: Path = DATASET / "images",
     overwrite: Annotated[bool, typer.Option(help="Replace results already in --out.")] = False,
+    resume: Annotated[
+        bool, typer.Option(help="Take over from a dispatcher that died, with the same --out.")
+    ] = False,
 ) -> None:
     """Replay a trace through a dispatcher routing whole jobs to nodes (phase 2)."""
     import logging
@@ -338,7 +341,9 @@ def dispatch(
     if router not in ROUTERS:
         raise typer.BadParameter(f"unknown router {router} (known: {', '.join(ROUTERS)})")
     names = [n for n in nodes.split(",") if n]
-    dispatch_trace(read_trace(trace_file), pages_root, names, router, bind, out, overwrite)
+    dispatch_trace(
+        read_trace(trace_file), pages_root, names, router, bind, out, overwrite, resume=resume
+    )
     typer.echo(f"dispatcher done; results in {out}")
 
 

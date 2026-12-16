@@ -1,5 +1,9 @@
 """The dispatcher: holds nodes' reports and the jobs routed to them, routes new jobs and
-re-routes the jobs of a node that stops reporting (02-architecture §2.6)."""
+re-routes the jobs of a node that stops reporting (02-architecture §2.6).
+
+What a node reports holding is the truth about where a job is: a job a node reports is never
+routed again, whether the dispatcher routed it there, lost track of it (the node came back
+after it was thought down) or forgot it (the dispatcher restarted)."""
 
 from __future__ import annotations
 
@@ -38,19 +42,33 @@ class Dispatcher:
             raise ValueError("a dispatcher needs at least one node")
         self._down_after_ns = down_after_ns
         self._held: list[Job] = []  # waiting for a node that is up
+        self._known: dict[str, Job] = {}  # every job submitted
         self._ended: set[str] = set()
         self._events: list[Event] = []
 
     def submit(self, job: Job, now_ns: int) -> None:
         pages = len(job.pages)
         self._emit(Ev.JOB_ARRIVED, now_ns, job=job.job_id, pages=pages, deadline_ns=job.deadline_ns)
+        self._known[str(job.job_id)] = job
         self._held.append(job)
+
+    def restore_ended(self, job_ids: Iterable[str]) -> None:
+        """Jobs that ended before a restart (from the dispatcher's own log)."""
+        self._ended.update(job_ids)
 
     def on_report(self, report: NodeReport, now_ns: int) -> None:
         node = self._nodes[report.node]
         if not node.up:
             self._emit(Ev.NODE_UP, now_ns, node=node.name)
         node.report, node.seen_ns, node.up = report, now_ns, True
+        for held in report.jobs:
+            job = self._known.get(held.job)
+            if job is None or held.job in self._ended:
+                continue
+            if any(held.job in n.jobs for n in self._nodes.values()):
+                continue  # routed and held (maybe twice, after a re-route): the first end wins
+            node.jobs[held.job] = job
+            self._held = [j for j in self._held if str(j.job_id) != held.job]
 
     def on_job_end(self, job_id: str, now_ns: int) -> bool:
         """A node finished, failed or rejected the job; only the first end counts (a job
@@ -61,6 +79,9 @@ class Dispatcher:
         for node in self._nodes.values():
             node.jobs.pop(job_id, None)
         return True
+
+    def all_ended(self, job_ids: Iterable[str]) -> bool:
+        return all(j in self._ended for j in job_ids)
 
     @property
     def up(self) -> list[str]:
