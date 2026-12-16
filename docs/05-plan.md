@@ -34,7 +34,7 @@ If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything
 - [ ] Worker process loop (with the transport)
 - [x] `check-budget` and `env-check` (allocator refuses at its limit; worker stays within budget)
 - [x] Profiling tool: batch × input-size sweep → profile YAML (`schedocr profile`)
-- [ ] Planner skeleton: job/page/task state, page DAG, FIFO order, fixed batches
+- [x] Planner skeleton: job/page/task state, page DAG, FIFO order, fixed batches, `all` / `lru` residency (B0, B2), multi-worker ready, dead-worker requeue
 - [ ] Node loop and ZeroMQ transport
 - [ ] Render and assembly pools
 - [ ] Trace generator and replay CLI
