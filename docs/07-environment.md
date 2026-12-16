@@ -5,11 +5,12 @@
 - GPU: NVIDIA RTX 5060 Ti 16 GB (Blackwell, sm_120).
 - OS: Windows with WSL2 (Linux kernel 6.x); the code runs inside WSL2.
 - Software: Python 3.11–3.12; `paddlepaddle-gpu==3.4.0` (CUDA 12.9 build), `paddleocr==3.7.0`, `paddlex[ocr]==3.7.2`. PyTorch must never be installed in the same venv.
-- Models are downloaded into `./models` (`PADDLE_PDX_CACHE_HOME`).
+- Model weights live in `./models` (`PADDLE_PDX_CACHE_HOME`, PaddleX layout `official_models/<name>/`); point elsewhere with `SCHEDOCR_MODEL_DIR` or a symlink. The directory is not committed.
+- GPU tests: `make test-gpu` (contract tests spawn one process per model, since a budget is set once per process). The GPU must be free of other processes.
 
 ## 7.2. WSL2 limits
 
-- **No per-process VRAM in NVML.** WSL2 does not report memory per process, so the budget is enforced inside each worker with Paddle's allocator limit (`FLAGS_gpu_memory_limit_mb`) and checked from the allocator's own statistics plus whole-GPU usage.
+- **No per-process VRAM in NVML.** WSL2 does not report memory per process, so the budget is enforced inside each worker with Paddle's allocator limit (`FLAGS_gpu_memory_limit_mb`) and checked from whole-GPU NVML readings, taken while the worker is the only GPU process.
 - **Sysmem fallback.** When the whole GPU is full, the Windows driver silently spills to system RAM instead of failing. Budgets keep the GPU below capacity, so this only matters for runs that fill the GPU; for those, set "CUDA – Sysmem Fallback Policy" to "Prefer No Sysmem Fallback" in the NVIDIA control panel and restart WSL.
 - **`make check-budget`** allocates up to a worker's budget and verifies that Paddle stops at the limit and the GPU stays below capacity − 512 MiB. It must pass before every budget experiment.
 - Other GPU users (e.g. image-generation tools) must be stopped before experiments; `make env-check` reports GPU processes and free memory.

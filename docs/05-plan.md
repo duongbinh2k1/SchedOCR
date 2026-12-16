@@ -27,8 +27,9 @@ If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything
 - [x] Event log writer and reader
 - [x] Interfaces: task contracts, `ModelAdapter`, `Runtime`, `Workflow`, registry
 - [x] PP-StructureV3 workflow (task expansion)
-- [ ] Paddle runtime (allocator limit, memory stats) and PP-StructureV3 adapters
-- [ ] Contract test suite for adapters and runtimes
+- [x] Paddle runtime (allocator limit, memory stats) and PP-StructureV3 adapters; model catalog
+- [x] Contract checks and GPU tests for adapters
+- [x] Contract tests pass on the GPU (5 adapters; OOM recovery on formula at 2 GiB)
 - [ ] Worker process: load / evict / run, OOM reporting
 - [ ] `check-budget` and `env-check`
 - [ ] Profiling tool: batch × input-size sweep → profile YAML

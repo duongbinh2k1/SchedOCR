@@ -13,21 +13,29 @@ from schedocr.runtime.base import Runtime
 
 
 class ModelAdapter(Protocol):
-    """Built by the registry as ``factory(options)``; loaded onto a runtime later.
+    """Built by the registry as ``factory(options)`` from the catalog entry's options.
 
-    ``run`` raises :class:`schedocr.core.errors.OutOfMemory` when the batch does not fit;
-    the model must still work afterwards.
+    - ``load`` puts the model on the runtime's device and warms it up, so the first real
+      batch pays no one-off setup; ``spec`` is known from then on (it may depend on the
+      model's own files).
+    - ``run`` returns one output per input, in order; it raises
+      :class:`schedocr.core.errors.OutOfMemory` when the batch does not fit, and the model
+      must still work afterwards.
+    - ``unload`` drops every reference to device memory; the runtime's ``release`` then
+      returns it to the device.
     """
 
     kind: TaskKind
-    spec: AdapterSpec
-    runtime: str  # the runtime's registered name
+    runtime: str  # the registered name of the runtime this adapter needs
+
+    @property
+    def spec(self) -> AdapterSpec: ...
 
     def load(self, runtime: Runtime) -> None: ...
 
     def unload(self) -> None: ...
 
-    def run(self, inputs: Sequence[TaskInput]) -> Sequence[TaskOutput]: ...
+    def run(self, inputs: Sequence[TaskInput]) -> list[TaskOutput]: ...
 
 
 adapters: Registry[ModelAdapter] = Registry("model adapter")

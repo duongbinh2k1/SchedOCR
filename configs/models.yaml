@@ -1,0 +1,62 @@
+# Model catalog (03-design §3.12, §3.14): per model, the adapter, its runtime and options.
+# The PP-StructureV3 model set of PaddleX 3.7.2, with these changes:
+# - text detection caps the longer side at 1280 px: the pipeline's default (limit_type min,
+#   736) keeps large scans near 4000 px and needs more than 12 GiB of activations on some
+#   pages, with no quality gain;
+# - text recognition runs in FP16 (same quality, faster); formula stays FP32 (FP16 crashes
+#   on long formulas, D-06).
+# Layout options are those of paddlex/configs/pipelines/PP-StructureV3.yaml (3.7.2); class
+# ids are the model's.
+workflow: ppstructure-v3
+
+models:
+  layout/pp-doclayout-plus-l:
+    adapter: paddle-layout
+    runtime: paddle
+    options:
+      model_name: PP-DocLayout_plus-L
+      max_batch: 2
+      predictor:
+        layout_nms: true
+        layout_unclip_ratio: [1.0, 1.0]
+        threshold: {0: 0.3, 1: 0.5, 2: 0.4, 3: 0.5, 4: 0.5, 5: 0.5, 6: 0.5, 7: 0.3, 8: 0.5,
+                    9: 0.5, 10: 0.5, 11: 0.5, 12: 0.5, 13: 0.5, 14: 0.5, 15: 0.45, 16: 0.5,
+                    17: 0.5, 18: 0.5, 19: 0.5}
+        layout_merge_bboxes_mode: {0: large, 1: large, 2: union, 3: union, 4: union,
+                                   5: union, 6: union, 7: large, 8: union, 9: union,
+                                   10: union, 11: union, 12: union, 13: union, 14: union,
+                                   15: union, 16: large, 17: union, 18: union, 19: union}
+
+  text_det/pp-ocrv5-server-det-1280:
+    adapter: paddle-text-det
+    runtime: paddle
+    options:
+      model_name: PP-OCRv5_server_det
+      max_batch: 1
+      predictor: {limit_type: max, limit_side_len: 1280, thresh: 0.3, box_thresh: 0.6,
+                  unclip_ratio: 1.5}
+
+  text_rec/pp-ocrv5-server-rec-fp16:
+    adapter: paddle-text-rec
+    runtime: paddle
+    options:
+      model_name: PP-OCRv5_server_rec
+      max_batch: 32
+      predictor: {engine_config: {paddle_static: {run_mode: paddle_fp16}}}
+
+  table/slanet-plus:
+    adapter: paddle-table
+    runtime: paddle
+    options: {model_name: SLANet_plus, max_batch: 1}
+
+  formula/pp-formulanet-plus-l:
+    adapter: paddle-formula
+    runtime: paddle
+    options: {model_name: PP-FormulaNet_plus-L, max_batch: 8}
+
+use:
+  layout: pp-doclayout-plus-l
+  text_det: pp-ocrv5-server-det-1280
+  text_rec: pp-ocrv5-server-rec-fp16
+  table: slanet-plus
+  formula: pp-formulanet-plus-l
