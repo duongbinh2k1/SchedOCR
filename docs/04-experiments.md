@@ -4,7 +4,7 @@
 
 - Same models, precision, GPU, trace, seed and budget across every system in a comparison.
 - At least 3 repeats per configuration; report mean and 95% confidence interval (or min–max for 3 runs).
-- `make check-budget` passes before every budget experiment; each run checks after the fact that every worker stayed within its budget (+64 MiB) and the whole GPU stayed below capacity − 512 MiB. A run that fails a check is discarded, not reported.
+- `make check-budget` passes before every budget experiment; each run checks after the fact that its workers stayed within their budgets (+64 MiB each; on WSL2 the device reading is device-wide, so the check is on the sum) and the whole GPU stayed below capacity − 512 MiB (`bench/memory_check.py`, written to `memory.json`). A run that fails a check is discarded, not reported: `schedocr report` leaves it out and names it. Workers and assembly processes are warmed up before the clock starts, as the PaddleX baseline is.
 - Every result directory holds: the event log, the resolved config, the profile used, the git commit, the command line, and `nvidia-smi` before and after.
 - A negative result is a result: report it with the same care.
 
@@ -48,7 +48,7 @@
 | Goodput | Pages/s of jobs finished on time |
 | Throughput | Pages/s finished |
 | Latency | Page p50/p95/p99; short-job (≤ 2 pages) p95; long-job seconds per page |
-| Memory | Peak per worker vs. budget; OOM count; failed jobs |
+| Memory | Device peak sampled every 20 ms through the run vs. workers × budget, allocator high-water mark per worker (`memory.json`); OOM count; failed jobs |
 | Model churn | Loads and evictions per run; placement changes |
 | Quality | OmniDocBench Overall (text edit distance, formula CDM, table TEDS), formula and reading-order edit distance (`schedocr score`); must match the reference PP-StructureV3 pipeline (`schedocr reference`): Overall within 1 point, no headline metric clearly worse (D-11) |
 
