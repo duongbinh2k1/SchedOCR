@@ -47,23 +47,36 @@ def test_the_work_of_a_dead_worker_process_moves_to_the_other(tmp_path: Path) ->
     assert "exited with 3" in died["reason"]
 
 
-def test_a_run_whose_workers_all_die_stops_with_an_error(tmp_path: Path) -> None:
-    # every model exits the process when it meets job j1: both workers die on it in turn,
-    # so j1's work can never finish; the run must end with an error, not hang
+def test_a_job_that_kills_workers_fails_alone_and_the_workers_come_back(tmp_path: Path) -> None:
+    # every model exits its process when it meets job j1 (02-architecture §2.5): the dead
+    # worker is restarted, j1's tasks run again alone, kill again, and only j1 fails
     catalog = fakes.fake_catalog(tmp_path / "models.yaml", die_on="j1")
     p = pool(catalog, ["w0", "w1"])
     try:
-        try:
-            run(p, catalog, tmp_path / "events.jsonl")
-        except RuntimeError as e:
-            assert "no live worker" in str(e)
-        else:
-            raise AssertionError("the run should have stopped")
+        finished = run(p, catalog, tmp_path / "events.jsonl")
     finally:
         p.close()
-    died = read_events(tmp_path / "events.jsonl", Ev.WORKER_DIED)
-    assert {e["worker"] for e in died} == {"w0", "w1"}
-    assert all("exited" in e["reason"] for e in died)
+    log = tmp_path / "events.jsonl"
+    assert {str(o.page.job_id) for o, _ in finished} == {"j0", "j2"}
+    [failed] = read_events(log, Ev.JOB_FAILED)
+    assert failed["job"] == "j1" and "crashed a worker twice" in failed["reason"]
+    died = list(read_events(log, Ev.WORKER_DIED))
+    restarted = list(read_events(log, Ev.WORKER_RESTARTED))
+    # j1's two pages may each kill a worker on its lone retry: two or three deaths
+    assert len(died) >= 2 and len(restarted) == len(died)
+
+
+def test_a_run_with_no_worker_left_stops_with_an_error(tmp_path: Path) -> None:
+    import pytest
+
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml", die_on="j1")
+    p = pool(catalog, ["w0"])
+    p.restart = lambda worker: False  # type: ignore[method-assign]
+    try:
+        with pytest.raises(RuntimeError, match="no live worker"):
+            run(p, catalog, tmp_path / "events.jsonl")
+    finally:
+        p.close()
 
 
 def test_a_worker_that_cannot_start_is_reported_at_once(tmp_path: Path) -> None:

@@ -19,7 +19,7 @@ from schedocr.core.commands import (
     Timing,
     WorkerDied,
 )
-from schedocr.core.events import Ev
+from schedocr.core.events import Ev, Event
 from schedocr.core.ids import WorkerId
 from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ProfileSet
@@ -362,3 +362,89 @@ def test_the_node_report_shows_jobs_residency_and_speed() -> None:
     layout_resident = any(m.startswith("layout/") for w in after.workers for m in w.resident)
     assert (after.cold_ns == 0) == layout_resident
     assert all(isinstance(k, str) and not isinstance(k, TaskKind) for k in after.workers[0].kinds)
+
+
+AUTOREGRESSIVE = (TaskKind.FORMULA, TaskKind.TABLE)
+DECODER_PROFILES = ProfileSet(
+    "test", 50, [profile(k, "m", max_batch=4, autoregressive=k in AUTOREGRESSIVE) for k in TaskKind]
+)
+
+
+def run_with_a_death(placement: str, workers: int, victim: str) -> tuple[Planner, list[Event]]:
+    """Three 3-page jobs; ``victim`` dies on its first formula or table batch."""
+    profiles = DECODER_PROFILES
+    switches = {**BASELINES["P"], "placement": placement}
+    specs = [WorkerSpec(WorkerId(f"w{i}"), 1000) for i in range(workers)]
+    p = Planner(PPStructureV3(), profiles, USE, specs, make_policies(profiles, **switches))
+    for i in range(3):
+        p.submit(job(f"j{i}", pages=3), 0)
+    now, killed, events = 0, False, []
+    for _ in range(2000):
+        if p.idle:
+            break
+        now += 10_000_000
+        for cmd in p.step(now):
+            dies = (
+                isinstance(cmd, Run) and cmd.worker == victim and cmd.model.kind in AUTOREGRESSIVE
+            )
+            if dies and not killed:
+                killed = True
+                p.on_result(WorkerDied(cmd.worker, "crash"), now)
+            else:
+                p.on_result(execute(cmd), now)
+        complete_ready(p, now)
+        events += p.take_events()
+    assert killed
+    return p, events
+
+
+@pytest.mark.parametrize(("placement", "workers", "victim"),
+                         [("fixed", 2, "w0"), ("auto", 2, "w0"), ("auto", 3, "w0")])  # fmt: skip
+def test_a_dead_worker_s_kinds_move_to_a_live_one_and_every_job_finishes(
+    placement: str, workers: int, victim: str
+) -> None:
+    p, events = run_with_a_death(placement, workers, victim)
+    assert p.idle
+    assert sum(e.ev is Ev.JOB_DONE for e in events) == 3  # the crashed batch ran again, once
+
+
+def test_a_task_that_crashes_a_worker_twice_fails_its_job_only() -> None:
+    p = planner("P", workers=2)
+    p.submit(job("bad", pages=1, size=10), 0)
+    p.submit(job("good", pages=1, size=10), 0)
+    crashed_sizes = []
+    for now in range(1, 400):
+        for cmd in p.step(now):
+            if isinstance(cmd, Run) and any(t.job_id == "bad" for t in cmd.tasks):
+                crashed_sizes.append(len(cmd.tasks))
+                p.on_result(WorkerDied(cmd.worker, "crash"), now)
+                p.worker_restarted(cmd.worker, now)
+            else:
+                p.on_result(execute(cmd), now)
+        complete_ready(p, now)
+        if p.idle:
+            break
+    events = p.take_events()
+    assert [e.fields["job"] for e in events if e.ev is Ev.JOB_FAILED] == ["bad"]
+    assert [e.fields["job"] for e in events if e.ev is Ev.JOB_DONE] == ["good"]
+    # the first crash took both layouts down; the retry ran the bad one alone
+    assert crashed_sizes == [2, 1]
+
+
+def test_a_restarted_worker_takes_back_its_kinds() -> None:
+    switches = {**BASELINES["B2"], "placement": "fixed"}
+    specs = [WorkerSpec(WorkerId(f"w{i}"), 1000) for i in range(2)]
+    policies = make_policies(DECODER_PROFILES, **switches)
+    p = Planner(PPStructureV3(), DECODER_PROFILES, USE, specs, policies)
+
+    def placed() -> dict[str, list[TaskKind]]:
+        [*_, last] = [e for e in p.take_events() if e.ev is Ev.PLACEMENT]
+        workers: dict[str, list[TaskKind]] = last.fields["workers"]
+        return workers
+
+    w0_kinds = placed()["w0"]  # the decoders, on their own
+    p.on_result(WorkerDied(WorkerId("w0"), "crash"), 1)
+    assert set(w0_kinds) <= set(placed()["w1"])  # w1 took them over
+    p.worker_restarted(WorkerId("w0"), 2)
+    after = placed()
+    assert after["w0"] == w0_kinds and not set(w0_kinds) & set(after["w1"])

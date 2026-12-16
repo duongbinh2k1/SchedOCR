@@ -68,9 +68,11 @@ _assembler: Assembler | None = None  # one per assembly process
 
 def _init(workflow: str, plugins: tuple[str, ...]) -> None:
     global _assembler
+    from schedocr.lifecycle import exit_with_parent
     from schedocr.plugins import load_builtin
     from schedocr.workflow.base import workflows
 
+    exit_with_parent()
     load_builtin()
     for module in plugins:
         importlib.import_module(module)

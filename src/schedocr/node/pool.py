@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import multiprocessing as mp
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from multiprocessing.process import BaseProcess
 from typing import Protocol
@@ -41,14 +41,22 @@ class WorkerPool(Protocol):
         """Replies that arrived within ``timeout_ms`` (may be empty)."""
         ...
 
+    def restart(self, worker: WorkerId) -> bool:
+        """Replace a dead worker by a fresh one (blocks until it is ready); False if it
+        cannot be restarted."""
+        ...
+
     def close(self) -> None: ...
 
 
 class InProcessPool:
     """Runs each request at once; the reply is ready on the next ``receive``."""
 
-    def __init__(self, workers: Sequence[Worker]) -> None:
+    def __init__(
+        self, workers: Sequence[Worker], make: Callable[[WorkerId], Worker] | None = None
+    ) -> None:
         self._workers = {w.worker_id: w for w in workers}
+        self._make = make  # builds a replacement for a dead worker, if restarts are wanted
         self._replies: list[Result] = []
 
     @property
@@ -67,6 +75,12 @@ class InProcessPool:
         replies, self._replies = self._replies, []
         return replies
 
+    def restart(self, worker: WorkerId) -> bool:
+        if self._make is None:
+            return False
+        self._workers[worker] = self._make(worker)
+        return True
+
     def close(self) -> None:
         pass
 
@@ -76,50 +90,76 @@ class ProcessPool:
 
     def __init__(self, configs: Sequence[WorkerConfig]) -> None:
         self._ctx = zmq.Context()
+        self._configs = {cfg.worker_id: cfg for cfg in configs}
         self._socks: dict[WorkerId, zmq.Socket[bytes]] = {}
         self._procs: dict[WorkerId, BaseProcess] = {}
         self._busy: set[WorkerId] = set()
-        spawn = mp.get_context("spawn")  # the runtime must configure before its framework loads
-        for cfg in configs:
-            sock = self._ctx.socket(zmq.REQ)
-            sock.setsockopt(zmq.LINGER, 0)
-            port = sock.bind_to_random_port("tcp://127.0.0.1")
-            proc = spawn.Process(
-                target=serve,
-                args=(replace(cfg, endpoint=f"tcp://127.0.0.1:{port}"),),
-                name=f"schedocr-{cfg.worker_id}",
-                daemon=True,
-            )
-            proc.start()
-            self._socks[cfg.worker_id] = sock
-            self._procs[cfg.worker_id] = proc
         self._poller = zmq.Poller()
-        for sock in self._socks.values():
-            self._poller.register(sock, zmq.POLLIN)
-        self._by_sock = {sock: w for w, sock in self._socks.items()}
-        self._wait_ready()
-
-    def _wait_ready(self) -> None:
-        """Every worker has configured its runtime; a worker that dies first is an error."""
-        for worker, sock in self._socks.items():
-            # a REQ socket blocks on send until its peer connects, so wait for that first
-            self._await_start(worker, zmq.POLLOUT)
-            sock.send(encode(Ping()))
-            self._await_start(worker, zmq.POLLIN)
-            reply = decode_reply(sock.recv())
-            if not isinstance(reply, Ready):
+        self._by_sock: dict[zmq.Socket[bytes], WorkerId] = {}
+        for worker in self._configs:
+            self._spawn(worker)
+        for worker in self._configs:
+            failure = self._ready(worker)
+            if failure is not None:
                 self.close()
-                raise RuntimeError(f"{worker} failed to start: {reply}")
+                raise RuntimeError(f"{worker} did not start: {failure}")
 
-    def _await_start(self, worker: WorkerId, event: int) -> None:
+    def _spawn(self, worker: WorkerId) -> None:
+        sock = self._ctx.socket(zmq.REQ)
+        sock.setsockopt(zmq.LINGER, 0)
+        port = sock.bind_to_random_port("tcp://127.0.0.1")
+        spawn = mp.get_context("spawn")  # the runtime must configure before its framework loads
+        proc = spawn.Process(
+            target=serve,
+            args=(replace(self._configs[worker], endpoint=f"tcp://127.0.0.1:{port}"),),
+            name=f"schedocr-{worker}",
+            daemon=True,
+        )
+        proc.start()
+        self._socks[worker] = sock
+        self._procs[worker] = proc
+        self._poller.register(sock, zmq.POLLIN)
+        self._by_sock[sock] = worker
+
+    def _ready(self, worker: WorkerId) -> str | None:
+        """Wait until the worker has configured its runtime; why it failed, or None."""
+        sock = self._socks[worker]
+        # a REQ socket blocks on send until its peer connects, so wait for that first
+        failure = self._await_start(worker, zmq.POLLOUT)
+        if failure is not None:
+            return failure
+        sock.send(encode(Ping()))
+        failure = self._await_start(worker, zmq.POLLIN)
+        if failure is not None:
+            return failure
+        reply = decode_reply(sock.recv())
+        return None if isinstance(reply, Ready) else f"answered {reply}"
+
+    def _await_start(self, worker: WorkerId, event: int) -> str | None:
         waited = 0
         while not self._socks[worker].poll(READY_POLL_MS, event):
             waited += READY_POLL_MS
             proc = self._procs[worker]
-            if not proc.is_alive() or waited >= READY_TIMEOUT_MS:
-                why = f"exited with {proc.exitcode}" if not proc.is_alive() else "timed out"
-                self.close()
-                raise RuntimeError(f"{worker} did not start: {why}")
+            if not proc.is_alive():
+                return f"exited with {proc.exitcode}"
+            if waited >= READY_TIMEOUT_MS:
+                return "timed out"
+        return None
+
+    def restart(self, worker: WorkerId) -> bool:
+        self._forget(worker)
+        old = self._procs[worker]
+        if old.is_alive():
+            old.terminate()
+        old.join(timeout=5)
+        self._socks[worker].close()
+        self._spawn(worker)
+        failure = self._ready(worker)
+        if failure is not None:
+            log.error("%s could not be restarted: %s", worker, failure)
+            self._forget(worker)
+            return False
+        return True
 
     @property
     def workers(self) -> Sequence[WorkerId]:
@@ -169,5 +209,7 @@ class ProcessPool:
     def _forget(self, worker: WorkerId) -> None:
         self._busy.discard(worker)
         sock = self._socks[worker]
-        self._poller.unregister(sock)
+        if sock in self._by_sock:
+            self._poller.unregister(sock)
+            del self._by_sock[sock]
         self._procs[worker].join(timeout=5)

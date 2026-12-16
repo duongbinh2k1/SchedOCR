@@ -1,0 +1,51 @@
+"""Children end with their node, even when the node is killed at once."""
+
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+# A "node" that starts a child (the way workers start: spawn, daemon) and prints its pid,
+# then waits to be killed.
+NODE = """
+import multiprocessing as mp, sys, time
+from schedocr.lifecycle import exit_with_parent
+
+def child():
+    exit_with_parent(check_every_s=0.05)
+    time.sleep(60)
+
+if __name__ == "__main__":
+    p = mp.get_context("spawn").Process(target=child, daemon=True)
+    p.start()
+    print(p.pid, flush=True)
+    time.sleep(60)
+"""
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    with open(f"/proc/{pid}/stat") as f:  # a zombie is dead
+        return f.read().split()[2] != "Z"
+
+
+def test_a_child_exits_when_its_node_is_killed(tmp_path: Path) -> None:
+    script = tmp_path / "node.py"
+    script.write_text(NODE)
+    node = subprocess.Popen([sys.executable, str(script)], stdout=subprocess.PIPE, text=True)
+    assert node.stdout is not None
+    child = int(node.stdout.readline())
+    assert alive(child)
+    node.send_signal(signal.SIGKILL)
+    node.wait()
+    deadline = time.monotonic() + 5
+    while alive(child) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not alive(child)

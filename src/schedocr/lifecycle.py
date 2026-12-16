@@ -1,0 +1,29 @@
+"""Child processes (workers, assembly) end with the node that started them.
+
+``daemon=True`` only cleans up children when the node exits normally; a node killed at once
+(SIGKILL, a crash) would leave workers holding their VRAM and waiting for commands forever.
+"""
+
+from __future__ import annotations
+
+import multiprocessing
+import os
+import threading
+import time
+
+CHECK_EVERY_S = 1.0
+
+
+def exit_with_parent(check_every_s: float = CHECK_EVERY_S) -> None:
+    """Exit this process (at once, status 1) once its parent is gone; call it early in a
+    child process."""
+    # the node that started us, even if it is already gone by now
+    started_by = multiprocessing.parent_process()
+    parent = started_by.pid if started_by is not None and started_by.pid else os.getppid()
+
+    def watch() -> None:
+        while os.getppid() == parent:  # an orphan is re-parented, so its parent id changes
+            time.sleep(check_every_s)
+        os._exit(1)
+
+    threading.Thread(target=watch, name="exit-with-parent", daemon=True).start()

@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import itertools
 from pathlib import Path
+from typing import Any
 
 import numpy as np
+import pytest
 
 import fakes
 from helpers import job, profile
 from schedocr.config.loader import load_catalog
+from schedocr.core.commands import Result
 from schedocr.core.events import Ev
 from schedocr.core.ids import WorkerId
 from schedocr.core.jobs import Page
@@ -16,13 +19,13 @@ from schedocr.core.profile import ProfileSet
 from schedocr.eventlog import EventLog, read_events
 from schedocr.node.assembly import Assembly, InlineAssembly
 from schedocr.node.intake import Arrival
-from schedocr.node.loop import Node
+from schedocr.node.loop import STALL_NS, Node
 from schedocr.node.pool import InProcessPool, WorkerPool
 from schedocr.node.render import PageImages
 from schedocr.planner.planner import Planner, WorkerSpec
 from schedocr.planner.policies import BASELINES, make_policies
 from schedocr.worker.worker import Worker
-from schedocr.workflow.base import PageDocument, PageOutputs
+from schedocr.workflow.base import NeedsTasks, PageDocument, PageOutputs
 from schedocr.workflow.ppstructure.workflow import PPStructureV3
 
 PROFILES = ProfileSet("test", 50, [profile(k, "fake", max_batch=4) for k in TaskKind])
@@ -107,3 +110,42 @@ def test_each_page_image_is_sent_once_and_dropped_after(tmp_path: Path) -> None:
     # finished after its last request, never a page in flight, and not every page
     held = set(worker._pages)
     assert held <= {p.page.page_id for p, _ in done} and len(held) < len(sent)
+
+
+class FailsOnFirstPages(fakes.FakeAssembler):
+    """Assembly raises for every page 0, once it has all its tasks."""
+
+    def assemble(self, page: PageOutputs, image: np.ndarray, *, final: bool = False) -> Any:
+        result = super().assemble(page, image, final=final)
+        if not isinstance(result, NeedsTasks) and str(page.page.page_id).endswith("p0"):
+            raise RuntimeError("boom")
+        return result
+
+
+def test_an_assembly_error_fails_its_job_and_the_run_goes_on(tmp_path: Path) -> None:
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    cat = load_catalog(catalog)
+    worker = Worker(WorkerId("w0"), fakes.FakeRuntime(), cat.models, PPStructureV3())
+    log = tmp_path / "events.jsonl"
+    finished = run(InProcessPool([worker]), catalog, log, jobs=2,
+                   assembly=InlineAssembly(FailsOnFirstPages()))  # fmt: skip
+    assert finished == []  # page 0 of every job fails, and its sibling goes with it
+    failed = {e["job"] for e in read_events(log, Ev.JOB_FAILED)}
+    assert failed == {"j0", "j1"}
+
+
+class NeverAnswers(InProcessPool):
+    def receive(self, timeout_ms: int) -> list[Result]:
+        return []
+
+
+def test_a_run_that_stops_progressing_ends_with_an_error(tmp_path: Path) -> None:
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    cat = load_catalog(catalog)
+    pool = NeverAnswers([Worker(WorkerId("w0"), fakes.FakeRuntime(), cat.models, PPStructureV3())])
+    planner = make_planner(catalog, list(pool.workers))
+    ticks = itertools.count(0, STALL_NS // 100)
+    node = Node(planner, pool, PageImages(blank), InlineAssembly(fakes.FakeAssembler()),
+                lambda p, d: None, clock=lambda: next(ticks))  # fmt: skip
+    with pytest.raises(RuntimeError, match="no progress"):
+        node.run([Arrival(0, job("j0", pages=1, size=200))])
