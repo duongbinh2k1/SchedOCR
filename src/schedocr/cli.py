@@ -230,6 +230,36 @@ def reference(
     typer.echo(f"reference pages in {out / 'pages'}")
 
 
+@app.command("paddlex-serving")
+def paddlex_serving(
+    trace_file: Annotated[Path, typer.Argument(help="Trace to replay.")],
+    out: Annotated[Path, typer.Option(help="Result directory.")],
+    budget_gib: Annotated[float, typer.Option(help="VRAM budget of the pipeline.")] = 8.0,
+    pages_root: Path = DATASET / "images",
+    catalog: Path = Path("configs/models.yaml"),
+    profile: Path = Path("configs/profiles/rtx5060ti_20261216.yaml"),
+    device: int = 0,
+    overwrite: Annotated[bool, typer.Option(help="Replace results already in --out.")] = False,
+) -> None:
+    """Replay a trace through PaddleX-style serving: one pipeline, one job at a time (E6)."""
+    from schedocr.bench.paddlex_serving import serve_trace
+    from schedocr.bench.trace import read_trace
+    from schedocr.config.loader import load_catalog, load_profiles
+    from schedocr.runtime.budget import BudgetSplit
+
+    budget = BudgetSplit(gib_to_bytes(budget_gib), load_profiles(profile).context_bytes)
+    serve_trace(
+        read_trace(trace_file),
+        pages_root,
+        load_catalog(catalog),
+        budget,
+        out,
+        device_index=device,
+        overwrite=overwrite,
+    )
+    typer.echo(f"run in {out}")
+
+
 @app.command()
 def score(
     runs: Annotated[list[Path], typer.Argument(help="Result directories (with pages/*.md).")],

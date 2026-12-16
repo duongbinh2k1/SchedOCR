@@ -70,7 +70,7 @@ def replay(trace: Trace, cfg: RunConfig) -> None:
     )
     arrivals, refs = _arrivals(trace, cfg.pages_root)
 
-    _prepare(cfg.out, cfg.overwrite)
+    prepare_out(cfg.out, cfg.overwrite)
     resolved = {
         **_jsonable(asdict(cfg)),
         "trace": dict(trace.meta),
@@ -113,7 +113,7 @@ def replay(trace: Trace, cfg: RunConfig) -> None:
 RESULT_FILES = ("config.json", "events.jsonl", "documents.jsonl")
 
 
-def _prepare(out: Path, overwrite: bool) -> None:
+def prepare_out(out: Path, overwrite: bool) -> None:
     """A result directory holds one run: refuse to mix runs, or clear the old one."""
     existing = [out / name for name in RESULT_FILES if (out / name).exists()]
     if existing and not overwrite:

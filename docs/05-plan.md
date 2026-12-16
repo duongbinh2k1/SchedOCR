@@ -53,3 +53,5 @@ If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything
 - [x] Output-length prediction: hints, model, fitting, length-aware batching (C4)
 - [ ] Fit the formula length model on real runs; P vs P+length
 - [ ] Repeats and E3
+- [x] Industrial baseline: PaddleX serving behaviour (C8, D-12)
+- [ ] E6 runs

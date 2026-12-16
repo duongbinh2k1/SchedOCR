@@ -44,3 +44,9 @@ schedocr score results/runs/q100_ref results/runs/q100_b0_8g [--cdm]
 `score` scores `pages/*.md` of each result directory against the annotations of those pages only, and writes `score/` (scorer configuration, log, raw results, `scores.json`). Without `--cdm` it runs in `.venv-eval` and scores formulas by edit distance. CDM needs TeX Live, ImageMagick and Ghostscript, so `--cdm` runs the official Docker image (`ghcr.io/zeng-weijun/omnidocbench-eval:repro-ubuntu2204`, about 32 GB) with the pinned source mounted over the image's copy; Overall needs CDM.
 
 `reference` runs PaddleOCR's own `PPStructureV3` on a trace's pages with the catalog's models and text-detection limit, the stages SchedOCR does not schedule switched off, and its own precision (FP32).
+
+The industrial baseline (E6, D-12) replays a trace through the same pipeline as PaddleX serving would, one job at a time, under a VRAM budget; `report` and `score` read its result like a replay:
+
+```bash
+schedocr paddlex-serving results/traces/mixed_j20_l015.jsonl --out results/runs/e6_paddlex_8g --budget-gib 8
+```
