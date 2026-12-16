@@ -59,3 +59,17 @@ If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything
 - [x] Dispatcher core: node reports, routing rr/ll/state, node down and re-routing (C6)
 - [x] Dispatcher transport (ZeroMQ), node intake, emulated nodes, failure demo script
 - [ ] Emulated-node runs on the GPU
+- [x] Failure handling per 02-architecture §2.5: dead workers restarted (at most 3 times), their kinds covered meanwhile; a crashed batch retried once, alone, then its job fails; stall detection; children exit with their node
+- [x] Measurement: device memory sampled through the run, allocator high-water mark per worker, post-run memory check (`memory.json`; `report` leaves failing runs out), assembly warm-up, commit and command line in `config.json`
+- [x] Dispatcher: node reports decide where a job is (no double assign), endings acknowledged, late re-routed jobs keep their deadline, `dispatch --resume`
+
+## 5.4. Designed but not done
+
+Kept here so that none of it is mistaken for done.
+
+- HTTP intake for clients (02-architecture §2.2; the node serves a trace or a dispatcher only).
+- Output length, Use 2: predicted output length in the run-time estimate (03-design §3.8).
+- Deployment scripts for rented GPUs (E2 on real nodes; emulated nodes on one GPU work).
+- A tool aggregating repeats (mean and 95 % CI, 04-experiments §4.1); `report` shows runs one by one.
+- E9 (a swapped model) and its adapter.
+- A dispatcher restart is tested on the dispatcher logic and the node link, not end to end with real processes.
