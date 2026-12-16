@@ -13,7 +13,7 @@ class Planner:
 
 - Inputs are events with explicit timestamps; the planner never reads a clock, so a run can be replayed from its event log in tests.
 - Commands: `Load(worker, model)`, `Evict(worker, model)`, `Run(worker, model, tasks)`. A worker runs one command at a time.
-- Results: `RunDone(timing, peak_bytes, outputs)`, `RunOom(tasks)`, `Loaded(bytes)`, `WorkerDied`.
+- Results: `Loaded(weights_bytes, timing)`, `Evicted(timing)`, `RunDone(outputs, timing, peak_bytes)`, `RunOom(tasks)`, `WorkerDied(reason)`. `RunOom` carries no memory figure: the planner knows what it expected to be free from its own accounting.
 - Children of a finished task (regions from layout, lines from det) are created through the workflow (§3.12); the planner tracks the page DAG without encoding the pipeline.
 
 ## 3.2. State
@@ -89,7 +89,8 @@ With `N ≥ 2` workers on one GPU, each worker gets budget `B/N` and a set of ki
 
 - One process, one CUDA context, one runtime (§3.12), one VRAM budget enforced by that runtime.
 - Executes one command at a time; reports wall time, compute time, input-transfer time, peak allocator bytes, output lengths.
-- Images arrive once per page and are cached by page id until the page is released.
+- Page images arrive once per page (`put_page`) and stay cached until the page is released (`drop_page`); each task's input is cut from its page by the workflow (`input_image`: the page itself, a box crop, or a perspective crop for a text line).
+- The worker logic (`worker/worker.py`) is transport-free: it maps a command to a result and is unit-tested with a fake runtime; the process loop around it only moves messages.
 - The runtime translates its out-of-memory error into the standard `OutOfMemory`; any other CUDA error is fatal for the process (the node restarts it).
 
 ## 3.12. Models, runtimes and workflows
@@ -145,12 +146,14 @@ class Runtime(Protocol):               # built as factory(device_index=..., mode
 
 ```python
 class Workflow(Protocol):
-    def start(self, page: Page) -> list[Task]                          # root tasks
-    def children(self, task: Task, output: TaskOutput) -> list[Task]   # e.g. regions → crops
-    def assemble(self, page: Page, outputs: PageOutputs) -> PageResult # Markdown / JSON
+    name: str
+    kinds: frozenset[TaskKind]
+    def start(self, job: Job, page: Page, new_id: NewTaskId) -> list[Task]                 # root tasks
+    def children(self, task: Task, output: TaskOutput, new_id: NewTaskId) -> list[Task]    # regions → crops
+    def input_image(self, task: Task, page: Image) -> Image                                # in the worker
 ```
 
-The planner calls the workflow to expand tasks and never encodes the pipeline itself. One implementation at first: PP-StructureV3.
+The planner calls the workflow to expand tasks and never encodes the pipeline itself; task expansion is pure, `input_image` runs in the worker (OpenCV). Assembling a page into Markdown/JSON is a separate CPU step per workflow, written with the node. One implementation at first: PP-StructureV3.
 
 **Registry and config.** Adapters, runtimes and workflows register under a name; `configs/models.yaml` maps each kind to an adapter name, a runtime and options. Discovery is a plain registry at first; loading plugins from installed packages (entry points) can be added inside the registry alone.
 

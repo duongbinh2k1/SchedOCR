@@ -30,8 +30,9 @@ If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything
 - [x] Paddle runtime (allocator limit, memory stats) and PP-StructureV3 adapters; model catalog
 - [x] Contract checks and GPU tests for adapters
 - [x] Contract tests pass on the GPU (5 adapters; OOM recovery on formula at 2 GiB)
-- [ ] Worker process: load / evict / run, OOM reporting
-- [ ] `check-budget` and `env-check`
+- [x] Worker logic: load / evict / run, page images, crops, OOM reporting (GPU test: reads the text of a page)
+- [ ] Worker process loop (with the transport)
+- [x] `check-budget` and `env-check` (allocator refuses at its limit; worker stays within budget)
 - [ ] Profiling tool: batch × input-size sweep → profile YAML
 - [ ] Planner skeleton: job/page/task state, page DAG, FIFO order, fixed batches
 - [ ] Node loop and ZeroMQ transport

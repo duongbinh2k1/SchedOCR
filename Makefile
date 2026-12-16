@@ -1,4 +1,4 @@
-.PHONY: setup setup-paddle lint format typecheck test test-gpu
+.PHONY: setup setup-paddle lint format typecheck test test-gpu env-check check-budget
 
 PY ?= .venv/bin/python
 # Paddle looks for libcuda.so; under WSL2 it lives here (harmless elsewhere).
@@ -34,3 +34,10 @@ test:
 
 test-gpu:
 	$(PY) -m pytest -m gpu
+
+env-check:      ## the GPU is free of other work
+	$(PY) -m schedocr.cli env-check
+
+BUDGET_GIB ?= 4
+check-budget: env-check  ## Paddle's allocator stops within a worker budget
+	$(PY) -m schedocr.cli check-budget --budget-gib $(BUDGET_GIB)
