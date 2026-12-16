@@ -16,10 +16,6 @@ class TaskKind(StrEnum):
     FORMULA = "formula"
 
 
-# Kinds every page runs first; nothing else on a page can start before them.
-HEAD_KINDS = frozenset({TaskKind.LAYOUT, TaskKind.TEXT_DET})
-
-
 @dataclass(frozen=True, slots=True, order=True)
 class ModelKey:
     """A model as the planner knows it: its kind and its name in the model catalog."""

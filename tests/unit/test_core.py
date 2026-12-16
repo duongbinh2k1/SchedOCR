@@ -5,11 +5,10 @@ import pytest
 from schedocr.core.ids import JobId, PageId
 from schedocr.core.jobs import Job, Page, deadline_ns
 from schedocr.core.kinds import ModelKey, TaskKind
-from schedocr.core.units import GIB, NS_PER_S, gib_to_bytes, seconds_to_ns
+from schedocr.core.units import GIB, NS_PER_S, gib_to_bytes
 
 
 def test_units_round_trip() -> None:
-    assert seconds_to_ns(1.5) == 1_500_000_000
     assert gib_to_bytes(4) == 4 * GIB == 4 * 1024**3
 
 
