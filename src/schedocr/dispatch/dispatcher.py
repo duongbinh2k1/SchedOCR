@@ -52,11 +52,19 @@ class Dispatcher:
             self._emit(Ev.NODE_UP, now_ns, node=node.name)
         node.report, node.seen_ns, node.up = report, now_ns, True
 
-    def on_job_end(self, job_id: str, now_ns: int) -> None:
-        """A node finished, failed or rejected the job; the first end counts."""
+    def on_job_end(self, job_id: str, now_ns: int) -> bool:
+        """A node finished, failed or rejected the job; only the first end counts (a job
+        re-routed from a node thought down may end twice). True: this is the first."""
+        if job_id in self._ended:
+            return False
         self._ended.add(job_id)
         for node in self._nodes.values():
             node.jobs.pop(job_id, None)
+        return True
+
+    @property
+    def up(self) -> list[str]:
+        return [n.name for n in self._nodes.values() if n.up]
 
     def step(self, now_ns: int) -> list[Route]:
         """Mark silent nodes down, then route held jobs (re-routed ones first)."""

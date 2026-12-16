@@ -31,6 +31,8 @@ A trace is JSON lines (a `meta` header, then one job per line with its arrival t
 - Same Paddle versions; profiles must be re-measured per GPU model.
 - Keep machine type, driver and CUDA versions in every result directory.
 
+For development, nodes are emulated on one machine: `scripts/e8_local.sh TRACE OUT ROUTER N BUDGET [KILL_AFTER_S]` starts `schedocr dispatch` and N `schedocr node` processes with one worker each on the local GPU; with `KILL_AFTER_S`, the last node is killed that long after the trace starts (the failure demo). `schedocr report OUT` gives the end-to-end metrics; `OUT/n1`, `OUT/n2`, … hold each node's run.
+
 ## 7.4. Evaluation environment
 
 OmniDocBench's official scorer pins old libraries (numpy 1.24, pandas 2.0), so it runs out of process (`bench/quality.py`), from its source at a pinned commit (`external/OmniDocBench`, D-11):

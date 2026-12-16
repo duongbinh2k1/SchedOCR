@@ -15,7 +15,8 @@ from schedocr.core.kinds import TaskKind
 from schedocr.core.profile import ProfileSet
 from schedocr.eventlog import EventLog, read_events
 from schedocr.node.assembly import Assembly, InlineAssembly
-from schedocr.node.loop import Arrival, Node
+from schedocr.node.intake import Arrival
+from schedocr.node.loop import Node
 from schedocr.node.pool import InProcessPool, WorkerPool
 from schedocr.node.render import PageImages
 from schedocr.planner.planner import Planner, WorkerSpec

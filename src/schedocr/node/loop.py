@@ -11,7 +11,6 @@ tasks, the planner schedules them and the page is assembled again (at most
 from __future__ import annotations
 
 import time
-from collections import deque
 from collections.abc import Callable, Iterable
 from concurrent.futures import Future
 from dataclasses import dataclass, field
@@ -22,6 +21,7 @@ from schedocr.core.ids import JobId, PageId, WorkerId
 from schedocr.core.jobs import Job, Page
 from schedocr.eventlog import EventLog
 from schedocr.node.assembly import Assembled, Assembly
+from schedocr.node.intake import Arrival, Intake, TraceIntake
 from schedocr.node.pool import WorkerPool
 from schedocr.node.render import PageImages
 from schedocr.planner.planner import Planner
@@ -35,12 +35,7 @@ IDLE_WAIT_MS = 50
 # While pages are being assembled, the loop looks at them this often.
 ASSEMBLY_POLL_MS = 5
 MAX_ASSEMBLY_ATTEMPTS = 3
-
-
-@dataclass(frozen=True, slots=True)
-class Arrival:
-    at_ns: int  # since the start of the run
-    job: Job
+JOB_ENDS = frozenset({Ev.JOB_DONE, Ev.JOB_FAILED, Ev.JOB_REJECTED})
 
 
 @dataclass(slots=True)
@@ -83,6 +78,7 @@ class Node:
         on_page: OnPage,
         log: EventLog | None = None,
         clock: Clock = time.monotonic_ns,
+        name: str = "node",
     ) -> None:
         self._planner = planner
         self._pool = pool
@@ -96,31 +92,35 @@ class Node:
         self._attempts: dict[PageId, int] = {}
         self._assembling: list[_Assembling] = []
         self._start = 0
+        self._name = name
+        self._intake: Intake = TraceIntake(())
 
     def run(self, arrivals: Iterable[Arrival]) -> None:
         """Until every job has arrived and finished (or failed)."""
-        pending = deque(sorted(arrivals, key=lambda a: a.at_ns))
+        self.serve(TraceIntake(arrivals))
+
+    def serve(self, intake: Intake) -> None:
+        """Until the intake is finished and every job it gave has ended."""
+        self._intake = intake
         self._start = self._clock()
-        self._record(Event(Ev.RUN_START, 0, {"jobs": len(pending)}))
-        while pending or not self._planner.idle:
+        self._record(Event(Ev.RUN_START, 0, {"node": self._name}))
+        while not intake.finished or not self._planner.idle:
             now = self._now()
-            while pending and pending[0].at_ns <= now:
-                self._submit(pending.popleft().job, now)
+            for job in intake.poll(now, lambda: self._planner.report(self._name, self._now())):
+                self._submit(job, now)
             for command in self._planner.step(now):
                 self._send(command)
             self._flush()
             self._collect_assembled()
             if not self._planner.idle and not self._planner.can_progress:
                 raise RuntimeError("no live worker can run the remaining work")
-            for result in self._pool.receive(self._wait_ms(pending, now)):
+            for result in self._pool.receive(self._wait_ms(now)):
                 self._planner.on_result(result, self._now())
         self._flush()
         self._record(Event(Ev.RUN_END, self._now()))
 
-    def _wait_ms(self, pending: deque[Arrival], now: int) -> int:
-        wait = IDLE_WAIT_MS
-        if pending:
-            wait = min(wait, max(0, (pending[0].at_ns - now) // 1_000_000))
+    def _wait_ms(self, now: int) -> int:
+        wait = min(IDLE_WAIT_MS, self._intake.wait_ms(now))
         if self._assembling:
             wait = min(wait, ASSEMBLY_POLL_MS)
         return wait
@@ -145,6 +145,8 @@ class Node:
             self._record(event)
             if event.ev is Ev.JOB_FAILED:
                 self._forget_job_pages(JobId(event.fields["job"]))
+            if event.ev in JOB_ENDS:
+                self._intake.ended(JobId(event.fields["job"]), str(event.ev), event.ts_ns)
         for page in self._planner.take_ready():
             attempt = self._attempts.get(page.page.page_id, 0) + 1
             self._attempts[page.page.page_id] = attempt
