@@ -31,11 +31,11 @@ If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything
 - [x] Contract checks and GPU tests for adapters
 - [x] Contract tests pass on the GPU (5 adapters; OOM recovery on formula at 2 GiB)
 - [x] Worker logic: load / evict / run, page images, crops, OOM reporting (GPU test: reads the text of a page)
-- [ ] Worker process loop (with the transport)
+- [x] Worker process loop (with the transport)
 - [x] `check-budget` and `env-check` (allocator refuses at its limit; worker stays within budget)
 - [x] Profiling tool: batch × input-size sweep → profile YAML (`schedocr profile`)
 - [x] Planner skeleton: job/page/task state, page DAG, FIFO order, fixed batches, `all` / `lru` residency (B0, B2), multi-worker ready, dead-worker requeue
-- [ ] Node loop and ZeroMQ transport
+- [x] Node loop and ZeroMQ transport (GPU test: 3 OmniDocBench pages end to end on a 4 GiB worker; dead workers detected, work requeued)
 - [ ] Render and assembly pools
 - [ ] Trace generator and replay CLI
 - [ ] OmniDocBench scoring in a separate venv

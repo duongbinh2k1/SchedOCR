@@ -324,3 +324,8 @@ class Planner:
     def idle(self) -> bool:
         """No job in flight and no command running."""
         return not self._jobs and all(w.running is None for w in self._workers.values())
+
+    @property
+    def can_progress(self) -> bool:
+        """Some worker is alive (work left with none alive can never finish)."""
+        return any(w.alive for w in self._workers.values())
