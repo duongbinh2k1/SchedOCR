@@ -64,6 +64,8 @@ class Task:
     # Where the input comes from on the page: (x0, y0, x1, y1); None for the whole page.
     box: tuple[int, int, int, int] | None = None
     parent: TaskId | None = None
+    # Facts about the input the planner may use (e.g. for output-length prediction).
+    hints: tuple[tuple[str, float], ...] = ()
     # Free-form attributes the workflow needs (e.g. layout class, polygon); never read by the
     # planner.
     attrs: dict[str, object] = field(default_factory=dict, compare=False, hash=False)

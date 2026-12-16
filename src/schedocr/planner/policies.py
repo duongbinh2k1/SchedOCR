@@ -217,9 +217,12 @@ WINDOW_BATCHES = 4  # memory-aware batching chooses mates among this many batche
 @dataclass(frozen=True, slots=True)
 class MemoryAwareBatch:
     """§3.5: mates of similar size to the head, from a window at the front of the queue (so
-    the order is barely bent), as many as fit the free memory by the cost model."""
+    the order is barely bent), as many as fit the free memory by the cost model. With
+    ``by_length`` (§3.8), mates of a model with an output-length model are those of similar
+    predicted output length instead: a decoder's batch lasts as long as its longest output."""
 
     profiles: ProfileSet
+    by_length: bool = False
 
     def window(self, model: ModelKey, cap: int | None) -> int:
         return WINDOW_BATCHES * _limit(self.profiles[model], cap)
@@ -236,16 +239,22 @@ class MemoryAwareBatch:
             floors = [oom.floor(t.task_id) for t in batch]
             return max(estimate, max(floors) + 1) if any(floors) else estimate
 
-        def area(t: Task) -> int:
+        output = profile.output if self.by_length else None
+
+        def likeness(t: Task) -> float:
+            if output is not None:
+                return math.log(output.predict(t.width, t.height, t.hints))
             w, h = resize.resized(t.width, t.height)
-            return w * h
+            return float(w * h)
 
         head = candidates[0]
         if need([head]) > room:
             return []
-        target = area(head)
+        target = likeness(head)
         position = {t.task_id: i for i, t in enumerate(candidates)}
-        mates = sorted(candidates[1:], key=lambda t: (abs(area(t) - target), position[t.task_id]))
+        mates = sorted(
+            candidates[1:], key=lambda t: (abs(likeness(t) - target), position[t.task_id])
+        )
         batch = [head]
         limit = _limit(profile, oom.cap(model))
         for mate in mates:
@@ -331,6 +340,7 @@ ORDERINGS: dict[str, Callable[[ProfileSet], Ordering]] = {
 BATCHINGS: dict[str, Callable[[ProfileSet], Batching]] = {
     "fixed": FixedBatch,
     "memory": MemoryAwareBatch,
+    "length": lambda p: MemoryAwareBatch(p, by_length=True),
 }
 RESIDENCIES: dict[str, Callable[[ProfileSet], Residency]] = {
     "all": lambda _: AllResident(),
@@ -364,6 +374,7 @@ BASELINES: dict[str, dict[str, str]] = {
     "B2": _SIMPLE,
     "P": _FULL,
     "P+admission": {**_FULL, "admission": "late"},
+    "P+length": {**_FULL, "batch": "length"},
 }
 
 

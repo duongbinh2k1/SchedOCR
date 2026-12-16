@@ -275,5 +275,42 @@ def report(
         )
 
 
+@app.command("fit-length")
+def fit_length_cmd(
+    runs: Annotated[list[Path], typer.Argument(help="Result directories with logged inputs.")],
+    model: Annotated[str, typer.Option(help="Model key, e.g. formula/pp-formulanet-plus-l.")],
+    profile: Path = Path("configs/profiles/rtx5060ti_20261216.yaml"),
+    write: Annotated[bool, typer.Option(help="Store the fitted model in the profile.")] = False,
+) -> None:
+    """Fit an output-length model from the inputs runs logged (03-design §3.8)."""
+    from dataclasses import replace
+
+    from schedocr.config.loader import load_profiles, save_profiles
+    from schedocr.core.kinds import ModelKey
+    from schedocr.core.profile import ProfileSet
+    from schedocr.profiling.length import fit_length, logged_items
+
+    fit = fit_length(logged_items(runs, model))
+    typer.echo(
+        f"{model}: {fit.items} inputs, held-out rank correlation {fit.spearman:.3f}, "
+        f"median relative error {fit.median_rel_err:.3f}"
+    )
+    typer.echo(f"  log(tokens) = {fit.model.intercept:.3f} + " + " + ".join(
+        f"{c:.3f} {n}" for n, c in fit.model.coef.items()))  # fmt: skip
+    if write:
+        profiles = load_profiles(profile)
+        key = ModelKey.parse(model)
+        updated = [replace(p, output=fit.model) if p.model == key else p for p in profiles]
+        source = yaml_source(profile) + f"; output length fitted on {len(runs)} runs"
+        save_profiles(ProfileSet(profiles.gpu, profiles.context_bytes, updated), profile, source)
+        typer.echo(f"  written to {profile}")
+
+
+def yaml_source(profile: Path) -> str:
+    import yaml
+
+    return str(yaml.safe_load(profile.read_text()).get("source", ""))
+
+
 if __name__ == "__main__":
     app()
