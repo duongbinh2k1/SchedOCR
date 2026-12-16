@@ -99,7 +99,7 @@ def workers(n: int) -> dict[WorkerId, frozenset[TaskKind]]:
 
 
 def test_with_three_or_four_workers_a_heavy_formula_load_gets_several() -> None:
-    demand = {F: 60 * S, R: 8 * S, L: 2 * S, D: 2 * S, T: 2 * S}
+    demand: dict[TaskKind, float] = {F: 60 * S, R: 8 * S, L: 2 * S, D: 2 * S, T: 2 * S}
     for n in (3, 4):
         v = view(demand, current=workers(n), fits=workers(n))
         fixed = FixedSplit().initial(v)
