@@ -12,10 +12,10 @@ import zmq
 
 import fakes
 from helpers import job, profile
+from schedocr.bench.dispatch import dispatch_trace
 from schedocr.bench.trace import Trace, TraceJob, TracePage
 from schedocr.cluster.link import DispatcherLink
 from schedocr.cluster.protocol import Ack, Assign, Ended, Report, decode, encode
-from schedocr.cluster.server import dispatch_trace
 from schedocr.config.loader import load_catalog
 from schedocr.core.events import Ev
 from schedocr.core.ids import JobId, PageId, WorkerId

@@ -333,8 +333,8 @@ def dispatch(
     """Replay a trace through a dispatcher routing whole jobs to nodes (phase 2)."""
     import logging
 
+    from schedocr.bench.dispatch import dispatch_trace
     from schedocr.bench.trace import read_trace
-    from schedocr.cluster.server import dispatch_trace
     from schedocr.dispatch.routing import ROUTERS
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
