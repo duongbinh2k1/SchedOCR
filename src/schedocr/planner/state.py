@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import heapq
-from collections.abc import Callable, Iterator
+import bisect
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 
 from schedocr.core.commands import Command
@@ -50,43 +50,54 @@ class WorkerState:
 
 
 class ReadyQueues:
-    """Ready tasks per kind, each queue kept in the ordering policy's order."""
+    """Ready tasks per kind, each queue kept sorted in the ordering policy's order. Batching
+    looks at a window at the front of a queue and takes the tasks it picks."""
 
     def __init__(self, key: Callable[[Task], OrderKey]) -> None:
         self._key = key
-        self._heaps: dict[TaskKind, list[tuple[OrderKey, TaskId, Task]]] = {}
+        self._queues: dict[TaskKind, list[tuple[OrderKey, TaskId, Task]]] = {}
 
     def push(self, task: Task) -> None:
-        heap = self._heaps.setdefault(task.kind, [])
-        heapq.heappush(heap, (self._key(task), task.task_id, task))
+        bisect.insort(self._queues.setdefault(task.kind, []), (self._key(task), task.task_id, task))
 
     def head(self, kind: TaskKind) -> Task | None:
-        heap = self._heaps.get(kind)
-        return heap[0][2] if heap else None
+        queue = self._queues.get(kind)
+        return queue[0][2] if queue else None
 
     def head_key(self, kind: TaskKind) -> OrderKey | None:
-        heap = self._heaps.get(kind)
-        return heap[0][0] if heap else None
+        queue = self._queues.get(kind)
+        return queue[0][0] if queue else None
+
+    def peek(self, kind: TaskKind, n: int) -> list[Task]:
+        """The first ``n`` tasks of a kind, in order."""
+        return [e[2] for e in self._queues.get(kind, [])[:n]]
+
+    def take(self, kind: TaskKind, tasks: Iterable[Task]) -> None:
+        ids = {t.task_id for t in tasks}
+        queue = self._queues.get(kind, [])
+        kept = [e for e in queue if e[1] not in ids]
+        if len(queue) - len(kept) != len(ids):
+            raise ValueError("taking tasks that are not queued")
+        self._queues[kind] = kept
 
     def pop(self, kind: TaskKind, n: int) -> list[Task]:
-        heap = self._heaps.get(kind, [])
-        return [heapq.heappop(heap)[2] for _ in range(min(n, len(heap)))]
+        tasks = self.peek(kind, n)
+        self.take(kind, tasks)
+        return tasks
 
     def remove_job(self, job_id: JobId) -> list[Task]:
         """Drop every queued task of a job (it failed); returns them."""
         removed: list[Task] = []
-        for kind, heap in self._heaps.items():
-            keep = [e for e in heap if e[2].job_id != job_id]
-            removed += [e[2] for e in heap if e[2].job_id == job_id]
-            heapq.heapify(keep)
-            self._heaps[kind] = keep
+        for kind, queue in self._queues.items():
+            removed += [e[2] for e in queue if e[2].job_id == job_id]
+            self._queues[kind] = [e for e in queue if e[2].job_id != job_id]
         return removed
 
     def kinds(self) -> Iterator[TaskKind]:
-        return (k for k, heap in self._heaps.items() if heap)
+        return (k for k, queue in self._queues.items() if queue)
 
     def __len__(self) -> int:
-        return sum(len(h) for h in self._heaps.values())
+        return sum(len(q) for q in self._queues.values())
 
     def count(self, kind: TaskKind) -> int:
-        return len(self._heaps.get(kind, ()))
+        return len(self._queues.get(kind, ()))

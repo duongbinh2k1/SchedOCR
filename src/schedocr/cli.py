@@ -154,10 +154,11 @@ def replay(
     out: Annotated[Path, typer.Option(help="Result directory.")],
     budget_gib: Annotated[float, typer.Option(help="VRAM budget per worker.")] = 4.0,
     workers: int = 1,
-    baseline: Annotated[str | None, typer.Option(help="B0, B2, ... (sets the policies).")] = None,
+    baseline: Annotated[str | None, typer.Option(help="B0, B2 or P (sets the policies).")] = None,
     order: Annotated[str | None, typer.Option(help="Overrides the baseline.")] = None,
     batch: Annotated[str | None, typer.Option(help="Overrides the baseline.")] = None,
     residency: Annotated[str | None, typer.Option(help="Overrides the baseline.")] = None,
+    oom: Annotated[str | None, typer.Option(help="Overrides the baseline.")] = None,
     pages_root: Path = DATASET / "images",
     catalog: Path = Path("configs/models.yaml"),
     profile: Path = Path("configs/profiles/rtx5060ti_20261216.yaml"),
@@ -180,9 +181,10 @@ def replay(
     if name not in BASELINES:
         raise typer.BadParameter(f"unknown baseline {name} (known: {', '.join(BASELINES)})")
     switches = dict(BASELINES[name])
-    for name, value in (("order", order), ("batch", batch), ("residency", residency)):
+    overrides = {"order": order, "batch": batch, "residency": residency, "oom": oom}
+    for switch, value in overrides.items():
         if value is not None:
-            switches[name] = value
+            switches[switch] = value
     cfg = RunConfig(
         out=out,
         pages_root=pages_root,
@@ -193,6 +195,7 @@ def replay(
         order=switches["order"],
         batch=switches["batch"],
         residency=switches["residency"],
+        oom=switches["oom"],
         assembly_processes=assembly_processes,
         device_index=device,
         run_id=out.name,
@@ -251,6 +254,28 @@ def score(
         )
     typer.echo(header + (f" {'CDM':>6} {'Overall':>7}" if cdm else ""))
     typer.echo("\n".join(rows))
+
+
+@app.command()
+def report(
+    runs: Annotated[list[Path], typer.Argument(help="Result directories.")],
+) -> None:
+    """Metrics of runs (on-time rate, goodput, latency, memory); writes metrics.json."""
+    from schedocr.bench.metrics import run_metrics
+    from schedocr.core.units import MIB
+
+    typer.echo(
+        f"{'run':32} {'jobs':>4} {'fail':>4} {'on time':>7} {'good/s':>6} {'pages/s':>7} "
+        f"{'p50 s':>6} {'p95 s':>6} {'short95':>7} {'OOM':>4} {'loads':>5} {'peak MiB':>8}"
+    )
+    for run in runs:
+        m = run_metrics(run)
+        peak = max(m.peak_bytes.values(), default=0) // MIB
+        typer.echo(
+            f"{run.name:32} {m.jobs:4d} {m.jobs_failed:4d} {m.on_time_rate:7.2f} "
+            f"{m.goodput_pages_s:6.3f} {m.throughput_pages_s:7.3f} {m.page_p50_s:6.1f} "
+            f"{m.page_p95_s:6.1f} {m.short_job_p95_s:7.1f} {m.ooms:4d} {m.loads:5d} {peak:8d}"
+        )
 
 
 if __name__ == "__main__":
