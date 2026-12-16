@@ -457,6 +457,7 @@ class Planner:
             wall_ns=result.timing.wall_ns,
             compute_ns=result.timing.compute_ns,
             peak_bytes=result.peak_bytes,
+            reserved_peak_bytes=result.reserved_peak_bytes,
             max_out=max(o.output_tokens for o in result.outputs.values()),
             **extra,
         )

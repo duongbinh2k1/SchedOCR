@@ -9,16 +9,20 @@ from __future__ import annotations
 import importlib
 import json
 import logging
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from schedocr.bench.memory_check import nvml_watch
+from schedocr.bench.metrics import compute
+from schedocr.bench.provenance import provenance
 from schedocr.bench.trace import Trace
 from schedocr.config.loader import load_catalog, load_profiles
 from schedocr.core.ids import JobId, PageId, WorkerId
 from schedocr.core.jobs import Job, Page
 from schedocr.core.profile import ProfileSet
-from schedocr.eventlog import EventLog
+from schedocr.eventlog import EventLog, read_events
 from schedocr.node.assembly import ProcessAssembly
 from schedocr.node.intake import Arrival, Intake, TraceIntake
 from schedocr.node.loop import Node
@@ -91,6 +95,7 @@ def run_node(
     resolved = {
         **_jsonable(asdict(cfg)),
         **meta,
+        **provenance(),
         "gpu": profiles.gpu,
         "context_bytes": measured.context_bytes,
         "outside_allocator_bytes": overhead,
@@ -98,34 +103,41 @@ def run_node(
     (cfg.out / "config.json").write_text(json.dumps(resolved, indent=2), encoding="utf-8")
 
     budget = BudgetSplit(cfg.budget_bytes, overhead)
-    pool = ProcessPool(
-        [
-            WorkerConfig(
-                w,
-                "",
-                cfg.catalog.resolve(),
-                budget,
-                runtime=cfg.runtime,
-                device_index=cfg.device_index,
-                model_dir=cfg.model_dir.resolve(),
-                plugins=cfg.plugins,
-                warm_up=next(iter(catalog.use.values())),
-            )
-            for w in worker_ids
-        ]
-    )
-    assembly = ProcessAssembly(catalog.workflow, cfg.assembly_processes, cfg.plugins)
-    images = PageImages(lambda page: render(refs[page.page_id]))
-    try:
-        with (
-            EventLog(cfg.out / "events.jsonl", cfg.run_id) as events,
-            DocumentWriter(cfg.out, refs) as writer,
-        ):
-            Node(planner, pool, images, assembly, writer, events, name=name).serve(intake)
-    finally:
-        pool.close()
-        assembly.close()
-        images.close()
+    configs = [
+        WorkerConfig(
+            w,
+            "",
+            cfg.catalog.resolve(),
+            budget,
+            runtime=cfg.runtime,
+            device_index=cfg.device_index,
+            model_dir=cfg.model_dir.resolve(),
+            plugins=cfg.plugins,
+            warm_up=next(iter(catalog.use.values())),
+        )
+        for w in worker_ids
+    ]
+    # device memory is watched from before the workers start, so the baseline is the GPU
+    # without them (04-experiments §4.1); a run without a GPU has nothing to watch
+    watch = nvml_watch(cfg.out, cfg.device_index) if cfg.runtime != "fake" else None
+    with ExitStack() as stack:
+        if watch is not None:
+            stack.enter_context(watch)
+        pool = ProcessPool(configs)
+        stack.callback(pool.close)
+        assembly = ProcessAssembly(catalog.workflow, cfg.assembly_processes, cfg.plugins)
+        stack.callback(assembly.close)
+        images = PageImages(lambda page: render(refs[page.page_id]))
+        stack.callback(images.close)
+        assembly.warm_up()  # the workers warmed up as they started: the clock starts after both
+        events = stack.enter_context(EventLog(cfg.out / "events.jsonl", cfg.run_id))
+        writer = stack.enter_context(DocumentWriter(cfg.out, refs))
+        Node(planner, pool, images, assembly, writer, events, name=name).serve(intake)
+    if watch is not None:
+        reserved = compute(read_events(cfg.out / "events.jsonl")).reserved_peak_bytes
+        check = watch.check(cfg.workers, cfg.budget_bytes, reserved)
+        if not check.ok:
+            log.warning("%s fails the memory check: %s", cfg.out, check.as_dict())
 
 
 RESULT_FILES = ("config.json", "events.jsonl", "documents.jsonl")

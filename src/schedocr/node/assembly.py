@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib
 import multiprocessing as mp
+import os
 import time
 from collections.abc import Sequence
 from concurrent.futures import Future, ProcessPoolExecutor
@@ -55,6 +56,17 @@ class ProcessAssembly:
             initializer=_init,
             initargs=(workflow, tuple(plugins)),
         )
+        self._processes = processes
+
+    def warm_up(self) -> None:
+        """Start every process (each loads its workflow's assembler) before the clock does."""
+        pids: set[int] = set()
+        for _ in range(WARM_UP_ROUNDS):
+            # one slow ping per process at once: each is given to a different process
+            pids |= {f.result() for f in [self._pool.submit(_ping) for _ in range(self._processes)]}
+            if len(pids) >= self._processes:
+                return
+        raise RuntimeError(f"only {len(pids)} of {self._processes} assembly processes started")
 
     def submit(self, page: PageOutputs, image: Image, final: bool) -> Future[Assembled]:
         return self._pool.submit(_assemble, page, image, final)
@@ -64,6 +76,14 @@ class ProcessAssembly:
 
 
 _assembler: Assembler | None = None  # one per assembly process
+
+WARM_UP_ROUNDS = 5
+PING_S = 0.2
+
+
+def _ping() -> int:
+    time.sleep(PING_S)
+    return os.getpid()
 
 
 def _init(workflow: str, plugins: tuple[str, ...]) -> None:

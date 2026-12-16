@@ -55,7 +55,7 @@ class FakeRuntime:
     def memory_stats(self) -> MemoryStats:
         self.peak = max(self.peak, self.used)
         limit = None if self.budget is None else self.budget.allocator_limit_bytes
-        return MemoryStats(self.used, self.peak, limit)
+        return MemoryStats(self.used, self.peak, limit, self.peak)
 
     def reset_peak(self) -> None:
         self.peak = 0

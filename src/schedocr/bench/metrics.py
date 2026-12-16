@@ -43,7 +43,8 @@ class RunMetrics:
     ooms: int
     loads: int
     evictions: int
-    peak_bytes: Mapping[str, int]  # per worker: largest peak of a batch
+    peak_bytes: Mapping[str, int]  # per worker: largest device reading after a batch
+    reserved_peak_bytes: Mapping[str, int]  # per worker: the allocator's high-water mark
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -66,6 +67,7 @@ def compute(events: Iterable[Mapping[str, Any]]) -> RunMetrics:
     page_latency: list[float] = []
     counts: Counter[str] = Counter()
     peaks: dict[str, int] = {}
+    reserved: dict[str, int] = {}
     first = last = None
     for e in events:
         ev, ts = e["ev"], e["ts_ns"]
@@ -86,6 +88,8 @@ def compute(events: Iterable[Mapping[str, Any]]) -> RunMetrics:
                 page_latency.append(e["latency_ns"] / NS_PER_S)
             case Ev.BATCH_DONE:
                 peaks[e["worker"]] = max(peaks.get(e["worker"], 0), e["peak_bytes"])
+                held = e.get("reserved_peak_bytes", 0)
+                reserved[e["worker"]] = max(reserved.get(e["worker"], 0), held)
     span_s = 0.0 if first is None or last is None else (last - first) / NS_PER_S
     pages = sum(a["pages"] for a in arrived.values())
     on_time = [j for j, e in done.items() if e["on_time"]]
@@ -125,6 +129,7 @@ def compute(events: Iterable[Mapping[str, Any]]) -> RunMetrics:
         loads=counts[Ev.LOAD],
         evictions=counts[Ev.EVICT],
         peak_bytes=peaks,
+        reserved_peak_bytes=reserved,
     )
 
 

@@ -14,6 +14,9 @@ class MemoryStats:
     used_bytes: int  # the worker's device memory now
     peak_bytes: int  # highest used_bytes seen since the last reset_peak()
     limit_bytes: int | None  # the allocator limit in force; None: unlimited
+    # the allocator's own high-water mark since the last reset_peak(): exact, and per process
+    # even where the device reading is device-wide (WSL2)
+    reserved_peak_bytes: int = 0
 
 
 class Runtime(Protocol):
