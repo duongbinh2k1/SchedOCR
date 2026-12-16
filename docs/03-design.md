@@ -21,7 +21,7 @@ class Planner:
 - Policies are strategies composed per run (`planner/policies.py`): `Ordering.key(task, job, page)` / `choose(heads, switch_ns)`, `Batching.window(model, cap)` / `select(model, candidates, room, oom)`, `Residency.preload(worker, models)` / `victim(worker, keep, next_use)`, and `OomHandling` (caps, input floors, activation scale). A switch value names one implementation; baselines name a combination (`B0` = fifo + fixed + all + basic, `B2` = fifo + fixed + lru + basic, `P` = edf + memory + lookahead + recover). New policies are new classes in the tables, not branches in the planner.
 - `step` lets the ordering choose, for each idle worker, among the kinds with work that it may run; if the model is not resident it loads it (or evicts the residency policy's victim first). Batching then selects the batch from a window at the front of the kind's queue; if the head alone is not expected to fit the free memory, the residency policy's victim is evicted first, and with nothing left to evict the head runs alone anyway (OOM handling decides what a failure means). If the model can never fit (nothing may be evicted), the head's job fails with the reason instead of the planner stalling.
 - Commands: `Load(worker, model)`, `Evict(worker, model)`, `Run(worker, model, tasks)`. A worker runs one command at a time.
-- Results: `Loaded(weights_bytes, timing)`, `Evicted(timing)`, `RunDone(outputs, timing, peak_bytes)`, `RunOom(tasks)`, `WorkerDied(reason)`. `RunOom` carries no memory figure: the planner knows what it expected to be free from its own accounting.
+- Results: `Loaded(weights_bytes, timing)`, `Evicted(timing)`, `RunDone(outputs, timing, peak_bytes, reserved_peak_bytes)`, `RunOom(tasks)`, `WorkerDied(reason)`. `RunOom` carries no memory figure: the planner knows what it expected to be free from its own accounting.
 - Children of a finished task (regions from layout, lines from det) are created through the workflow (§3.12); the planner tracks the page DAG without encoding the pipeline.
 
 ## 3.2. State
@@ -117,7 +117,7 @@ With `N ≥ 2` workers on one GPU, each worker gets budget `B/N` and a set of ki
 ## 3.11. Worker
 
 - One process, one CUDA context, one runtime (§3.12), one VRAM budget enforced by that runtime.
-- Executes one command at a time; reports wall time, compute time, input-transfer time, peak allocator bytes, output lengths.
+- Executes one command at a time; reports wall time, compute time, input-transfer time, output lengths, and two memory figures: the device reading after the batch (device-wide on WSL2) and the allocator's high-water mark during it (exact, per process).
 - **Start-up**: the worker configures its runtime (which also creates the CUDA context) and warms up by loading and unloading one model, then answers the node's first `Ping`; the node starts the run clock only when every worker is ready. The first model of a process otherwise pays ~10 s of one-off costs (importing the model library, GPU library handles, kernel selection) that belong to no later load; every system compared starts warm. A worker that dies while starting is reported at once.
 - Page images arrive once per page (`put_page`) and stay cached until the page is released (`drop_page`); each task's input is cut from its page by the workflow (`input_image`: the page itself, a box crop, or a perspective crop for a text line).
 - The worker logic (`worker/worker.py`) is transport-free: it maps a command to a result and is unit-tested with a fake runtime; the process loop around it (`worker/process.py`) only moves messages.
@@ -217,7 +217,7 @@ PP-StructureV3's assembler (`workflow/ppstructure/assemble.py`) reuses PaddleX 3
 | `job_arrived` | job, pages, deadline |
 | `job_admitted` / `job_rejected` | job, reason, predicted finish |
 | `load` / `evict` | worker, model, bytes, time |
-| `batch_start` / `batch_done` | worker, model, size, free bytes (start); timing, peak bytes, max output (done) |
+| `batch_start` / `batch_done` | worker, model, size, free bytes (start); timing, peak bytes, reserved peak bytes, max output (done) |
 | `oom` | worker, model, size, free bytes, inputs |
 | `placement` | kinds per worker |
 | `assembly` | page, attempt, assembly time, tasks requested |
