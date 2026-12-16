@@ -61,7 +61,7 @@ page ─┬─► layout ──► regions ─┬─► table crops ──► ta
 ## 2.4. VRAM budgets
 
 - The node has a total budget `B` (the experiment variable); with `N` workers each gets `B/N`.
-- A worker's budget = CUDA context and other memory outside the allocator (measured, ~200–230 MiB) + Paddle allocator limit (`FLAGS_gpu_memory_limit_mb`). Paddle raises `MemoryError` at the limit; the model keeps working afterwards.
+- A worker's budget = CUDA context and other memory outside the allocator (measured idle, ~200–230 MiB, plus 64 MiB for its growth while running, D-14) + Paddle allocator limit (`FLAGS_gpu_memory_limit_mb`). Paddle raises `MemoryError` at the limit; the model keeps working afterwards.
 - The planner keeps its own account of each worker's memory: resident weights + the activation estimate of the running batch, from the cost model. It never issues a command its estimate says will not fit.
 - `FLAGS_gpu_allocator_retry_time=1`: by default Paddle waits 10 s for memory to be freed after a failed allocation, which stalls the GPU on every OOM.
 - The budget is an experimental control (it lets one GPU stand for smaller GPUs and for co-located tenants); it is not itself a contribution.

@@ -73,6 +73,12 @@ Each entry: context, decision, consequences. Newest last.
 - **Decision:** log-linear least squares on log width, log height and `log1p` of hints computed in the worker (connected ink components, inked share), fitted from logged runs (`schedocr fit-length`) and stored in the profile.
 - **Consequences:** offline on 2066 OmniDocBench formulas (LaTeX length as the target), held-out rank correlation 0.90 against 0.79 for area alone; in P's batch window, the sum of the longest output per batch drops from 43753 (closest area) to 37442 (oracle 31381, FIFO 57068). Trees stay an option if real runs show a gap.
 
+### D-14 · 2026-12-16 · Headroom for memory that grows outside the allocator
+
+- **Context:** in E1, the device memory a worker used went over its budget when the allocator was full: up to 4120 MiB at 4 GiB and 3173 MiB at 3 GiB (4587 of 4648 batches of B2 at 4 GiB). The idle context, re-measured after every model had run once, is still 203 MiB, so the excess appears only while running and grows over a run (kernels loaded lazily per shape, library workspaces).
+- **Decision:** the part of a budget outside the allocator is the measured idle context plus 64 MiB (`RUN_GROWTH_BYTES`); the planner's accounting uses the same amount. Profiling now measures the context after every model has run, and collects inputs level by level (the det-after-layout workflow had left text recognition without inputs).
+- **Consequences:** a P run at 3 GiB peaks at 3033 MiB. E1 runs before this decision used 0.5–1.3 % more device memory than their budget; E1 is re-run under D-14.
+
 ## Open
 
 - Job intake: in-process replay for single-node experiments; HTTP added with the dispatcher in phase 2.

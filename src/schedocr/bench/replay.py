@@ -17,6 +17,7 @@ from schedocr.bench.trace import Trace
 from schedocr.config.loader import load_catalog, load_profiles
 from schedocr.core.ids import JobId, PageId, WorkerId
 from schedocr.core.jobs import Job, Page
+from schedocr.core.profile import ProfileSet
 from schedocr.eventlog import EventLog
 from schedocr.node.assembly import ProcessAssembly
 from schedocr.node.loop import Arrival, Node
@@ -26,7 +27,7 @@ from schedocr.node.render import PageImages, PageRef, render
 from schedocr.planner.planner import Planner, WorkerSpec
 from schedocr.planner.policies import BASELINES, make_policies
 from schedocr.plugins import load_builtin
-from schedocr.runtime.budget import BudgetSplit
+from schedocr.runtime.budget import BudgetSplit, outside_allocator
 from schedocr.worker.process import WorkerConfig
 from schedocr.workflow.base import workflows
 
@@ -58,7 +59,10 @@ def replay(trace: Trace, cfg: RunConfig) -> None:
     for module in cfg.plugins:
         importlib.import_module(module)
     catalog = load_catalog(cfg.catalog)
-    profiles = load_profiles(cfg.profile)
+    measured = load_profiles(cfg.profile)
+    # the planner accounts for the same fixed cost per worker as the allocator limit leaves
+    overhead = outside_allocator(measured.context_bytes)
+    profiles = ProfileSet(measured.gpu, overhead, list(measured))
     workflow = workflows.get(catalog.workflow)()
     worker_ids = [WorkerId(f"w{i}") for i in range(cfg.workers)]
     planner = Planner(
@@ -75,11 +79,12 @@ def replay(trace: Trace, cfg: RunConfig) -> None:
         **_jsonable(asdict(cfg)),
         "trace": dict(trace.meta),
         "gpu": profiles.gpu,
-        "context_bytes": profiles.context_bytes,
+        "context_bytes": measured.context_bytes,
+        "outside_allocator_bytes": overhead,
     }
     (cfg.out / "config.json").write_text(json.dumps(resolved, indent=2), encoding="utf-8")
 
-    budget = BudgetSplit(cfg.budget_bytes, profiles.context_bytes)
+    budget = BudgetSplit(cfg.budget_bytes, overhead)
     pool = ProcessPool(
         [
             WorkerConfig(
