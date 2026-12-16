@@ -23,6 +23,7 @@ class Ev(StrEnum):
     BATCH_DONE = "batch_done"
     OOM = "oom"
     PLACEMENT = "placement"
+    ASSEMBLY = "assembly"
     PAGE_DONE = "page_done"
     JOB_DONE = "job_done"
     JOB_FAILED = "job_failed"

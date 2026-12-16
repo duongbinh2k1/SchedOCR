@@ -1,8 +1,10 @@
 """The planner: events in, commands out (03-design §3.1). Pure: no clock, no I/O.
 
 The node feeds it jobs and worker results with their timestamps and sends the commands
-``step`` returns. Finished pages (with every task output, for assembly) and events (for the
-log) are collected by the node with ``take_finished`` and ``take_events``.
+``step`` returns. A page whose tasks have all finished is *ready*: the node collects it with
+``take_ready`` and has it assembled, then either ``complete_page`` (done) or ``extend_page``
+(assembly needs more tasks; the page becomes ready again once they finish). Events for the
+log are collected with ``take_events``.
 """
 
 from __future__ import annotations
@@ -23,15 +25,14 @@ from schedocr.core.commands import (
     RunOom,
     WorkerDied,
 )
-from schedocr.core.contracts import TaskOutput
 from schedocr.core.events import Ev, Event
 from schedocr.core.ids import JobId, PageId, TaskId, WorkerId
-from schedocr.core.jobs import Job, Page, Task
+from schedocr.core.jobs import Job, Task
 from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ProfileSet
 from schedocr.planner.policies import Policies
 from schedocr.planner.state import JobState, PageState, ReadyQueues, WorkerState
-from schedocr.workflow.base import Workflow
+from schedocr.workflow.base import PageOutputs, TaskRequest, Workflow
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,13 +40,6 @@ class WorkerSpec:
     worker_id: WorkerId
     budget_bytes: int
     kinds: frozenset[TaskKind] | None = None  # None: every kind of the workflow
-
-
-@dataclass(frozen=True, slots=True)
-class FinishedPage:
-    page: Page
-    tasks: Mapping[TaskId, Task]
-    outputs: Mapping[TaskId, TaskOutput]
 
 
 class Planner:
@@ -74,7 +68,7 @@ class Planner:
         self._queues = ReadyQueues(self._order_key)
         self._ids = itertools.count(1)
         self._events: list[Event] = []
-        self._finished: list[FinishedPage] = []
+        self._ready: list[PageOutputs] = []
         # Largest batch that has not run out of memory, per model (halved on each OOM).
         self._oom_cap: dict[ModelKey, int] = {}
         for w in self._workers.values():
@@ -214,7 +208,7 @@ class Planner:
             page.outstanding -= 1
             self._enqueue(self._workflow.children(task, output, self._new_id))
             if page.outstanding == 0:
-                self._page_done(page, now_ns)
+                self._ready.append(PageOutputs(page.page, dict(page.tasks), dict(page.outputs)))
 
     def _run_oom(self, worker: WorkerState, result: RunOom, now_ns: int) -> None:
         """Skeleton recovery: a batch is requeued and the model's batch size halved; a single
@@ -233,18 +227,47 @@ class Planner:
         self._oom_cap[result.model] = len(result.tasks) // 2
         self._requeue(result.tasks)
 
-    def _page_done(self, page: PageState, now_ns: int) -> None:
+    # --- assembly -----------------------------------------------------------------------
+
+    def extend_page(self, page_id: PageId, requests: Sequence[TaskRequest], now_ns: int) -> None:
+        """Assembly of a ready page needs more tasks: queue them on the page."""
+        page = self._ready_page(page_id)
+        if not requests:
+            raise ValueError(f"{page_id}: no tasks requested")
         state = self._jobs[page.page.job_id]
-        state.pages_left.discard(page.page.page_id)
+        tasks = []
+        for r in requests:
+            x0, y0, x1, y1 = r.box
+            if r.kind not in self._workflow.kinds or x1 <= x0 or y1 <= y0:
+                raise ValueError(f"{page_id}: bad task request {r}")
+            tasks.append(
+                Task(
+                    self._new_id(),
+                    r.kind,
+                    page_id,
+                    state.job.job_id,
+                    state.job.deadline_ns,
+                    x1 - x0,
+                    y1 - y0,
+                    box=r.box,
+                    attrs=dict(r.attrs),
+                )
+            )
+        self._enqueue(tasks)
+
+    def complete_page(self, page_id: PageId, now_ns: int) -> None:
+        """The ready page is assembled: it is done."""
+        page = self._ready_page(page_id)
+        state = self._jobs[page.page.job_id]
+        state.pages_left.discard(page_id)
         self._emit(
             Ev.PAGE_DONE,
             now_ns,
-            page=page.page.page_id,
+            page=page_id,
             job=state.job.job_id,
             latency_ns=now_ns - state.job.arrival_ns,
         )
-        self._finished.append(FinishedPage(page.page, dict(page.tasks), dict(page.outputs)))
-        self._forget_page(page.page.page_id)
+        self._forget_page(page_id)
         if not state.pages_left:
             latency = now_ns - state.job.arrival_ns
             self._emit(
@@ -255,6 +278,17 @@ class Planner:
                 on_time=now_ns <= state.job.deadline_ns,
             )
             del self._jobs[state.job.job_id]
+
+    def fail_job(self, job_id: JobId, reason: str, now_ns: int) -> None:
+        """Give up on a job (e.g. its assembly failed); a job already gone is ignored."""
+        if job_id in self._jobs:
+            self._fail_job(job_id, reason, now_ns)
+
+    def _ready_page(self, page_id: PageId) -> PageState:
+        page = self._pages.get(page_id)
+        if page is None or page.outstanding:
+            raise ValueError(f"{page_id} is not ready for assembly")
+        return page
 
     def _fail_job(self, job_id: JobId, reason: str, now_ns: int) -> None:
         state = self._jobs.pop(job_id)
@@ -316,8 +350,9 @@ class Planner:
         events, self._events = self._events, []
         return events
 
-    def take_finished(self) -> list[FinishedPage]:
-        pages, self._finished = self._finished, []
+    def take_ready(self) -> list[PageOutputs]:
+        """Pages whose tasks have all finished, to assemble (each once per time ready)."""
+        pages, self._ready = self._ready, []
         return pages
 
     @property

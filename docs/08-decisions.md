@@ -49,6 +49,12 @@ Each entry: context, decision, consequences. Newest last.
 - **Decision:** fixed task contracts per kind; `ModelAdapter`, `Runtime` and `Workflow` interfaces with a name registry (03-design §3.12). Adapters declare `max_batch`, resize rule and `autoregressive`. A model is usable only after it passes the contract test suite and has a profile on the target GPU. Only the Paddle runtime and the PP-StructureV3 adapters and workflow are written at first; plugin discovery from installed packages is left out until needed.
 - **Consequences:** growth is additive (new files and config). One model swap (E9) shows the planner adapts without changes.
 
+### D-10 · 2026-12-16 · Page assembly with PaddleX's code; its extra recognitions are planner tasks
+
+- **Context:** PP-StructureV3's assembly (reading order, block grouping, table cells, Markdown) is about 4,000 lines of heuristics in PaddleX, and it calls the text recognizer itself while assembling (about half of OmniDocBench pages need a few such reads). Rewriting it would change quality; calling a model from assembly would bypass the planner and the VRAM budgets.
+- **Decision:** the PP-StructureV3 assembler reuses PaddleX's pure-Python assembly code behind the `Assembler` interface, in CPU processes. Its recognitions are returned as task requests; the planner runs them as tasks of the page and the page is assembled again (at most 3 attempts). Detection runs in parallel with layout on the original page; lines mostly inside a formula are dropped at assembly.
+- **Consequences:** quality is the reference pipeline's given the same model outputs; the assembler depends on PaddleX 3.7.2 internals, so upgrading PaddleX means re-checking assembly against the reference pipeline. A page is done only once assembled, so latency includes assembly.
+
 ## Open
 
 - Industrial baseline: Triton (Paddle backend) or PaddleX serving – decide in month 4 after a feasibility check.

@@ -1,8 +1,11 @@
 """The node loop: the only place with I/O around the planner (02-architecture §2.2).
 
-It submits jobs when they arrive, sends the planner's commands to the workers (with the page
-images each worker still lacks), feeds replies back with their arrival time, hands finished
-pages on, and writes every planner event to the log.
+It submits jobs when they arrive (and starts decoding their pages), sends the planner's
+commands to the workers (with the page images each worker still lacks), feeds replies back
+with their arrival time, has ready pages assembled off the loop, and writes every event to
+the log. A page is done when its assembly returns a document; if assembly asks for more
+tasks, the planner schedules them and the page is assembled again (at most
+``MAX_ASSEMBLY_ATTEMPTS`` times; the last attempt must finish with what it has).
 """
 
 from __future__ import annotations
@@ -10,44 +13,34 @@ from __future__ import annotations
 import time
 from collections import deque
 from collections.abc import Callable, Iterable
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 
 from schedocr.core.commands import Command, Run
-from schedocr.core.contracts import Image
 from schedocr.core.events import Ev, Event
 from schedocr.core.ids import JobId, PageId, WorkerId
 from schedocr.core.jobs import Job, Page
 from schedocr.eventlog import EventLog
+from schedocr.node.assembly import Assembled, Assembly
 from schedocr.node.pool import WorkerPool
-from schedocr.planner.planner import FinishedPage, Planner
+from schedocr.node.render import PageImages
+from schedocr.planner.planner import Planner
 from schedocr.worker.protocol import Request
+from schedocr.workflow.base import NeedsTasks, PageDocument, PageOutputs
 
 Clock = Callable[[], int]
+OnPage = Callable[[PageOutputs, PageDocument], None]
 # How long the loop waits for replies when nothing else is due.
 IDLE_WAIT_MS = 50
+# While pages are being assembled, the loop looks at them this often.
+ASSEMBLY_POLL_MS = 5
+MAX_ASSEMBLY_ATTEMPTS = 3
 
 
 @dataclass(frozen=True, slots=True)
 class Arrival:
     at_ns: int  # since the start of the run
     job: Job
-
-
-class PageImages:
-    """Page images for the run, read once per page and held until the page is finished."""
-
-    def __init__(self, read: Callable[[Page], Image]) -> None:
-        self._read = read
-        self._images: dict[PageId, Image] = {}
-
-    def get(self, page: Page) -> Image:
-        image = self._images.get(page.page_id)
-        if image is None:
-            image = self._images[page.page_id] = self._read(page)
-        return image
-
-    def release(self, page_id: PageId) -> None:
-        self._images.pop(page_id, None)
 
 
 @dataclass(slots=True)
@@ -73,24 +66,35 @@ class _Shipping:
         return tuple(self.to_drop.pop(worker, ()))
 
 
+@dataclass(slots=True)
+class _Assembling:
+    page: PageOutputs
+    attempt: int
+    future: Future[Assembled]
+
+
 class Node:
     def __init__(
         self,
         planner: Planner,
         pool: WorkerPool,
         images: PageImages,
-        on_page: Callable[[FinishedPage], None],
+        assembly: Assembly,
+        on_page: OnPage,
         log: EventLog | None = None,
         clock: Clock = time.monotonic_ns,
     ) -> None:
         self._planner = planner
         self._pool = pool
         self._images = images
+        self._assembly = assembly
         self._on_page = on_page
         self._log = log
         self._clock = clock
         self._shipping = _Shipping()
         self._pages: dict[PageId, Page] = {}
+        self._attempts: dict[PageId, int] = {}
+        self._assembling: list[_Assembling] = []
         self._start = 0
 
     def run(self, arrivals: Iterable[Arrival]) -> None:
@@ -105,17 +109,26 @@ class Node:
             for command in self._planner.step(now):
                 self._send(command)
             self._flush()
+            self._collect_assembled()
             if not self._planner.idle and not self._planner.can_progress:
                 raise RuntimeError("no live worker can run the remaining work")
-            wait = IDLE_WAIT_MS if not pending else max(0, (pending[0].at_ns - now) // 1_000_000)
-            for result in self._pool.receive(min(wait, IDLE_WAIT_MS)):
+            for result in self._pool.receive(self._wait_ms(pending, now)):
                 self._planner.on_result(result, self._now())
         self._flush()
         self._record(Event(Ev.RUN_END, self._now()))
 
+    def _wait_ms(self, pending: deque[Arrival], now: int) -> int:
+        wait = IDLE_WAIT_MS
+        if pending:
+            wait = min(wait, max(0, (pending[0].at_ns - now) // 1_000_000))
+        if self._assembling:
+            wait = min(wait, ASSEMBLY_POLL_MS)
+        return wait
+
     def _submit(self, job: Job, now: int) -> None:
         for page in job.pages:
             self._pages[page.page_id] = page
+            self._images.prefetch(page)
         self._planner.submit(job, now)
 
     def _send(self, command: Command) -> None:
@@ -131,9 +144,52 @@ class Node:
             self._record(event)
             if event.ev is Ev.JOB_FAILED:
                 self._forget_job_pages(JobId(event.fields["job"]))
-        for page in self._planner.take_finished():
-            self._release(page.page.page_id)
-            self._on_page(page)
+        for page in self._planner.take_ready():
+            attempt = self._attempts.get(page.page.page_id, 0) + 1
+            self._attempts[page.page.page_id] = attempt
+            image = self._images.get(page.page)
+            future = self._assembly.submit(page, image, final=attempt >= MAX_ASSEMBLY_ATTEMPTS)
+            self._assembling.append(_Assembling(page, attempt, future))
+
+    def _collect_assembled(self) -> None:
+        still = []
+        for item in self._assembling:
+            if not item.future.done():
+                still.append(item)
+                continue
+            self._assembled(item)
+        self._assembling = still
+        self._flush()
+
+    def _assembled(self, item: _Assembling) -> None:
+        page = item.page.page
+        now = self._now()
+        if page.page_id not in self._pages:
+            return  # its job failed meanwhile
+        try:
+            done = item.future.result()
+        except Exception as e:
+            self._planner.fail_job(page.job_id, f"assembly of {page.page_id}: {e!r}", now)
+            return
+        more = len(done.result.requests) if isinstance(done.result, NeedsTasks) else 0
+        self._record(
+            Event(
+                Ev.ASSEMBLY,
+                now,
+                {
+                    "page": page.page_id,
+                    "attempt": item.attempt,
+                    "time_ns": done.time_ns,
+                    "more_tasks": more,
+                },
+            )
+        )
+        if isinstance(done.result, NeedsTasks):
+            self._planner.extend_page(page.page_id, done.result.requests, now)
+            return
+        self._planner.complete_page(page.page_id, now)
+        self._release(page.page_id)
+        self._on_page(item.page, done.result)
 
     def _forget_job_pages(self, job_id: JobId) -> None:
         for page_id in [p for p, page in self._pages.items() if page.job_id == job_id]:
@@ -141,6 +197,7 @@ class Node:
 
     def _release(self, page_id: PageId) -> None:
         self._pages.pop(page_id, None)
+        self._attempts.pop(page_id, None)
         self._images.release(page_id)
         self._shipping.finished(page_id)
 

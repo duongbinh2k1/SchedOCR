@@ -40,12 +40,12 @@ The node is **centralized**: one planner owns every decision for one GPU. That i
 | Component | Process | Responsibility |
 |---|---|---|
 | Intake | node | Accepts jobs (in-process for trace replay; HTTP in phase 2), stamps arrival time and deadline, applies admission control (planner decision) |
-| Render pool | CPU processes | PDF → page images (PyMuPDF), decoding, bounded queue so memory stays flat on long runs |
+| Render pool | CPU threads | Page sizes from the document header at intake (PDF via PyMuPDF, images via Pillow); decoding started when a job is submitted, off the loop; an image is held only while its page is in flight |
 | Planner | node (library) | All scheduling decisions. No I/O, no clock, no Paddle: driven by events, returns commands |
 | Node loop | node | The only place with I/O: feeds events (arrivals, results, timer ticks) to the planner, sends its commands to workers through a `WorkerPool` (worker processes over ZeroMQ, or in-process workers for tests), hands finished pages to assembly, writes the event log |
 | Worker transport | node ↔ workers | ZeroMQ request/reply per worker; images are sent once per page and referenced by id afterwards |
 | GPU worker | one process per budget | Hosts one runtime and the model adapters; loads, evicts and runs models; one command at a time; reports run time, peak memory, output tokens and OOM per batch |
-| Assembly pool | CPU processes | Crops regions, assembles a page's results into Markdown and JSON, off the GPU loop |
+| Assembly pool | CPU processes | Assembles a page whose tasks are done into Markdown and blocks (the workflow's assembler), off the GPU loop; may ask the planner for more tasks on the page |
 | Bench | separate CLI | Trace generation, replay, metric extraction from the event log, OmniDocBench scoring |
 
 ## 2.3. Page workflow
