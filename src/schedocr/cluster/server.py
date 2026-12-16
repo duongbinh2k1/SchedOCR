@@ -18,13 +18,13 @@ import zmq
 from schedocr.bench.provenance import provenance
 from schedocr.bench.replay import prepare_out, trace_arrivals
 from schedocr.bench.trace import Trace
-from schedocr.cluster.protocol import Assign, Ended, Report, Stop, decode, encode
+from schedocr.cluster.protocol import Ack, Assign, Ended, Report, Stop, decode, encode
 from schedocr.core.events import Ev, Event
 from schedocr.core.ids import PageId
 from schedocr.core.jobs import Job
 from schedocr.dispatch.dispatcher import DOWN_AFTER_NS, Dispatcher
 from schedocr.dispatch.routing import ROUTERS
-from schedocr.eventlog import EventLog
+from schedocr.eventlog import EventLog, read_events
 from schedocr.node.intake import Arrival
 from schedocr.node.render import PageRef
 
@@ -45,27 +45,52 @@ def dispatch_trace(
     overwrite: bool = False,
     wait_for_nodes_s: float = 900.0,
     down_after_ns: int = DOWN_AFTER_NS,
+    resume: bool = False,
 ) -> None:
+    """Replay ``trace`` through the nodes. ``resume``: this dispatcher replaces one that
+    died; it goes on with the trace on the same clock, skips the jobs its log shows ended and
+    learns from the nodes' reports which of the others they hold."""
     arrivals, refs = trace_arrivals(trace, pages_root)
-    prepare_out(out, overwrite)
-    config = {
-        "router": router,
-        "nodes": list(nodes),
-        "bind": bind,
-        "trace": dict(trace.meta),
-        **provenance(),
-    }
-    (out / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
+    jobs = {str(a.job.job_id): a.job for a in arrivals}
+    dispatcher = Dispatcher(ROUTERS[router](), nodes, down_after_ns)
+    pending = deque(arrivals)
+    if resume:
+        config = json.loads((out / "config.json").read_text(encoding="utf-8"))
+        ended = {e["job"] for e in read_events(out / "events.jsonl") if e["ev"] in ENDS}
+        dispatcher.restore_ended(ended)
+        start_ns = time.monotonic_ns() - (time.time_ns() - config["clock_start_unix_ns"])
+    else:
+        prepare_out(out, overwrite)
+        config = {
+            "router": router,
+            "nodes": list(nodes),
+            "bind": bind,
+            "trace": dict(trace.meta),
+            **provenance(),
+        }
     ctx = zmq.Context()
     sock = ctx.socket(zmq.ROUTER)
     sock.setsockopt(zmq.LINGER, 1000)
     sock.bind(bind)
-    dispatcher = Dispatcher(ROUTERS[router](), nodes, down_after_ns)
-    jobs = {str(a.job.job_id): a.job for a in arrivals}
     try:
-        _wait_for_nodes(sock, dispatcher, set(nodes), wait_for_nodes_s)
+        if resume:
+            # the jobs due by now are submitted before the nodes report, so that their
+            # reports can claim the ones they hold
+            now = time.monotonic_ns() - start_ns
+            while pending and pending[0].at_ns <= now:
+                dispatcher.submit(pending.popleft().job, now)
+            dispatcher.take_events()  # their arrivals are in the log already
+        if resume:
+            # a node that died meanwhile never reports: go on with the ones that do
+            _wait_for_nodes(sock, dispatcher, set(nodes), down_after_ns / 1e9, give_up=False)
+        else:
+            _wait_for_nodes(sock, dispatcher, set(nodes), wait_for_nodes_s)
+        if not resume:
+            start_ns = time.monotonic_ns()
+            config["clock_start_unix_ns"] = time.time_ns()
+            (out / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
         with EventLog(out / "events.jsonl", out.name) as events:
-            _run(sock, dispatcher, deque(arrivals), jobs, refs, events)
+            _run(sock, dispatcher, pending, jobs, refs, events, start_ns)
         for node in nodes:
             sock.send_multipart([node.encode(), encode(Stop())])
     finally:
@@ -74,14 +99,21 @@ def dispatch_trace(
 
 
 def _wait_for_nodes(
-    sock: zmq.Socket[bytes], dispatcher: Dispatcher, nodes: set[str], timeout_s: float
+    sock: zmq.Socket[bytes],
+    dispatcher: Dispatcher,
+    nodes: set[str],
+    timeout_s: float,
+    give_up: bool = True,
 ) -> None:
     """Start the clock once every node has reported (they warm their models up first)."""
     seen: set[str] = set()
-    give_up = time.monotonic() + timeout_s
+    until = time.monotonic() + timeout_s
     while seen != nodes:
-        if time.monotonic() > give_up:
-            raise TimeoutError(f"nodes never reported: {sorted(nodes - seen)}")
+        if time.monotonic() > until:
+            if give_up:
+                raise TimeoutError(f"nodes never reported: {sorted(nodes - seen)}")
+            log.warning("nodes not reporting: %s", sorted(nodes - seen))
+            return
         if sock.poll(1000):
             sender, data = sock.recv_multipart()
             message = decode(data)
@@ -98,15 +130,14 @@ def _run(
     jobs: dict[str, Job],
     refs: dict[PageId, PageRef],
     events: EventLog,
+    start_ns: int,
 ) -> None:
-    start = time.monotonic_ns()
-    ended = 0
     all_down_since: int | None = None
 
     def now() -> int:
-        return time.monotonic_ns() - start
+        return time.monotonic_ns() - start_ns
 
-    while ended < len(jobs):
+    while not dispatcher.all_ended(jobs):
         t = now()
         while pending and pending[0].at_ns <= t:
             dispatcher.submit(pending.popleft().job, t)
@@ -133,12 +164,15 @@ def _run(
             t = now()
             if isinstance(message, Report):
                 dispatcher.on_report(message.report, t)
-            elif isinstance(message, Ended) and dispatcher.on_job_end(message.job, t):
-                ended += 1
+            elif isinstance(message, Ended):
+                sock.send_multipart([sender, encode(Ack(message.job))])
+                if not dispatcher.on_job_end(message.job, t):
+                    continue  # ended already, or sent again before our ack arrived
+                at = t - message.ago_ns
                 job = jobs[message.job]
                 ev = ENDS[message.how]
                 fields: dict[str, object] = {"job": message.job, "node": sender.decode()}
                 if ev is Ev.JOB_DONE:
-                    fields.update(latency_ns=t - job.arrival_ns, on_time=t <= job.deadline_ns)
-                events.write(Event(ev, t, fields))
+                    fields.update(latency_ns=at - job.arrival_ns, on_time=at <= job.deadline_ns)
+                events.write(Event(ev, at, fields))
         events.flush()

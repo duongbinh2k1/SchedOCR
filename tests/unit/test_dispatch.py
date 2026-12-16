@@ -72,3 +72,30 @@ def test_a_silent_node_is_down_and_its_unfinished_jobs_move() -> None:
     assert events.count(Ev.NODE_UP) == 2 and Ev.NODE_DOWN in events
     d.on_report(report("a"), 5 * S)  # back up
     assert Ev.NODE_UP in [e.ev for e in d.take_events()]
+
+
+def holding(node: str, *jobs: str) -> NodeReport:
+    return report(node, tuple(JobReport(j, 100 * S, 1) for j in jobs))
+
+
+def test_a_node_back_from_down_keeps_its_jobs_instead_of_getting_them_twice() -> None:
+    d = Dispatcher(RoundRobin(), ["a"], down_after_ns=3 * S)
+    d.on_report(report("a"), 0)
+    d.submit(job("j1"), 0)
+    assert [r.node for r in d.step(0)] == ["a"]
+    assert d.step(4 * S) == [] and d.held == 1  # a went silent: j1 waits for a node
+    d.on_report(holding("a", "j1"), 5 * S)  # a is back, and still has j1
+    assert d.step(5 * S) == [] and d.held == 0
+
+
+def test_a_restarted_dispatcher_rebuilds_from_its_log_and_the_reports() -> None:
+    d = Dispatcher(RoundRobin(), ["a", "b"])
+    for j in ("done", "on_a", "nowhere"):
+        d.submit(job(j), 0)
+    d.restore_ended(["done"])  # from its own log
+    d.on_report(holding("a", "on_a"), 1)
+    d.on_report(report("b"), 1)
+    routes = d.step(1)
+    assert [r.job.job_id for r in routes] == ["nowhere"]  # lost with the old dispatcher
+    assert not d.all_ended(["done", "on_a"])
+    assert d.on_job_end("on_a", 2) and d.all_ended(["done", "on_a"])
