@@ -18,8 +18,8 @@ class Planner:
 ```
 
 - Inputs are events with explicit timestamps; the planner never reads a clock, so a run can be replayed from its event log in tests.
-- Policies are strategies composed per run (`planner/policies.py`): `Ordering.key(task, job, page)`, `Batching.size(model, worker, ready)`, `Residency.preload(worker, models)` / `victim(worker, keep)`. A switch value names one implementation; baselines name a combination (`B0` = fifo + fixed + all, `B2` = fifo + fixed + lru). New policies are new classes in the tables, not branches in the planner.
-- `step` picks, for each idle worker, the kind whose queue head comes first in the ordering among the kinds the worker may run; if its model is not resident it loads it (or evicts the residency policy's victim first). If the model can never fit (nothing may be evicted), the head's job fails with the reason instead of the planner stalling.
+- Policies are strategies composed per run (`planner/policies.py`): `Ordering.key(task, job, page)` / `choose(heads, switch_ns)`, `Batching.window(model, cap)` / `select(model, candidates, room, oom)`, `Residency.preload(worker, models)` / `victim(worker, keep, next_use)`, and `OomHandling` (caps, input floors, activation scale). A switch value names one implementation; baselines name a combination (`B0` = fifo + fixed + all + basic, `B2` = fifo + fixed + lru + basic, `P` = edf + memory + lookahead + recover). New policies are new classes in the tables, not branches in the planner.
+- `step` lets the ordering choose, for each idle worker, among the kinds with work that it may run; if the model is not resident it loads it (or evicts the residency policy's victim first). Batching then selects the batch from a window at the front of the kind's queue; if the head alone is not expected to fit the free memory, the residency policy's victim is evicted first, and with nothing left to evict the head runs alone anyway (OOM handling decides what a failure means). If the model can never fit (nothing may be evicted), the head's job fails with the reason instead of the planner stalling.
 - Commands: `Load(worker, model)`, `Evict(worker, model)`, `Run(worker, model, tasks)`. A worker runs one command at a time.
 - Results: `Loaded(weights_bytes, timing)`, `Evicted(timing)`, `RunDone(outputs, timing, peak_bytes)`, `RunOom(tasks)`, `WorkerDied(reason)`. `RunOom` carries no memory figure: the planner knows what it expected to be free from its own accounting.
 - Children of a finished task (regions from layout, lines from det) are created through the workflow (§3.12); the planner tracks the page DAG without encoding the pipeline.
@@ -58,27 +58,26 @@ Memory comes from NVML (Paddle's counters miss predictor memory); readings settl
 
 - Deadline per job = arrival + 10 s + 5 s × pages.
 - Among ready tasks of a kind, the planner takes them in order of their job's deadline (ties: arrival).
-- The kind to run next on an idle worker is the one holding the task with the earliest deadline among the kinds that worker may run, preferring a resident model when deadlines are close (within one model load time).
+- The kind to run next on an idle worker is the one holding the task with the earliest deadline among the kinds that worker may run, preferring a resident model when deadlines are close: a resident kind whose head deadline is within the load time of the earliest head's model wins.
 - Why not group all pages of a kind across jobs: it saves model switches but makes short jobs wait behind long ones.
 
 ## 3.5. Batching: memory-aware
 
-- Batch size = the largest `n ≤ max_batch` whose activation estimate fits the worker's free budget (budget − context − resident weights), respecting per-input floors.
-- Batch mates are chosen with similar input sizes (padding waste is real memory and time).
-- After an OOM, a per-kind cap halves and recovers gradually on successes.
+- The head of the queue always leads the batch. Mates come from a window of 4 × `max_batch` tasks at the front of the queue, closest resized area first (padding waste is real memory and time), added while the activation estimate × the model's learned scale fits the worker's free budget (budget − context − resident weights), up to `max_batch` and the OOM cap.
+- An input with a floor (§3.7) runs alone, and only with more free memory than its floor.
 
 ## 3.6. Residency
 
 - Load on demand when the chosen kind is not resident.
-- If the budget is short, evict the resident model needed furthest in the future given the queues and expected fan-out (Belady-like lookahead), never one with a running batch.
+- If the budget is short, evict the resident model needed furthest in the future (Belady-like lookahead), never one with a running batch. A model's next use is its kind's queue head; with an empty queue, the earliest queued or running task of a kind seen to create its kind (edges between kinds are learned from finished tasks); with neither, no known need, and such models go first. Ties go to the larger model.
 
 ## 3.7. OOM recovery
 
-*Implemented so far (skeleton):* a batch OOM requeues the batch and halves the model's batch cap for the rest of the run; a single-input OOM fails its job. The rules below replace this in month 2.
+`oom=basic` (B0, B2): a batch OOM requeues the batch and halves the model's batch cap for the rest of the run; a single-input OOM fails its job. `oom=recover` (P):
 
-- Batch OOM (n > 1): halve the kind's cap, requeue all tasks, no retry counted.
-- Single-input OOM: record the memory that was free as that input's floor (grown ×1.25 on repeat, capped at an empty worker's room unless it already failed with that room); count one retry.
-- An input whose floor exceeds an empty worker's room fails its job, with the reason in the event log. The run continues.
+- Batch OOM (n > 1): requeue all tasks; the cap becomes n / 2 and grows back by one per batch that succeeds at the cap, never again to n or more (the ceiling). The model's activation scale becomes at least 1.1 × free memory / estimate of the failed batch, so memory-aware batching would not choose that batch again: a decoder's activations grow with its outputs, which the profile does not see (formula batches of 4 failed on a 4 GiB worker that the profile said holds 7).
+- Single-input OOM: record the free memory as that input's floor (grown ×1.25 on repeat, capped below an empty worker's room) and requeue it.
+- An OOM with all the room the worker can give (an empty worker's room) may be transient, since the worker frees its allocator cache after an OOM: the input is retried once more; a second such OOM fails its job, with the reason in the event log. The run continues.
 - All pages of a job are registered before any of its tasks are queued, so failing a job mid-submit cannot orphan pages.
 
 ## 3.8. Output-length prediction **[new]** (C4)
@@ -210,7 +209,7 @@ PP-StructureV3's assembler (`workflow/ppstructure/assemble.py`) reuses PaddleX 3
 | `job_arrived` | job, pages, deadline |
 | `job_admitted` / `job_rejected` | job, reason, predicted finish |
 | `load` / `evict` | worker, model, bytes, time |
-| `batch_start` / `batch_done` | worker, model, size, timing, peak bytes, max output |
+| `batch_start` / `batch_done` | worker, model, size, free bytes (start); timing, peak bytes, max output (done) |
 | `oom` | worker, model, size, free bytes, inputs |
 | `placement` | kinds per worker |
 | `assembly` | page, attempt, assembly time, tasks requested |
@@ -222,4 +221,4 @@ PP-StructureV3's assembler (`workflow/ppstructure/assemble.py`) reuses PaddleX 3
 - `configs/models.yaml`: per kind, the adapter, runtime and options (precision included).
 - `configs/profiles/*.yaml`: cost-model coefficients per GPU, with the calibration run that produced them.
 - Run options (budget, workers, policy switches, trace) on the CLI; every run writes its full resolved config next to its event log.
-- Policy switches instead of separate policies: `order={fifo,edf}`, `batch={fixed,memory}`, `residency={all,lru,lookahead}`, `placement={shared,fixed,auto}`, `length_aware={off,on}`, `admission={off,...}`. Baselines are named combinations (§4.3 of 04-experiments).
+- Policy switches instead of separate policies: `order={fifo,edf}`, `batch={fixed,memory}`, `residency={all,lru,lookahead}`, `oom={basic,recover}`, `placement={shared,fixed,auto}`, `length_aware={off,on}`, `admission={off,...}`. Baselines are named combinations (§4.3 of 04-experiments).

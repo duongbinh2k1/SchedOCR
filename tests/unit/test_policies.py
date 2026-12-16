@@ -1,0 +1,111 @@
+"""The full planner's policies on their own (03-design §3.4-3.7)."""
+
+from __future__ import annotations
+
+import pytest
+
+from helpers import job, profile
+from schedocr.core.ids import JobId, PageId, TaskId, WorkerId
+from schedocr.core.jobs import Task
+from schedocr.core.kinds import ModelKey, TaskKind
+from schedocr.core.profile import ProfileSet
+from schedocr.planner.policies import BasicOom, Edf, Lookahead, MemoryAwareBatch, RecoverOom
+from schedocr.planner.state import WorkerState
+
+L, D, R, F = TaskKind.LAYOUT, TaskKind.TEXT_DET, TaskKind.TEXT_REC, TaskKind.FORMULA
+REC = ModelKey(R, "m")
+# activation = 10 + 2 x n + 0.5 x padded px (helpers.profile); no resize
+PROFILES = ProfileSet("t", 0, [profile(R, "m", max_batch=4), profile(F, "m", max_batch=8)])
+
+
+def task(i: int, width: int = 10, height: int = 10, deadline: int = 0) -> Task:
+    return Task(TaskId(i), R, PageId("p"), JobId("j"), deadline, width, height)
+
+
+def test_edf_orders_by_deadline_then_arrival() -> None:
+    edf = Edf()
+    short, long = job("short", pages=1, arrival_ns=5), job("long", pages=40, arrival_ns=0)
+    assert edf.key(task(1), short, short.pages[0]) < edf.key(task(2), long, long.pages[0])
+
+
+def test_edf_prefers_a_resident_model_only_within_one_load() -> None:
+    edf = Edf()
+    heads = {L: (100,), R: (150,), F: (400,)}
+    assert edf.choose(heads, {L: 80, R: 0, F: 0}) is R  # 150 <= 100 + 80
+    assert edf.choose(heads, {L: 20, R: 0, F: 0}) is L  # waiting for R costs more than a load
+    assert edf.choose(heads, {L: 0, R: 0, F: 0}) is L
+
+
+def test_memory_aware_batches_take_similar_sizes_that_fit() -> None:
+    batching = MemoryAwareBatch(PROFILES)
+    oom = BasicOom()
+    head = task(1, 10, 10)
+    small, big, small2 = task(2, 11, 10), task(3, 100, 100), task(4, 9, 10)
+    # big is in the window but far in size: the head's similar mates are chosen first
+    batch = batching.select(REC, [head, big, small, small2], room=100_000, oom=oom)
+    assert [t.task_id for t in batch] == [1, 2, 4, 3]
+    # padded to big's 100 x 100, four inputs need 20 018 bytes: big is left out
+    batch = batching.select(REC, [head, big, small, small2], room=10_000, oom=oom)
+    assert [t.task_id for t in batch] == [1, 2, 4]
+    # a tight room keeps the batch small: 3 x 11 x 10 px padded = 330 px -> 10 + 6 + 165
+    batch = batching.select(REC, [head, big, small, small2], room=181, oom=oom)
+    assert [t.task_id for t in batch] == [1, 2, 4]
+    assert batching.select(REC, [big], room=1000, oom=oom) == []  # 10 + 2 + 5000 > 1000
+
+
+def test_recover_oom_shrinks_then_regrows_the_batch_below_the_failure() -> None:
+    oom = RecoverOom(PROFILES)
+    oom.batch_failed(REC, [task(i) for i in range(4)], room=1000)
+    assert oom.cap(REC) == 2
+    oom.batch_done(REC, 1)
+    assert oom.cap(REC) == 2  # a smaller batch says nothing about the cap
+    oom.batch_done(REC, 2)
+    oom.batch_done(REC, 3)
+    oom.batch_done(REC, 3)
+    assert oom.cap(REC) == 3  # 4 failed: never again
+
+
+def test_a_failed_batch_scales_the_activation_estimate() -> None:
+    oom = RecoverOom(PROFILES)
+    batch = [task(i) for i in range(4)]  # estimate 10 + 8 + 0.5 x 400 = 218 bytes
+    oom.batch_failed(REC, batch, room=1000)
+    assert oom.scale(REC) == pytest.approx(1.1 * 1000 / 218)
+    # the same batch is no longer expected to fit that room
+    learned = RecoverOom(PROFILES, scales=dict(oom.scales))  # the scale alone, no cap
+    assert len(MemoryAwareBatch(PROFILES).select(REC, batch, room=1000, oom=learned)) < 4
+
+
+def test_an_input_failing_alone_gets_a_growing_floor_then_fails() -> None:
+    oom = RecoverOom(PROFILES)
+    t = TaskId(7)
+    assert not oom.input_failed(t, room=400, empty_room=1000)
+    assert oom.floor(t) == 400
+    assert not oom.input_failed(t, room=300, empty_room=1000)
+    assert oom.floor(t) == 500  # 400 x 1.25
+    assert not oom.input_failed(t, room=900, empty_room=1000)
+    assert oom.floor(t) == 900
+    assert not oom.input_failed(t, room=900, empty_room=1000)
+    assert oom.floor(t) == 999  # 1125, capped below an empty worker's room
+    assert not oom.input_failed(t, room=1000, empty_room=1000)  # maybe transient: once more
+    assert oom.floor(t) == 999
+    assert oom.input_failed(t, room=1000, empty_room=1000)  # failed twice with all it can get
+    assert BasicOom().input_failed(t, room=10, empty_room=1000)
+
+
+def test_a_floored_input_runs_alone_and_only_with_more_room() -> None:
+    batching = MemoryAwareBatch(PROFILES)
+    oom = RecoverOom(PROFILES)
+    oom.input_failed(TaskId(1), room=500, empty_room=1000)
+    assert batching.select(REC, [task(1), task(2)], room=500, oom=oom) == []
+    assert [t.task_id for t in batching.select(REC, [task(1), task(2)], 600, oom)] == [1]
+    assert [t.task_id for t in batching.select(REC, [task(2), task(1)], 600, oom)] == [2]
+
+
+def test_lookahead_evicts_the_model_needed_last() -> None:
+    w = WorkerState(WorkerId("w0"), 1000, frozenset(TaskKind))
+    layout, det, formula, rec = (ModelKey(k, "m") for k in (L, D, F, R))
+    w.resident = {layout: 100, det: 100, formula: 300}
+    uses = {layout: (5,), det: (9,), formula: (7,)}
+    victim = Lookahead().victim(w, rec, uses.get)
+    assert victim == det
+    assert Lookahead().victim(w, rec, lambda m: None if m == det else (1,)) == det

@@ -69,8 +69,11 @@ class Planner:
         self._ids = itertools.count(1)
         self._events: list[Event] = []
         self._ready: list[PageOutputs] = []
-        # Largest batch that has not run out of memory, per model (halved on each OOM).
-        self._oom_cap: dict[ModelKey, int] = {}
+        # Free memory when each worker's current batch was sent (for OOM floors).
+        self._room: dict[WorkerId, int] = {}
+        # Which kinds create which (learned from finished tasks): the lookahead's view of
+        # work that does not exist yet.
+        self._edges: set[tuple[TaskKind, TaskKind]] = set()
         for w in self._workers.values():
             room = w.free_bytes(profiles.context_bytes)
             if room < max(profiles[m].weights_bytes for m in self._models_of(w)):
@@ -160,7 +163,7 @@ class Planner:
         if model not in worker.resident:
             if self._fits(worker, model):
                 return Load(worker.worker_id, model)
-            victim = self._policies.residency.victim(worker, model)
+            victim = self._policies.residency.victim(worker, model, self._next_use)
             if victim is not None:
                 return Evict(worker.worker_id, victim)
             # nothing may be evicted: the work can never run here
@@ -168,19 +171,58 @@ class Planner:
             assert head is not None
             self._fail_job(head.job_id, f"{model} does not fit {worker.worker_id}", now_ns)
             return self._next_command(worker, now_ns)
-        n = self._policies.batching.size(model, worker, self._queues.count(kind))
-        n = min(n, self._oom_cap.get(model, n))
-        tasks = tuple(self._queues.pop(kind, n))
+        oom = self._policies.oom
+        room = worker.free_bytes(self._profiles.context_bytes)
+        window = self._queues.peek(kind, self._policies.batching.window(model, oom.cap(model)))
+        tasks = self._policies.batching.select(model, window, room, oom)
+        if not tasks:
+            # the head alone is expected not to fit: make room, else try it anyway (OOM
+            # handling decides what an actual failure means)
+            victim = self._policies.residency.victim(worker, model, self._next_use)
+            if victim is not None:
+                return Evict(worker.worker_id, victim)
+            tasks = window[:1]
+        self._queues.take(kind, tasks)
+        self._room[worker.worker_id] = room
         worker.last_used_ns[model] = now_ns
         self._emit(
-            Ev.BATCH_START, now_ns, worker=worker.worker_id, model=str(model), size=len(tasks)
+            Ev.BATCH_START,
+            now_ns,
+            worker=worker.worker_id,
+            model=str(model),
+            size=len(tasks),
+            room_bytes=room,
         )
-        return Run(worker.worker_id, model, tasks)
+        return Run(worker.worker_id, model, tuple(tasks))
 
     def _next_kind(self, worker: WorkerState) -> TaskKind | None:
-        """The kind whose head task comes first in the ordering, among those it may run."""
-        candidates = [k for k in self._queues.kinds() if k in worker.kinds]
-        return min(candidates, key=lambda k: self._queues.head_key(k) or (), default=None)
+        """The ordering's choice among the kinds with work that the worker may run."""
+        heads = {
+            k: key
+            for k in self._queues.kinds()
+            if k in worker.kinds and (key := self._queues.head_key(k)) is not None
+        }
+        if not heads:
+            return None
+        switch = {
+            k: 0 if self._use[k] in worker.resident else self._profiles[self._use[k]].load_ns
+            for k in heads
+        }
+        return self._policies.ordering.choose(heads, switch)
+
+    def _next_use(self, model: ModelKey) -> tuple[int, ...] | None:
+        """When ``model`` is next needed: its kind's queue head, else the earliest queued or
+        running task of a kind seen to create its kind (that work comes after it)."""
+        kind = model.kind
+        if (key := self._queues.head_key(kind)) is not None:
+            return key
+        parents = {p for p, c in self._edges if c is kind}
+        keys = [k for p in parents if (k := self._queues.head_key(p)) is not None]
+        for w in self._workers.values():
+            if isinstance(w.running, Run) and w.running.model.kind in parents:
+                keys += [self._order_key(t) for t in w.running.tasks
+                         if t.task_id in self._page_of_task]  # fmt: skip
+        return min(keys, default=None)
 
     def _fits(self, worker: WorkerState, model: ModelKey) -> bool:
         return self._profiles[model].weights_bytes <= worker.free_bytes(
@@ -201,6 +243,7 @@ class Planner:
             peak_bytes=result.peak_bytes,
             max_out=max(o.output_tokens for o in result.outputs.values()),
         )
+        self._policies.oom.batch_done(result.model, len(result.outputs))
         for task_id, output in result.outputs.items():
             page = self._page_of(task_id)
             if page is None:
@@ -208,26 +251,41 @@ class Planner:
             task = page.tasks[task_id]
             page.outputs[task_id] = output
             page.outstanding -= 1
-            self._enqueue(self._workflow.children(task, output, self._new_id))
+            children = self._workflow.children(task, output, self._new_id)
+            self._edges.update((task.kind, c.kind) for c in children)
+            self._enqueue(children)
             if page.outstanding == 0:
                 self._ready.append(PageOutputs(page.page, dict(page.tasks), dict(page.outputs)))
 
     def _run_oom(self, worker: WorkerState, result: RunOom, now_ns: int) -> None:
-        """Skeleton recovery: a batch is requeued and the model's batch size halved; a single
-        input that does not fit fails its job (§3.7 adds per-input floors and lets the cap
-        recover)."""
+        """A batch is requeued with a smaller cap; an input alone is retried or fails its job,
+        as the OOM handling decides (§3.7)."""
+        room = self._room.pop(worker.worker_id, 0)
         self._emit(
-            Ev.OOM, now_ns, worker=worker.worker_id, model=str(result.model), size=len(result.tasks)
+            Ev.OOM,
+            now_ns,
+            worker=worker.worker_id,
+            model=str(result.model),
+            size=len(result.tasks),
+            room_bytes=room,
         )
-        if len(result.tasks) == 1:
-            task = result.tasks[0]
-            if task.job_id in self._jobs:
-                self._fail_job(
-                    task.job_id, f"{task.task_id} does not fit {worker.worker_id}", now_ns
-                )
+        oom = self._policies.oom
+        if len(result.tasks) > 1:
+            oom.batch_failed(result.model, result.tasks, room)
+            self._requeue(result.tasks)
             return
-        self._oom_cap[result.model] = len(result.tasks) // 2
-        self._requeue(result.tasks)
+        task = result.tasks[0]
+        if task.job_id not in self._jobs:
+            return
+        empty_room = (
+            worker.budget_bytes
+            - self._profiles.context_bytes
+            - self._profiles[result.model].weights_bytes
+        )
+        if oom.input_failed(task.task_id, room, empty_room):
+            self._fail_job(task.job_id, f"{task.task_id} does not fit {worker.worker_id}", now_ns)
+        else:
+            self._requeue(result.tasks)
 
     # --- assembly -----------------------------------------------------------------------
 

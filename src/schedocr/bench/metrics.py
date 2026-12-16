@@ -1,0 +1,122 @@
+"""Run metrics from an event log (04-experiments §4.5).
+
+Every job that arrived counts in the on-time rate: rejected and failed jobs are late.
+Rates are over the run's span: from the first arrival to the last job finishing.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+from schedocr.core.events import Ev
+from schedocr.core.units import NS_PER_S
+from schedocr.eventlog import read_events
+
+SHORT_JOB_PAGES = 2  # a job of at most this many pages is "short"
+
+
+@dataclass(frozen=True, slots=True)
+class RunMetrics:
+    jobs: int
+    pages: int
+    jobs_done: int
+    jobs_failed: int
+    jobs_rejected: int
+    on_time_rate: float
+    goodput_pages_s: float  # pages of on-time jobs per second
+    throughput_pages_s: float  # pages finished per second
+    span_s: float
+    page_p50_s: float
+    page_p95_s: float
+    page_p99_s: float
+    short_job_p95_s: float  # latency of jobs of <= SHORT_JOB_PAGES pages
+    long_job_s_per_page: float  # median latency per page of longer jobs
+    batches: int
+    ooms: int
+    loads: int
+    evictions: int
+    peak_bytes: Mapping[str, int]  # per worker: largest peak of a batch
+
+    def as_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def percentile(values: Sequence[float], q: float) -> float:
+    """Nearest-rank percentile (``q`` in 0..100); NaN for no values."""
+    if not values:
+        return math.nan
+    ordered = sorted(values)
+    rank = max(1, math.ceil(q / 100 * len(ordered)))
+    return ordered[rank - 1]
+
+
+def compute(events: Iterable[Mapping[str, Any]]) -> RunMetrics:
+    arrived: dict[str, Mapping[str, Any]] = {}
+    done: dict[str, Mapping[str, Any]] = {}
+    failed: set[str] = set()
+    rejected: set[str] = set()
+    page_latency: list[float] = []
+    counts: Counter[str] = Counter()
+    peaks: dict[str, int] = {}
+    first = last = None
+    for e in events:
+        ev, ts = e["ev"], e["ts_ns"]
+        counts[ev] += 1
+        match ev:
+            case Ev.JOB_ARRIVED:
+                arrived[e["job"]] = e
+                first = ts if first is None else min(first, ts)
+            case Ev.JOB_DONE:
+                done[e["job"]] = e
+                last = ts if last is None else max(last, ts)
+            case Ev.JOB_FAILED:
+                failed.add(e["job"])
+                last = ts if last is None else max(last, ts)
+            case Ev.JOB_REJECTED:
+                rejected.add(e["job"])
+            case Ev.PAGE_DONE:
+                page_latency.append(e["latency_ns"] / NS_PER_S)
+            case Ev.BATCH_DONE:
+                peaks[e["worker"]] = max(peaks.get(e["worker"], 0), e["peak_bytes"])
+    span_s = 0.0 if first is None or last is None else (last - first) / NS_PER_S
+    pages = sum(a["pages"] for a in arrived.values())
+    on_time = [j for j, e in done.items() if e["on_time"]]
+    short = [e["latency_ns"] / NS_PER_S for j, e in done.items()
+             if arrived[j]["pages"] <= SHORT_JOB_PAGES]  # fmt: skip
+    long_per_page = [e["latency_ns"] / NS_PER_S / arrived[j]["pages"] for j, e in done.items()
+                     if arrived[j]["pages"] > SHORT_JOB_PAGES]  # fmt: skip
+    rate = (lambda n: n / span_s) if span_s > 0 else (lambda n: math.nan)
+    return RunMetrics(
+        jobs=len(arrived),
+        pages=pages,
+        jobs_done=len(done),
+        jobs_failed=len(failed),
+        jobs_rejected=len(rejected),
+        on_time_rate=len(on_time) / len(arrived) if arrived else math.nan,
+        goodput_pages_s=rate(sum(arrived[j]["pages"] for j in on_time)),
+        throughput_pages_s=rate(len(page_latency)),
+        span_s=span_s,
+        page_p50_s=percentile(page_latency, 50),
+        page_p95_s=percentile(page_latency, 95),
+        page_p99_s=percentile(page_latency, 99),
+        short_job_p95_s=percentile(short, 95),
+        long_job_s_per_page=percentile(long_per_page, 50),
+        batches=counts[Ev.BATCH_DONE],
+        ooms=counts[Ev.OOM],
+        loads=counts[Ev.LOAD],
+        evictions=counts[Ev.EVICT],
+        peak_bytes=peaks,
+    )
+
+
+def run_metrics(run: Path) -> RunMetrics:
+    """Metrics of a result directory; also written to ``run/metrics.json``."""
+    metrics = compute(read_events(run / "events.jsonl"))
+    (run / "metrics.json").write_text(json.dumps(metrics.as_dict(), indent=2), encoding="utf-8")
+    return metrics

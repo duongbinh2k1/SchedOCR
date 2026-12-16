@@ -24,7 +24,7 @@ from schedocr.core.ids import WorkerId
 from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ProfileSet
 from schedocr.planner.planner import Planner, WorkerSpec
-from schedocr.planner.policies import BASELINES, make_policies
+from schedocr.planner.policies import BASELINES, SWITCHES, make_policies
 from schedocr.workflow.base import PageOutputs, TaskRequest
 from schedocr.workflow.ppstructure.workflow import PPStructureV3
 
@@ -35,7 +35,7 @@ PROFILES = ProfileSet("test", 50, [profile(k, "m", max_batch=4) for k in TaskKin
 
 def planner(baseline: str = "B2", budget: int = 1000, workers: int = 1) -> Planner:
     switches = BASELINES[baseline]
-    policies = make_policies(PROFILES, switches["order"], switches["batch"], switches["residency"])
+    policies = make_policies(PROFILES, *(switches[s] for s in SWITCHES))
     specs = [WorkerSpec(WorkerId(f"w{i}"), budget) for i in range(workers)]
     return Planner(PPStructureV3(), PROFILES, USE, specs, policies)
 
@@ -262,3 +262,38 @@ def test_memory_accounting_uses_profiled_weights_not_the_reported_ones() -> None
             p.on_result(result, now)
         complete_ready(p, now)
     assert any(isinstance(c, Evict) for c in sent)
+
+
+def test_the_full_planner_finishes_every_job_in_a_small_budget() -> None:
+    p = planner("P", budget=50 + 250)  # room for two models at a time
+    for i in range(3):
+        p.submit(job(f"j{i}", pages=2, arrival_ns=i, size=10), i)
+    sent = drive(p)
+    done = [e.fields["job"] for e in p.take_events() if e.ev is Ev.JOB_DONE]
+    assert sorted(done) == ["j0", "j1", "j2"]
+    assert any(isinstance(c, Evict) for c in sent)
+
+
+def test_an_input_that_fails_alone_is_retried_under_p() -> None:
+    p = planner("P")
+    p.submit(job("a", size=10), 0)
+    failed: set[object] = set()
+
+    def first_layout_fails(run: Run) -> bool:
+        if run.model.kind is TaskKind.LAYOUT and "once" not in failed:
+            failed.add("once")
+            return True
+        return False
+
+    drive(p, oom=first_layout_fails)
+    evs = [e.ev for e in p.take_events()]
+    assert Ev.OOM in evs and Ev.JOB_DONE in evs and Ev.JOB_FAILED not in evs
+
+
+def test_edf_lets_a_short_job_pass_a_long_one() -> None:
+    p = planner("P")
+    p.submit(job("long", pages=6, arrival_ns=0, size=10), 0)
+    p.submit(job("short", pages=1, arrival_ns=1, size=10), 1)
+    drive(p)
+    done = [e.fields["job"] for e in p.take_events() if e.ev is Ev.JOB_DONE]
+    assert done == ["short", "long"]

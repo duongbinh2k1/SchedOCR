@@ -39,3 +39,14 @@ If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything
 - [x] Render and assembly pools (PDF and images; PaddleX assembly in CPU processes, extra recognitions scheduled as page tasks; GPU test: 5 pages to Markdown)
 - [x] Trace generator and replay CLI (`schedocr trace`, `schedocr replay`; workers warm up before the run clock starts)
 - [x] OmniDocBench scoring in a separate venv (`schedocr score`, `schedocr reference`; B0 matches the reference on 100 pages, D-11)
+
+## 5.3. Checklist (month 2)
+
+- [x] Run metrics from the event log (`schedocr report`)
+- [x] EDF ordering, resident model preferred within one load time
+- [x] Memory-aware batching: similar mates from a window, activation estimate within the free budget
+- [x] Lookahead residency (next use from queues and learned kind edges)
+- [x] OOM recovery: cap with ceiling, learned activation scale, input floors, one retry at full room
+- [ ] E1 first pass: B0, B2, P across budgets on a mixed trace
+- [ ] Multi-worker automatic placement (C3)
+- [ ] Repeats and E3
