@@ -24,7 +24,7 @@ from schedocr.node.output import DocumentWriter
 from schedocr.node.pool import ProcessPool
 from schedocr.node.render import PageImages, PageRef, render
 from schedocr.planner.planner import Planner, WorkerSpec
-from schedocr.planner.policies import make_policies
+from schedocr.planner.policies import BASELINES, make_policies
 from schedocr.plugins import load_builtin
 from schedocr.runtime.budget import BudgetSplit
 from schedocr.worker.process import WorkerConfig
@@ -41,11 +41,8 @@ class RunConfig:
     profile: Path
     budget_bytes: int  # per worker
     workers: int = 1
-    order: str = "fifo"
-    batch: str = "fixed"
-    residency: str = "lru"
-    oom: str = "basic"
-    placement: str = "shared"
+    # policy switches (planner/policies.py), e.g. a baseline's
+    switches: dict[str, str] = field(default_factory=lambda: dict(BASELINES["B2"]))
     assembly_processes: int = 2
     device_index: int = 0
     model_dir: Path = Path("models")
@@ -69,7 +66,7 @@ def replay(trace: Trace, cfg: RunConfig) -> None:
         profiles,
         catalog.use,
         [WorkerSpec(w, cfg.budget_bytes) for w in worker_ids],
-        make_policies(profiles, cfg.order, cfg.batch, cfg.residency, cfg.oom, cfg.placement),
+        make_policies(profiles, **cfg.switches),
     )
     arrivals, refs = _arrivals(trace, cfg.pages_root)
 

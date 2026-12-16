@@ -49,4 +49,5 @@ If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything
 - [x] OOM recovery: cap with ceiling, learned activation scale, input floors, one retry at full room
 - [ ] E1 first pass: B0, B2, P across budgets on a mixed trace
 - [x] Multi-worker placement: shared, fixed split, automatic (C3)
+- [x] Admission control: `late` and `horizon` variants (C5)
 - [ ] Repeats and E3

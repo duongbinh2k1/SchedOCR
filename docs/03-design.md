@@ -7,7 +7,7 @@ Sections marked **[new]** are outlines, to be designed in detail when implemente
 ```python
 class Planner:
     def __init__(self, workflow, profiles, use, workers: Sequence[WorkerSpec], policies: Policies)
-    def submit(self, job: Job, now_ns: int) -> None             # admission (§3.9) returns a verdict
+    def submit(self, job: Job, now_ns: int) -> bool             # False: rejected by admission (§3.9)
     def on_result(self, result: Result, now_ns: int) -> None
     def step(self, now_ns: int) -> list[Command]                # one command per idle worker
     def take_ready(self) -> list[PageOutputs]                   # pages whose tasks are all done
@@ -94,6 +94,7 @@ Memory comes from NVML (Paddle's counters miss predictor memory); readings settl
 - On arrival, estimate the job's finish time from queued GPU work ahead of its deadline (cost model + predicted outputs) and the node's measured throughput.
 - If it cannot finish on time and the node is overloaded, reject it immediately (fast failure) rather than accept it and make other jobs late. Variants to compare: no admission; reject when predicted late; reject only when the queue exceeds a GPU-time horizon.
 - Rejected jobs count against the on-time rate in every report; the gain must appear as goodput, not as a smaller denominator.
+- Implementation (`planner/admission.py`, switch `admission={off,late,horizon}`): work is estimated from the measured GPU time per finished page (moving average; a task's share of its batch's time); before a page has finished, every job is admitted. `late` predicts finish = now + (pages left of admitted jobs due no later + the job's pages) × page time / live workers and rejects when that is after the deadline and there is work ahead (a job late on an idle node is admitted). `horizon` rejects while queued GPU time per worker exceeds 120 s. `submit` returns whether the job was admitted; a rejection is a `job_rejected` event with the reason and the predicted finish. Output-length prediction (§3.8) will refine the page time.
 
 ## 3.10. Placement on several workers (C3)
 
@@ -222,4 +223,4 @@ PP-StructureV3's assembler (`workflow/ppstructure/assemble.py`) reuses PaddleX 3
 - `configs/models.yaml`: per kind, the adapter, runtime and options (precision included).
 - `configs/profiles/*.yaml`: cost-model coefficients per GPU, with the calibration run that produced them.
 - Run options (budget, workers, policy switches, trace) on the CLI; every run writes its full resolved config next to its event log.
-- Policy switches instead of separate policies: `order={fifo,edf}`, `batch={fixed,memory}`, `residency={all,lru,lookahead}`, `oom={basic,recover}`, `placement={shared,fixed,auto}`, `length_aware={off,on}`, `admission={off,...}`. Baselines are named combinations (§4.3 of 04-experiments).
+- Policy switches instead of separate policies: `order={fifo,edf}`, `batch={fixed,memory}`, `residency={all,lru,lookahead}`, `oom={basic,recover}`, `admission={off,late,horizon}`, `placement={shared,fixed,auto}`, `length_aware={off,on}`, `admission={off,...}`. Baselines are named combinations (§4.3 of 04-experiments).

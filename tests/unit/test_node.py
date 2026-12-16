@@ -19,7 +19,7 @@ from schedocr.node.loop import Arrival, Node
 from schedocr.node.pool import InProcessPool, WorkerPool
 from schedocr.node.render import PageImages
 from schedocr.planner.planner import Planner, WorkerSpec
-from schedocr.planner.policies import make_policies
+from schedocr.planner.policies import BASELINES, make_policies
 from schedocr.worker.worker import Worker
 from schedocr.workflow.base import PageDocument, PageOutputs
 from schedocr.workflow.ppstructure.workflow import PPStructureV3
@@ -34,7 +34,7 @@ def blank(page: Page) -> np.ndarray:
 def make_planner(catalog: Path, workers: list[WorkerId], residency: str = "lru") -> Planner:
     cat = load_catalog(catalog)
     specs = [WorkerSpec(w, 1000) for w in workers]
-    policies = make_policies(PROFILES, "fifo", "fixed", residency)
+    policies = make_policies(PROFILES, **{**BASELINES["B2"], "residency": residency})
     return Planner(PPStructureV3(), PROFILES, cat.use, specs, policies)
 
 
