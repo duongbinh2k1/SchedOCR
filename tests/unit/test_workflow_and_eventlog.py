@@ -58,3 +58,21 @@ def test_events_round_trip_through_the_log(tmp_path: Path) -> None:
     assert records[0] == {"ev": "job_arrived", "ts_ns": 5, "run_id": "r1", "job": "j1", "pages": 2}
     assert [r["ts_ns"] for r in read_events(path, Ev.PLACEMENT)] == [9]
     assert records[1]["workers"] == {"w0": ["layout"]}
+
+
+def test_inputs_are_cut_from_the_page() -> None:
+    import numpy as np
+
+    page = np.arange(100 * 200 * 3, dtype=np.uint8).reshape(100, 200, 3)
+    j = job()
+    ids = _ids()
+    wf = PPStructureV3()
+    layout, det = wf.start(j, j.pages[0], lambda: TaskId(next(ids)))
+    assert wf.input_image(layout, page) is page
+    [table] = wf.children(
+        layout, LayoutOutput((Region((10, 20, 60, 50), "table", 1.0),)), lambda: TaskId(next(ids))
+    )
+    assert wf.input_image(table, page).shape == (30, 50, 3)
+    quad = ((10, 10), (110, 10), (110, 40), (10, 40))
+    [line] = wf.children(det, TextDetOutput((TextLine(quad, 1.0),)), lambda: TaskId(next(ids)))
+    assert wf.input_image(line, page).shape == (30, 100, 3)

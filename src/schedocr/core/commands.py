@@ -66,12 +66,12 @@ class RunDone:
 
 @dataclass(frozen=True, slots=True)
 class RunOom:
-    """The batch did not fit; ``free_bytes`` is what the runtime had free when it started."""
+    """The batch did not fit the worker's budget; the model is still loaded and usable. The
+    planner knows what memory it expected to be free, from its own accounting."""
 
     worker: WorkerId
     model: ModelKey
     tasks: tuple[Task, ...]
-    free_bytes: int
 
 
 @dataclass(frozen=True, slots=True)

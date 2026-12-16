@@ -14,6 +14,7 @@ from dataclasses import replace
 
 from schedocr.core.contracts import (
     Box,
+    Image,
     LayoutOutput,
     Polygon,
     TaskOutput,
@@ -80,6 +81,17 @@ class PPStructureV3:
                 for line in output.lines
             ]
         return []
+
+    def input_image(self, task: Task, page: Image) -> Image:
+        # imported here: OpenCV is for the worker; the planner only expands tasks
+        from schedocr.workflow.ppstructure.inputs import crop_box, crop_quad
+
+        if task.box is None:
+            return page
+        polygon = task.attrs.get("polygon")
+        if task.kind is TaskKind.TEXT_REC and isinstance(polygon, tuple) and len(polygon) == 4:
+            return crop_quad(page, polygon)
+        return crop_box(page, task.box)
 
 
 def bounding_box(polygon: Polygon) -> Box:
