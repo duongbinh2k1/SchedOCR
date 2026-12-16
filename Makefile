@@ -12,6 +12,7 @@ PADDLE_WHEEL ?=
 setup:          ## venv with the package and dev tools
 	uv venv --python 3.11 .venv
 	uv pip install --python $(PY) -e ".[render,bench,dev]"
+	$(PY) -m pre_commit install
 
 setup-paddle:   ## Paddle GPU (CUDA 12.9 build) and PaddleOCR
 	if [ -n "$(PADDLE_WHEEL)" ]; then uv pip install --python $(PY) "$(PADDLE_WHEEL)"; \
