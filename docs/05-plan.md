@@ -51,7 +51,7 @@ If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything
 - [x] E0, E1 (one run per configuration, a second at 12 GiB; D-15)
 - [x] Multi-worker placement: shared, fixed split, automatic (C3)
 - [x] Admission control: `late` and `horizon` variants (C4)
-- [ ] E2, E3, E4
+- [ ] E2 (three repeats, D-16), E3, E4
 - [x] Dispatcher core: node reports, routing rr/ll/state, node down and re-routing (C5)
 - [x] Dispatcher transport (ZeroMQ), node intake, emulated nodes, failure demo script
 - [ ] E5: emulated-node runs on the GPU
