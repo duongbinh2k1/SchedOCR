@@ -12,8 +12,9 @@ Running experiments:
 
 ```bash
 schedocr trace results/traces/mixed_l025.jsonl --jobs 30 --pages-per-s 0.25 --mix mixed
-schedocr replay results/traces/mixed_l025.jsonl --out results/runs/mixed_b2_4g --baseline B1 --budget-gib 4
-schedocr report results/runs/mixed_b2_4g results/runs/mixed_p_4g
+schedocr replay results/traces/mixed_l025.jsonl --out results/runs/mixed_b1_4g --baseline B1 --budget-gib 4
+schedocr replay results/traces/mixed_l025.jsonl --out results/runs/mixed_p_4g --baseline P --budget-gib 4
+schedocr report results/runs/mixed_b1_4g results/runs/mixed_p_4g
 ```
 
 A trace is JSON lines (a `meta` header, then one job per line with its arrival time and pages, paths relative to `--pages-root`). `--each-page-once [--limit N]` makes a trace of one-page jobs (the smoke run). A result directory holds one run: `config.json` (resolved configuration and trace header), `events.jsonl`, `pages/*.md` (named after the source image) and `documents.jsonl` (blocks per page); `replay` refuses a directory that already holds a run unless `--overwrite`. `--baseline` sets every policy switch (`B0`, `B1`, `P`, `P+admission`); `--set switch=value` overrides one (e.g. `--set order=fifo` for an ablation, `--set placement=fixed`). `report` computes the metrics of 04-experiments §4.5 from the event log and writes `metrics.json`.

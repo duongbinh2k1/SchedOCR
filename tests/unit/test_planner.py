@@ -349,7 +349,7 @@ def test_admission_rejects_jobs_that_cannot_make_it_under_overload() -> None:
     assert done == set(admitted) - {"first"}
 
 
-def test_the_node_report_shows_jobs_residency_and_speed() -> None:
+def test_the_node_report_shows_jobs_cold_start_and_speed() -> None:
     p = planner("P")
     p.submit(job("a", pages=2, size=10), 0)
     before = p.report("n1", 0)
@@ -358,9 +358,11 @@ def test_the_node_report_shows_jobs_residency_and_speed() -> None:
     drive(p)
     after = p.report("n1", 1)
     assert after.jobs == () and after.page_gpu_ns is not None
-    layout_resident = any(m.startswith("layout/") for w in after.workers for m in w.resident)
+    workers = p.describe()["workers"]
+    assert isinstance(workers, dict)
+    layout_resident = any(m.startswith("layout/") for w in workers.values() for m in w["resident"])
     assert (after.cold_ns == 0) == layout_resident
-    assert all(isinstance(k, str) and not isinstance(k, TaskKind) for k in after.workers[0].kinds)
+    assert [w.alive for w in after.workers] == [True]
 
 
 AUTOREGRESSIVE = (TaskKind.FORMULA, TaskKind.TABLE)

@@ -353,14 +353,7 @@ class Planner:
     def report(self, node: str, now_ns: int) -> NodeReport:
         """The node's state for the dispatcher (02-architecture §2.6)."""
         workers = tuple(
-            WorkerReport(
-                worker=str(w.worker_id),
-                alive=w.alive,
-                kinds=tuple(sorted(str(k) for k in w.kinds)),
-                resident=tuple(sorted(str(m) for m in w.resident)),
-                free_bytes=w.free_bytes(self._profiles.context_bytes),
-            )
-            for w in self._workers.values()
+            WorkerReport(worker=str(w.worker_id), alive=w.alive) for w in self._workers.values()
         )
         jobs = tuple(
             JobReport(str(s.job.job_id), s.job.deadline_ns, len(s.pages_left))

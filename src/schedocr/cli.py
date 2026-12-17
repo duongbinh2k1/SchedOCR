@@ -149,7 +149,7 @@ def trace(
     pages_per_s: Annotated[float, typer.Option(help="Offered load, pages per second.")] = 0.25,
     mix: Annotated[str, typer.Option(help="mixed or formula.")] = "mixed",
     each_page_once: Annotated[
-        bool, typer.Option(help="Every page of the mix once (quality runs).")
+        bool, typer.Option(help="Every page of the mix once, as one-page jobs (smoke runs).")
     ] = False,
     limit: Annotated[int, typer.Option(help="With --each-page-once: at most this many.")] = 0,
     dataset: Path = DATASET,
