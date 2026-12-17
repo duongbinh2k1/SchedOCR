@@ -31,7 +31,7 @@ A trace is JSON lines (a `meta` header, then one job per line with its arrival t
 - Same Paddle versions; profiles must be re-measured per GPU model.
 - Keep machine type, driver and CUDA versions in every result directory.
 
-On one machine, nodes are emulated: `scripts/e8.sh` starts `schedocr dispatch` and N `schedocr node` processes with one worker each on the local GPU, and for the failure demo kills one node a minute into the trace. On real machines the same two commands run: `schedocr node --name n1 --dispatcher tcp://HOST:5600 --out …` on each GPU machine (with the code, models and dataset at the same paths), `schedocr dispatch TRACE --nodes n1,n2 --bind tcp://0.0.0.0:5600 --out …` on one, the port reachable from the nodes (an SSH tunnel for rented GPUs). `schedocr report OUT` gives the end-to-end metrics; `OUT/n1`, `OUT/n2`, … hold each node's run.
+On one machine, nodes are emulated: `scripts/e7.sh` starts `schedocr dispatch` and N `schedocr node` processes with one worker each on the local GPU, and for the failure demo kills one node a minute into the trace. On real machines the same two commands run: `schedocr node --name n1 --dispatcher tcp://HOST:5600 --out …` on each GPU machine (with the code, models and dataset at the same paths), `schedocr dispatch TRACE --nodes n1,n2 --bind tcp://0.0.0.0:5600 --out …` on one, the port reachable from the nodes (an SSH tunnel for rented GPUs). `schedocr report OUT` gives the end-to-end metrics; `OUT/n1`, `OUT/n2`, … hold each node's run.
 
 ## 7.4. Evaluation environment
 
@@ -47,7 +47,7 @@ schedocr score results/runs/q100_ref results/runs/q100_b0_8g [--cdm]
 
 `reference` runs PaddleOCR's own `PPStructureV3` on a trace's pages with the catalog's models and text-detection limit, the stages SchedOCR does not schedule switched off, and its own precision (FP32).
 
-The industrial baseline (E6, D-12) replays a trace through the same pipeline as PaddleX serving would, one job at a time, under a VRAM budget; `report` and `score` read its result like a replay:
+The industrial baseline (E5, D-12) replays a trace through the same pipeline as PaddleX serving would, one job at a time, under a VRAM budget; `report` and `score` read its result like a replay:
 
 ```bash
 schedocr paddlex-serving results/traces/mixed_j20_l015.jsonl --out results/runs/e6_paddlex_8g --budget-gib 8

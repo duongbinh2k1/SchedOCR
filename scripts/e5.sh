@@ -1,19 +1,12 @@
 #!/usr/bin/env bash
-# E5 (RQ4, H4): B1, P and P+admission as the offered load grows past capacity, one worker.
-# Usage: scripts/e5.sh capacity [budget-gib]   (P on the mixed mix, from e0; default 4 GiB)
-# Loads: 0.25, 0.5, 1, 1.5 and 2 x capacity (04-experiments §4.4).
+# E5 (H4): P vs the industrial baseline (PaddleX serving behaviour, D-12) at equal budget,
+# one mixed trace at the capacity measured by e0.
+# Usage: scripts/e5.sh capacity [budget-gib]   (P on the mixed mix, from e0; default 8 GiB)
 source "$(dirname "$0")/lib.sh"
-budget=${2:-4}
-for factor in 0.25 0.5 1 1.5 2; do
-  load=$(times "$1" "$factor")
-  traces[$factor]=$(make_trace "e5_mixed_l$(tag "$load")" mixed "$load" 15)
-done
+budget=${2:-8}
+trace=$(make_trace "e5_mixed_l$(tag "$1")" mixed "$1" 16)
 for r in $(seq 1 "$REPEATS"); do
-  for factor in 0.25 0.5 1 1.5 2; do
-    for system in B1 P P+admission; do
-      run e5 "x$(tag "$factor")_$(echo "$system" | tr 'A-Z+' 'a-z_')_${budget}g" "$r" \
-        "${SCHEDOCR[@]}" replay "${traces[$factor]}" --baseline "$system" --budget-gib "$budget"
-    done
-  done
+  run e5 "paddlex_${budget}g" "$r" "${SCHEDOCR[@]}" paddlex-serving "$trace" --budget-gib "$budget"
+  run e5 "p_${budget}g" "$r" "${SCHEDOCR[@]}" replay "$trace" --baseline P --budget-gib "$budget"
 done
 report e5

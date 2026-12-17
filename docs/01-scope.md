@@ -26,9 +26,8 @@ Build a serving system that keeps per-job deadlines under load, within a fixed V
 
 - **RQ1 (single worker).** Within a fixed VRAM budget, how much do deadline ordering, memory-aware batching and budgeted model residency improve the on-time rate and throughput over page-by-page serving? How low can the budget go?
 - **RQ2 (several workers, one GPU).** Can the planner decide which worker runs which model from measured load, and match or beat every hand-made split on every workload mix?
-- **RQ3 (output length).** Does predicting the output length of autoregressive models (formula, table) and batching inputs of similar length shorten batches and improve deadlines?
-- **RQ4 (overload).** When arrivals exceed capacity, does deadline-aware admission keep goodput up where the baselines collapse?
-- **RQ5 (several GPUs, phase 2).** Does routing jobs by node state (resident models, free VRAM, queued deadlines) beat round-robin and least-loaded routing as nodes are added?
+- **RQ3 (overload).** When arrivals exceed capacity, does deadline-aware admission keep goodput up where the baselines collapse?
+- **RQ4 (several GPUs, phase 2).** Does routing jobs by node state (resident models, free VRAM, queued deadlines) beat round-robin and least-loaded routing as nodes are added?
 
 ## 1.4. Contributions
 
@@ -37,11 +36,11 @@ Build a serving system that keeps per-job deadlines under load, within a fixed V
 | C1 | Sans-I/O planner for a multi-model page pipeline: EDF page ordering, memory-aware batch sizing from a calibrated cost model, model residency within a budget | RQ1 |
 | C2 | Per-input OOM recovery: halve the batch, learn a per-input memory floor, fail only jobs that cannot fit an empty worker | RQ1 |
 | C3 | Load-based placement of task kinds on workers sharing one GPU, keeping long-batch kinds apart from the first stages of a page | RQ2 |
-| C4 | Output-length prediction and length-aware batching for autoregressive models | RQ3 |
-| C5 | Deadline-aware admission control and a load sweep up to overload | RQ4 |
-| C6 | (phase 2) State-aware dispatcher across GPU nodes, with a node-failure demo | RQ5 |
-| C7 | Model-agnostic design: task contracts, model adapters, runtimes and workflows as plugins with a contract test suite; a new model needs an adapter and a profile, no planner change | E9 |
-| C8 | Evaluation on OmniDocBench v1.6 against own baselines and an industrial baseline (Triton dynamic batching or PaddleX serving), same models and GPU | E1–E9 |
+| C4 | Output-length prediction and length-aware batching for autoregressive models | built, not evaluated (05-plan §5.4) |
+| C5 | Deadline-aware admission control and a load sweep up to overload | RQ3 |
+| C6 | (phase 2) State-aware dispatcher across GPU nodes, with a node-failure demo | RQ4 |
+| C7 | Model-agnostic design: task contracts, model adapters, runtimes and workflows as plugins with a contract test suite; a new model needs an adapter and a profile, no planner change | contract tests |
+| C8 | Evaluation on OmniDocBench v1.6 against own baselines and an industrial baseline (Triton dynamic batching or PaddleX serving), same models and GPU | E1–E7 |
 
 ## 1.5. Out of scope
 
