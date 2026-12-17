@@ -378,7 +378,7 @@ def paddlex_serving(
     device: int = 0,
     overwrite: Annotated[bool, typer.Option(help="Replace results already in --out.")] = False,
 ) -> None:
-    """Replay a trace through PaddleX-style serving: one pipeline, one job at a time (E5)."""
+    """Replay a trace through PaddleX-style serving: one pipeline, one job at a time (D-12)."""
     from schedocr.bench.paddlex_serving import serve_trace
     from schedocr.bench.trace import read_trace
     from schedocr.config.loader import load_catalog, load_profiles

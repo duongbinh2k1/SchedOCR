@@ -1,4 +1,4 @@
-"""The industrial baseline (E5): PaddleX serving of the PP-StructureV3 pipeline.
+"""The industrial baseline (D-12): PaddleX serving of the PP-StructureV3 pipeline.
 
 PaddleX's serving wraps one pipeline instance and answers one request at a time, first come
 first served; a request is a job, its pages run one after another through the pipeline, which

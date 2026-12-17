@@ -63,7 +63,7 @@ Each entry: context, decision, consequences. Newest last.
 
 ### D-12 · 2026-12-16 · Industrial baseline: PaddleX serving behaviour
 
-- **Context:** E5 needs an industrial serving system with the same models, GPU and budget. Triton with per-model dynamic batching would need PP-StructureV3 rebuilt as a Triton ensemble (layout, then per-region models, then assembly), a project of its own. PaddleX's serving wraps one pipeline instance and answers one request at a time.
+- **Context:** a comparison with an industrial serving system with the same models, GPU and budget. Triton with per-model dynamic batching would need PP-StructureV3 rebuilt as a Triton ensemble (layout, then per-region models, then assembly), a project of its own. PaddleX's serving wraps one pipeline instance and answers one request at a time.
 - **Decision:** the baseline is PaddleX serving behaviour, replayed in process (`bench/paddlex_serving.py`, `schedocr paddlex-serving`): one `PPStructureV3` with the reference's options, the same VRAM budget as a worker (the Paddle allocator limit from `BudgetSplit`), warmed up on one page before the clock starts, jobs first come first served, pages one after another. It writes the same events and Markdown as a replay.
 - **Consequences:** no HTTP or image encoding costs, which favours the baseline. It shows what the pipeline alone does under load; Triton stays possible later if time allows.
 
@@ -82,8 +82,8 @@ Each entry: context, decision, consequences. Newest last.
 ### D-15 · 2026-12-17 · A smaller experiment set
 
 - **Context:** the first plan had nine experiments with three repeats each, several days of GPU time. In E1 the second repeat at 12 GiB matched the first (on-time jobs 7, 7 and 10–11 for B0, B1, P), so repeats added time and little information.
-- **Decision:** one run per configuration by default (`REPEATS=n` where a gap is near noise). Experiments renumbered E0–E7: the output-length experiment (P vs P+length) and the model-swap experiment are dropped; E3 keeps 1×8, 2×4 and 3×4; the load sweep keeps 0.5, 1, 2× capacity; the industrial comparison runs at capacity only; the quality run uses 200 pages; emulated nodes run 1, 2, 3 nodes at 4 GiB each. RQ3 (output length) and H3 are removed and the later ones renumbered.
-- **Consequences:** about a day of GPU time for E2–E7. Output-length batching (C4) stays in the code, built and unit-tested, not evaluated (05-plan §5.4).
+- **Decision:** one run per configuration by default (`REPEATS=n` where a gap is near noise). Experiments renumbered E0–E5: E0 checks and capacity, E1 budget, E2 ablation, E3 workers and placement (1×8, 2×4, 3×4), E4 load (0.5, 1, 2× capacity), E5 emulated nodes (1, 2, 3 nodes at 4 GiB). Dropped: output length (P vs P+length), the model swap, the industrial baseline comparison and the quality run. RQ3 (output length) and the hypotheses on output length and on the industrial baseline are removed; the later ones are renumbered.
+- **Consequences:** under a day of GPU time for E2–E5. Output-length batching (C4) and the PaddleX baseline (D-12) stay in the code, built and tested, not evaluated (05-plan §5.4).
 
 ## Open
 
