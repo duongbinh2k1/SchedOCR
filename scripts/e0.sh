@@ -14,7 +14,7 @@ smoke=$TRACES/e0_smoke.jsonl
 mkdir -p "$TRACES"
 [ -f "$smoke" ] || do_or_print "${SCHEDOCR[@]}" trace "$smoke" --mix mixed --each-page-once \
   --limit 5 --pages-per-s 0.5 --seed 0 >/dev/null
-REPEATS=1 run e0 smoke_${budget}g 1 "${SCHEDOCR[@]}" replay "$smoke" --baseline P \
+run e0 smoke_${budget}g 1 "${SCHEDOCR[@]}" replay "$smoke" --baseline P \
   --budget-gib "$budget"
 
 for mix in mixed formula text; do
@@ -23,4 +23,4 @@ for mix in mixed formula text; do
     --budget-gib "$budget"
 done
 report e0
-echo "capacity per mix = the pages/s column of the capacity_* rows; pass it to e1-e6"
+echo "capacity per mix = the pages/s column of the capacity_* rows; pass it to e1-e5 and e7"

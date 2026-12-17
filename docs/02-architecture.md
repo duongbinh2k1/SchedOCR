@@ -33,7 +33,7 @@
                           └──────────── one GPU ───────────┘
 ```
 
-The node is **centralized**: one planner owns every decision for one GPU. That is the main system (RQ1–RQ4). Several GPUs are handled in phase 2 by a dispatcher above unchanged nodes (§2.6).
+The node is **centralized**: one planner owns every decision for one GPU. That is the main system (RQ1–RQ3). Several GPUs are handled in phase 2 by a dispatcher above unchanged nodes (§2.6).
 
 ## 2.2. Components
 

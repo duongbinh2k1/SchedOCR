@@ -2,8 +2,8 @@
 #
 # Every script has the same shape:
 #   - its traces are made here, from a fixed seed, so a first run and a rerun see the same input;
-#   - each configuration runs REPEATS times (default 3), repeat by repeat, so slow drift of the
-#     machine spreads over all configurations instead of falling on the last ones;
+#   - each configuration runs once; REPEATS=n runs it n times, repeat by repeat, so slow drift
+#     of the machine spreads over all configurations instead of falling on the last ones;
 #   - results go to results/runs/<experiment>/<configuration>_r<k>; a run whose metrics.json
 #     exists is not run again, and a run left half done is cleared and run again, so an
 #     interrupted script can simply be restarted;
@@ -16,7 +16,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 export LD_LIBRARY_PATH=/usr/lib/wsl/lib
 SCHEDOCR=(.venv/bin/python -m schedocr.cli)
-REPEATS=${REPEATS:-3}
+REPEATS=${REPEATS:-1}
 DRY=${DRY:-}
 TRACES=results/traces
 RUNS=results/runs
