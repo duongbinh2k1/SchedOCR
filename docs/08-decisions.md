@@ -94,6 +94,12 @@ Each entry: context, decision, consequences. Newest last.
 - **Decision:** E3 runs the mixed trace at 1.5× capacity, one repeat; the formula trace is dropped, and E0 measures capacity on the mixed mix only. E2 is repeated three times.
 - **Consequences:** about 1.5 h for E3 and 3 h more for E2. The formula-heavy mix stays in `schedocr trace` but is not measured.
 
+### D-17 · 2026-12-17 · Traces offer exactly the load they are named after
+
+- **Context:** Poisson arrivals were drawn at the job rate of the average job size, but job sizes range from 1 to 46 pages, so a trace of 15–40 jobs offered far from the load asked for (all pages / last arrival): the E1 trace 1.0× capacity instead of 0.8×, the E2 trace 1.2×, the E4 traces 0.33, 0.67 and 1.34× instead of 0.5, 1 and 2×, the E3 trace 0.7× instead of 1.5×.
+- **Decision:** the generator scales the drawn arrival times so that a trace offers exactly the requested load (gaps stay exponential; the factor is in the trace header, `time_scale`). E3 (20 jobs) and E4 are rerun on new traces. E1 and E2 keep their traces, since every system in each compares on the same one; their offered load is reported as measured (1.0× and 1.2×).
+- **Consequences:** E3 and E4 runs before this decision are discarded. Loads in E1 and E2 are not round multiples of capacity.
+
 ## Open
 
 - Job intake: in-process replay for single-node experiments; HTTP added with the dispatcher in phase 2.

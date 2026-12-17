@@ -7,7 +7,7 @@
 # several.
 source "$(dirname "$0")/lib.sh"
 load=$(times "$1" 1.5)
-trace=$(make_trace "e3_mixed_l$(tag "$load")" mixed "$load" 13 15)
+trace=$(make_trace "e3_mixed_l$(tag "$load")" mixed "$load" 13)
 cells=("1 8 shared" "2 4 shared" "2 4 fixed" "2 4 auto" "3 4 fixed" "3 4 auto")
 for r in $(seq 1 "$REPEATS"); do
   for cell in "${cells[@]}"; do
