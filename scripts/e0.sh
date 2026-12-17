@@ -23,4 +23,4 @@ for mix in mixed formula text; do
     --budget-gib "$budget"
 done
 report e0
-echo "capacity per mix = the pages/s column of the capacity_* rows; pass it to e1-e5 and e7"
+echo "capacity per mix = the pages/s column of the capacity_* rows; pass it to e1-e5"

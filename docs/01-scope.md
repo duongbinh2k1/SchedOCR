@@ -20,7 +20,7 @@ Serving such a pipeline to many clients on limited GPUs raises problems that a s
 
 ## 1.2. Goal
 
-Build a serving system that keeps per-job deadlines under load, within a fixed VRAM budget, without OOM failures, and measure it correctly against simple and industrial baselines.
+Build a serving system that keeps per-job deadlines under load, within a fixed VRAM budget, without OOM failures, and measure it correctly against simple baselines.
 
 ## 1.3. Research questions
 
@@ -40,7 +40,7 @@ Build a serving system that keeps per-job deadlines under load, within a fixed V
 | C5 | Deadline-aware admission control and a load sweep up to overload | RQ3 |
 | C6 | (phase 2) State-aware dispatcher across GPU nodes, with a node-failure demo | RQ4 |
 | C7 | Model-agnostic design: task contracts, model adapters, runtimes and workflows as plugins with a contract test suite; a new model needs an adapter and a profile, no planner change | contract tests |
-| C8 | Evaluation on OmniDocBench v1.6 against own baselines and an industrial baseline (Triton dynamic batching or PaddleX serving), same models and GPU | E1–E7 |
+| C8 | Evaluation on OmniDocBench v1.6 against own baselines, same models and GPU; an industrial baseline (PaddleX serving) is built but not in the experiment set | E1–E5 |
 
 ## 1.5. Out of scope
 

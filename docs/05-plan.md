@@ -9,9 +9,9 @@ Eight months from mid-December 2026. Months 1–4 deliver a complete thesis on t
 | 1 | Skeleton: package layout, config, event log, worker process with budget enforcement, profiling tool, single-worker planner with FIFO + fixed batches (B0, B1) | B0 parses OmniDocBench pages with reference quality; `check-budget` passes |
 | 2 | EDF, memory-aware batching, lookahead residency, OOM recovery, multi-worker with automatic placement; trace replay and metrics | E1 and E3 run end to end; no failed jobs at 4 GiB |
 | 3 | Admission control; load sweep tooling | E4 runs end to end |
-| 4 | Industrial baseline; all single-node experiments with repeats; quality run; figures | All single-node results final; draft of the thesis chapters on the single node |
+| 4 | All single-node experiments; figures | All single-node results final; draft of the thesis chapters on the single node |
 | 5 | Dispatcher, node state reports, routing policies; several nodes emulated on one machine for development | Routing works end to end on emulated nodes |
-| 6 | Rented GPUs: E7 on real nodes; failure demo | Results on real nodes |
+| 6 | Rented GPUs: E5 on real nodes; failure demo | Results on real nodes |
 | 7 | Writing; remaining fixes | Full thesis draft |
 | 8 | Buffer, review, defense preparation | |
 
@@ -47,17 +47,16 @@ If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything
 - [x] Memory-aware batching: similar mates from a window, activation estimate within the free budget
 - [x] Lookahead residency (next use from queues and learned kind edges)
 - [x] OOM recovery: cap with ceiling, learned activation scale, input floors, one retry at full room
-- [x] Experiment scripts `e0.sh`–`e7.sh` on `lib.sh` (04-experiments §4.7)
+- [x] Experiment scripts `e0.sh`–`e5.sh` on `lib.sh` (04-experiments §4.7)
 - [x] E0, E1 (one run per configuration, a second at 12 GiB; D-15)
 - [x] Multi-worker placement: shared, fixed split, automatic (C3)
 - [x] Admission control: `late` and `horizon` variants (C5)
 - [x] Output-length prediction: hints, model, fitting, length-aware batching (C4)
 - [ ] E2, E3, E4
 - [x] Industrial baseline: PaddleX serving behaviour (C8, D-12)
-- [ ] E5, E6
 - [x] Dispatcher core: node reports, routing rr/ll/state, node down and re-routing (C6)
 - [x] Dispatcher transport (ZeroMQ), node intake, emulated nodes, failure demo script
-- [ ] E7: emulated-node runs on the GPU
+- [ ] E5: emulated-node runs on the GPU
 - [x] Failure handling per 02-architecture §2.5: dead workers restarted (at most 3 times), their kinds covered meanwhile; a crashed batch retried once, alone, then its job fails; stall detection; children exit with their node
 - [x] Measurement: device memory sampled through the run, allocator high-water mark per worker, post-run memory check (`memory.json`; `report` leaves failing runs out), assembly warm-up, commit and command line in `config.json`
 - [x] Dispatcher: node reports decide where a job is (no double assign), endings acknowledged, late re-routed jobs keep their deadline, `dispatch --resume`
@@ -71,5 +70,6 @@ Kept here so that none of it is mistaken for done.
 - Deployment scripts for rented GPUs (emulated nodes on one GPU work).
 - Output-length prediction and length-aware batching (C4) are built and unit-tested but not evaluated: no P vs P+length experiment (D-15).
 - A tool aggregating repeats (04-experiments §4.1); `report` shows runs one by one.
+- The industrial baseline (PaddleX serving, D-12) is built but not run against P; the quality of P's output is checked only through B0 against the reference on 100 pages (D-11), not for P (D-15).
 - A swapped model (another formula model or a second runtime) showing the planner adapts with only an adapter and a profile (C7; D-15).
 - A dispatcher restart is tested on the dispatcher logic and the node link, not end to end with real processes.
