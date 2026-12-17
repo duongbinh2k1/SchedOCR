@@ -275,7 +275,7 @@ def node(
     out: Annotated[Path, typer.Option(help="Result directory of this node.")],
     budget_gib: Annotated[float, typer.Option(help="VRAM budget per worker.")] = 4.0,
     workers: int = 1,
-    baseline: Annotated[str, typer.Option(help="B0, B1, P, P+admission or P+length.")] = "P",
+    baseline: Annotated[str, typer.Option(help="B0, B1, P or P+admission.")] = "P",
     set_: Annotated[
         list[str] | None,
         typer.Option("--set", help="Override one policy switch of the baseline: switch=value."),
@@ -349,79 +349,6 @@ def dispatch(
 
 
 @app.command()
-def reference(
-    trace_file: Annotated[Path, typer.Argument(help="Trace whose pages to run.")],
-    out: Annotated[Path, typer.Option(help="Result directory.")],
-    pages_root: Path = DATASET / "images",
-    catalog: Path = Path("configs/models.yaml"),
-    device: int = 0,
-) -> None:
-    """Run PaddleOCR's own PP-StructureV3 on a trace's pages (the quality reference)."""
-    from schedocr.bench.reference import run_reference
-    from schedocr.bench.trace import read_trace
-    from schedocr.config.loader import load_catalog
-
-    run_reference(
-        read_trace(trace_file), pages_root, load_catalog(catalog), out, device_index=device
-    )
-    typer.echo(f"reference pages in {out / 'pages'}")
-
-
-@app.command("paddlex-serving")
-def paddlex_serving(
-    trace_file: Annotated[Path, typer.Argument(help="Trace to replay.")],
-    out: Annotated[Path, typer.Option(help="Result directory.")],
-    budget_gib: Annotated[float, typer.Option(help="VRAM budget of the pipeline.")] = 8.0,
-    pages_root: Path = DATASET / "images",
-    catalog: Path = Path("configs/models.yaml"),
-    profile: Path = Path("configs/profiles/rtx5060ti_20261216.yaml"),
-    device: int = 0,
-    overwrite: Annotated[bool, typer.Option(help="Replace results already in --out.")] = False,
-) -> None:
-    """Replay a trace through PaddleX-style serving: one pipeline, one job at a time (D-12)."""
-    from schedocr.bench.paddlex_serving import serve_trace
-    from schedocr.bench.trace import read_trace
-    from schedocr.config.loader import load_catalog, load_profiles
-    from schedocr.runtime.budget import BudgetSplit, outside_allocator
-
-    context = load_profiles(profile).context_bytes
-    budget = BudgetSplit(gib_to_bytes(budget_gib), outside_allocator(context))
-    serve_trace(
-        read_trace(trace_file),
-        pages_root,
-        load_catalog(catalog),
-        budget,
-        out,
-        device_index=device,
-        overwrite=overwrite,
-    )
-    typer.echo(f"run in {out}")
-
-
-@app.command()
-def score(
-    runs: Annotated[list[Path], typer.Argument(help="Result directories (with pages/*.md).")],
-    cdm: Annotated[bool, typer.Option(help="Score formulas with CDM (Docker image).")] = False,
-    annotations: Path = DATASET / "OmniDocBench.json",
-    workers: int = 4,
-) -> None:
-    """Score runs with OmniDocBench's official evaluation (``make setup-eval`` first)."""
-    from schedocr.bench.quality import score_run
-
-    header = f"{'run':40} {'pages':>5} {'text ED':>8} {'form ED':>8} {'TEDS':>6} {'RO ED':>7}"
-    rows = []
-    for run in runs:
-        s = score_run(run, annotations, cdm=cdm, workers=workers)
-        cdm_cols = "" if s.formula_cdm is None else f" {s.formula_cdm:6.2f} {s.overall:7.2f}"
-        rows.append(
-            f"{run.name:40} {s.pages:5d} {s.text_edit:8.4f} {s.formula_edit:8.4f} "
-            f"{s.table_teds:6.2f} {s.reading_order_edit:7.4f}{cdm_cols}"
-        )
-    typer.echo(header + (f" {'CDM':>6} {'Overall':>7}" if cdm else ""))
-    typer.echo("\n".join(rows))
-
-
-@app.command()
 def report(
     runs: Annotated[list[Path], typer.Argument(help="Result directories.")],
 ) -> None:
@@ -451,37 +378,6 @@ def report(
         )
     if discarded:
         typer.echo(f"discarded (failed the memory check, see memory.json): {', '.join(discarded)}")
-
-
-@app.command("fit-length")
-def fit_length_cmd(
-    runs: Annotated[list[Path], typer.Argument(help="Result directories with logged inputs.")],
-    model: Annotated[str, typer.Option(help="Model key, e.g. formula/pp-formulanet-plus-l.")],
-    profile: Path = Path("configs/profiles/rtx5060ti_20261216.yaml"),
-    write: Annotated[bool, typer.Option(help="Store the fitted model in the profile.")] = False,
-) -> None:
-    """Fit an output-length model from the inputs runs logged (03-design §3.8)."""
-    from dataclasses import replace
-
-    from schedocr.config.loader import load_profiles, save_profiles
-    from schedocr.core.kinds import ModelKey
-    from schedocr.core.profile import ProfileSet
-    from schedocr.profiling.length import fit_length, logged_items
-
-    fit = fit_length(logged_items(runs, model))
-    typer.echo(
-        f"{model}: {fit.items} inputs, held-out rank correlation {fit.spearman:.3f}, "
-        f"median relative error {fit.median_rel_err:.3f}"
-    )
-    typer.echo(f"  log(tokens) = {fit.model.intercept:.3f} + " + " + ".join(
-        f"{c:.3f} {n}" for n, c in fit.model.coef.items()))  # fmt: skip
-    if write:
-        profiles = load_profiles(profile)
-        key = ModelKey.parse(model)
-        updated = [replace(p, output=fit.model) if p.model == key else p for p in profiles]
-        source = yaml_source(profile) + f"; output length fitted on {len(runs)} runs"
-        save_profiles(ProfileSet(profiles.gpu, profiles.context_bytes, updated), profile, source)
-        typer.echo(f"  written to {profile}")
 
 
 def yaml_source(profile: Path) -> str:

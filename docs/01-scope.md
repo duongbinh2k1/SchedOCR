@@ -36,11 +36,10 @@ Build a serving system that keeps per-job deadlines under load, within a fixed V
 | C1 | Sans-I/O planner for a multi-model page pipeline: EDF page ordering, memory-aware batch sizing from a calibrated cost model, model residency within a budget | RQ1 |
 | C2 | Per-input OOM recovery: halve the batch, learn a per-input memory floor, fail only jobs that cannot fit an empty worker | RQ1 |
 | C3 | Load-based placement of task kinds on workers sharing one GPU, keeping long-batch kinds apart from the first stages of a page | RQ2 |
-| C4 | Output-length prediction and length-aware batching for autoregressive models | built, not evaluated (05-plan §5.4) |
-| C5 | Deadline-aware admission control and a load sweep up to overload | RQ3 |
-| C6 | (phase 2) State-aware dispatcher across GPU nodes, with a node-failure demo | RQ4 |
-| C7 | Model-agnostic design: task contracts, model adapters, runtimes and workflows as plugins with a contract test suite; a new model needs an adapter and a profile, no planner change | contract tests |
-| C8 | Evaluation on OmniDocBench v1.6 against own baselines, same models and GPU; an industrial baseline (PaddleX serving) is built but not in the experiment set | E1–E5 |
+| C4 | Deadline-aware admission control and a load sweep up to overload | RQ3 |
+| C5 | (phase 2) State-aware dispatcher across GPU nodes, with a node-failure demo | RQ4 |
+| C6 | Model-agnostic design: task contracts, model adapters, runtimes and workflows as plugins with a contract test suite; a new model needs an adapter and a profile, no planner change | contract tests |
+| C7 | Evaluation on OmniDocBench v1.6 against own baselines, same models and GPU | E1–E5 |
 
 ## 1.5. Out of scope
 

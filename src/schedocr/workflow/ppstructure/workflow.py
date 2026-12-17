@@ -73,8 +73,7 @@ class PPStructureV3:
                     out.append(_crop(task, TaskKind.TABLE, region.box, new_id, attrs))
                 elif region.label in self._formula_labels:
                     attrs = {"label": region.label}
-                    crop = _crop(task, TaskKind.FORMULA, region.box, new_id, attrs)
-                    out.append(replace(crop, hints=region.hints))
+                    out.append(_crop(task, TaskKind.FORMULA, region.box, new_id, attrs))
             return out
         if task.kind is TaskKind.TEXT_DET:
             assert isinstance(output, TextDetOutput)
@@ -102,19 +101,6 @@ class PPStructureV3:
         if task.kind is TaskKind.TEXT_REC and isinstance(polygon, tuple) and len(polygon) == 4:
             return crop_quad(page, polygon, mask)
         return crop_box(page, task.box, mask)
-
-    def annotate(self, task: Task, output: TaskOutput, page: Image) -> TaskOutput:
-        """Ink hints on formula regions: a formula's output length (and so its batch time)
-        follows its number of symbols."""
-        if not isinstance(output, LayoutOutput):
-            return output
-        from schedocr.workflow.ppstructure.inputs import ink_hints
-
-        regions = tuple(
-            replace(r, hints=ink_hints(page, r.box)) if r.label in self._formula_labels else r
-            for r in output.regions
-        )
-        return replace(output, regions=regions)
 
     def assembler(self) -> Assembler:
         # imported here: PaddleX's assembly code takes seconds to import, and only the

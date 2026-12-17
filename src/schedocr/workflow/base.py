@@ -86,10 +86,6 @@ class Workflow(Protocol):
     def input_image(self, task: Task, page: Image) -> Image:
         """The model input of ``task``, cut from its page image (run in the worker)."""
 
-    def annotate(self, task: Task, output: TaskOutput, page: Image) -> TaskOutput:
-        """``output`` with hints for the planner that need the page image (run in the
-        worker after the model); usually ``output`` itself."""
-
     def assembler(self) -> Assembler:
         """A page assembler (built in the assembly process; may import heavy libraries)."""
 
