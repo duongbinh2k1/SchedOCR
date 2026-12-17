@@ -147,7 +147,7 @@ def trace(
     out: Annotated[Path, typer.Argument(help="Trace file to write (JSONL).")],
     jobs: Annotated[int, typer.Option(help="Jobs (Poisson traces).")] = 30,
     pages_per_s: Annotated[float, typer.Option(help="Offered load, pages per second.")] = 0.25,
-    mix: Annotated[str, typer.Option(help="mixed, text or formula.")] = "mixed",
+    mix: Annotated[str, typer.Option(help="mixed or formula.")] = "mixed",
     each_page_once: Annotated[
         bool, typer.Option(help="Every page of the mix once (quality runs).")
     ] = False,

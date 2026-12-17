@@ -108,7 +108,7 @@ def test_jobs_of_a_silent_node_move_to_a_live_one(tmp_path: Path) -> None:
     silent.setsockopt(zmq.IDENTITY, b"b")
     silent.setsockopt(zmq.LINGER, 0)
     silent.connect(address)
-    silent.send(encode(Report(NodeReport("b", 0, (), (), None, 0.0, 0))))
+    silent.send(encode(Report(NodeReport("b", 0, (), (), None, 0))))
     out = tmp_path / "dispatch"
     try:
         dispatch_trace(trace(4), tmp_path, ["a", "b"], "rr", address.replace("127.0.0.1", "*"),
@@ -137,7 +137,7 @@ def test_the_node_link_ignores_a_job_it_holds_and_resends_endings_until_acked() 
                 got.append(decode(router.recv_multipart()[1]))
             return got
 
-        empty = NodeReport("n0", 0, (), (), None, 0.0, 0)
+        empty = NodeReport("n0", 0, (), (), None, 0)
         link.poll(0, lambda: empty)
         assert isinstance(received()[0], Report)
         late = Assign(job("j1"), -5, {})  # already 5 ns late when routed
@@ -210,7 +210,7 @@ def test_a_resumed_dispatcher_takes_over_without_running_anything_twice(tmp_path
 
 def test_a_node_goes_on_while_the_dispatcher_is_gone() -> None:
     link = DispatcherLink("tcp://127.0.0.1:5614", "n0", {}, report_every_ns=0)  # nobody there
-    empty = NodeReport("n0", 0, (), (), None, 0.0, 0)
+    empty = NodeReport("n0", 0, (), (), None, 0)
     try:
         start = time.monotonic()
         for i in range(200):  # far more messages than the send queue holds

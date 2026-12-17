@@ -355,7 +355,6 @@ def test_the_node_report_shows_jobs_residency_and_speed() -> None:
     before = p.report("n1", 0)
     assert before.node == "n1" and before.page_gpu_ns is None and before.cold_ns > 0
     assert [(j.job, j.pages_left) for j in before.jobs] == [("a", 2)]
-    assert before.queued_ns > 0
     drive(p)
     after = p.report("n1", 1)
     assert after.jobs == () and after.page_gpu_ns is not None
