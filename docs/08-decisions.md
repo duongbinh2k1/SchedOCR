@@ -88,6 +88,12 @@ Each entry: context, decision, consequences. Newest last.
 - **Decision:** one run per configuration by default (`REPEATS=n` where a gap is near noise). Experiments renumbered E0–E5: E0 checks and capacity, E1 budget, E2 ablation, E3 workers and placement (1×8, 2×4, 3×4), E4 load (0.5, 1, 2× capacity), E5 emulated nodes (1, 2, 3 nodes at 4 GiB). Dropped, with their code: output-length prediction and P+length, the model swap, the industrial baseline (PaddleX serving), the quality scorer and reference run (`score`, `reference`, `setup-eval`). RQ3 (output length), its contribution and the hypotheses on output length and on the industrial baseline are removed; the later ones are renumbered. E0 measures capacity on the mixed and formula mixes only.
 - **Consequences:** under a day of GPU time for E2–E5; a smaller code base. The quality of P's output and the comparison with an industrial system are no longer measured (05-plan §5.4). D-11, D-12 and D-13 are superseded.
 
+### D-16 · 2026-12-17 · E3 above one worker's capacity, E2 repeated
+
+- **Context:** at 0.8× one worker's capacity every E3 run ended with the last arrival (about 910 s on the mixed trace, 3570 s on the formula trace) at the same throughput: one worker kept up, so several workers or a placement could not show. On the formula trace, long jobs were never on time in any cell (a formula-heavy page needs more than the 5 s per page its deadline allows). In E2, P at 4 GiB gave 14 and then 10 jobs on time on the same trace, so gaps of a few jobs are within run-to-run noise.
+- **Decision:** E3 runs the mixed trace at 1.5× capacity, one repeat; the formula trace is dropped, and E0 measures capacity on the mixed mix only. E2 is repeated three times.
+- **Consequences:** about 1.5 h for E3 and 3 h more for E2. The formula-heavy mix stays in `schedocr trace` but is not measured.
+
 ## Open
 
 - Job intake: in-process replay for single-node experiments; HTTP added with the dispatcher in phase 2.

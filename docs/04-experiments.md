@@ -32,8 +32,8 @@
 
 - **Data:** OmniDocBench v1.6 (1651 pages, ten document sources), pinned dataset revision.
 - **Traces:** jobs of 1–46 pages drawn from the dataset (70 % short jobs of 1–2 pages, the rest 20–46 pages), open-loop Poisson arrivals at a given offered load in pages per second; fixed seed per trace (`schedocr trace`, `bench/trace.py`).
-- **Mixes:** formula-heavy (≥ 3 displayed formulas per page: 222 pages), mixed (all 1651 pages), classified from OmniDocBench's layout annotations.
-- **Capacity:** pages/s of P with every job queued at once (a burst trace), per mix and budget (E0). Every load below is a multiple of it.
+- **Mix:** every trace draws from all 1651 pages (mixed). A formula-heavy mix (≥ 3 displayed formulas per page: 222 pages) exists in `schedocr trace --mix formula` but no experiment uses it (D-16).
+- **Capacity:** pages/s of P at 4 GiB with every job queued at once (a burst trace), on the mixed mix (E0). Every load below is a multiple of it.
 - **Load sweep:** arrival rate at 0.5, 1 and 2× measured capacity, for H3.
 
 ## 4.5. Metrics
@@ -51,10 +51,10 @@
 
 | ID | Question | Systems | Variable |
 |---|---|---|---|
-| E0 | Precondition | P | Budget check, smoke run, capacity per mix; every load below is chosen from it |
+| E0 | Precondition | P | Budget check, smoke run, capacity; every load below is chosen from it |
 | E1 | RQ1 | B0, B1, P | Budget 12, 8, 6, 4, 3, 2.5 GiB (12 GiB is about the most a 16 GiB card leaves one worker), mixed trace at 0.8× capacity |
 | E2 | RQ1 | P | Ablation at 4 GiB: remove EDF / memory-aware batching / lookahead / OOM recovery one at a time |
-| E3 | RQ2 | P×1; P×n shared, fixed, auto | Mixed and formula-heavy traces at 0.8× one worker's capacity: 8 GiB as 1×8 and 2×4 (shared, fixed, auto); then 12 GiB as 3×4 (fixed, auto), where the fixed split leaves formula on one worker and auto may give it several |
+| E3 | RQ2 | P×1; P×n shared, fixed, auto | Mixed trace at 1.5× one worker's capacity, so one worker cannot keep up: 8 GiB as 1×8 and 2×4 (shared, fixed, auto); then 12 GiB as 3×4 (fixed, auto), where the fixed split leaves formula and table on one worker and auto may give them several |
 | E4 | RQ3 | B1, P, P + admission | Load sweep at 4 GiB: 0.5, 1, 2× capacity |
 | E5 | RQ4 | Dispatch RR, LL, state | 1, 2, 3 nodes and a node killed mid-run. On one GPU the nodes are emulated (separate processes over TCP, one 4 GiB worker each, sharing the GPU), so every node count gets the same load and only routing varies; scaling needs rented GPUs |
 
@@ -62,7 +62,7 @@
 
 One script per experiment, `scripts/e0.sh` … `scripts/e5.sh`, all built on `scripts/lib.sh`:
 
-- run E0 first; it prints the capacity per mix that the others take as arguments (each script's header says which);
+- run E0 first; it prints the capacity that the others take as an argument;
 - traces are made by the script from a fixed seed, so a rerun sees the same input;
 - one run of every configuration; `REPEATS=n` runs each n times, repeat by repeat, so drift spreads over all configurations;
 - results go to `results/runs/<experiment>/<configuration>_r<k>`, the summary to `results/<experiment>.txt`; a finished run is not run again and a half-done one is cleared, so a stopped script is simply restarted;
