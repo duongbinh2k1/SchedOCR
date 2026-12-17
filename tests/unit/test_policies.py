@@ -9,7 +9,14 @@ from schedocr.core.ids import JobId, PageId, TaskId, WorkerId
 from schedocr.core.jobs import Task
 from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ProfileSet
-from schedocr.planner.policies import BasicOom, Edf, Lookahead, MemoryAwareBatch, RecoverOom
+from schedocr.planner.policies import (
+    MAX_INPUT_OOMS,
+    BasicOom,
+    Edf,
+    Lookahead,
+    MemoryAwareBatch,
+    RecoverOom,
+)
 from schedocr.planner.state import WorkerState
 
 L, D, R, F = TaskKind.LAYOUT, TaskKind.TEXT_DET, TaskKind.TEXT_REC, TaskKind.FORMULA
@@ -90,6 +97,13 @@ def test_an_input_failing_alone_gets_a_growing_floor_then_fails() -> None:
     assert oom.floor(t) == 999
     assert oom.input_failed(t, room=1000, empty_room=1000)  # failed twice with all it can get
     assert BasicOom().input_failed(t, room=10, empty_room=1000)
+
+
+def test_an_input_that_keeps_failing_alone_fails_its_job_after_a_bound() -> None:
+    oom = RecoverOom(PROFILES)
+    t = TaskId(8)
+    results = [oom.input_failed(t, room=100, empty_room=1000) for _ in range(MAX_INPUT_OOMS)]
+    assert results == [False] * (MAX_INPUT_OOMS - 1) + [True]
 
 
 def test_a_floored_input_runs_alone_and_only_with_more_room() -> None:

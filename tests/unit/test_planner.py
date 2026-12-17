@@ -179,6 +179,36 @@ def test_an_oom_batch_is_requeued_and_a_single_input_oom_fails_the_job() -> None
     assert 4 in sizes  # the first full text_rec batch, then the cap is 2
 
 
+def test_fixed_batches_make_room_for_an_input_that_failed_alone() -> None:
+    # P with fixed batches (the E2 ablation): text_det runs out of memory while
+    # another model is resident, so the planner must evict for it rather than retry forever
+    switches = {**BASELINES["P"], "batch": "fixed"}
+    policies = make_policies(PROFILES, **switches)
+    p = Planner(PPStructureV3(), PROFILES, USE, [WorkerSpec(W0, 50 + 1000)], policies)
+    p.submit(job("a"), 0)
+    resident: set[ModelKey] = set()
+    ooms = now = 0
+    while not p.idle:
+        now += 10
+        commands = p.step(now)
+        assert commands, "the planner stalled"
+        for cmd in commands:
+            if isinstance(cmd, Load):
+                resident.add(cmd.model)
+            elif isinstance(cmd, Evict):
+                resident.discard(cmd.model)
+            elif cmd.model.kind is TaskKind.TEXT_DET and len(resident) > 1:
+                ooms += 1
+                p.on_result(RunOom(cmd.worker, cmd.model, cmd.tasks), now)
+                continue
+            p.on_result(execute(cmd), now)
+        complete_ready(p, now)
+        assert ooms < 10
+    events = p.take_events()
+    assert [e.fields["job"] for e in events if e.ev is Ev.JOB_DONE] == ["a"]
+    assert ooms > 0 and any(e.ev is Ev.EVICT for e in events)
+
+
 def test_work_of_a_dead_worker_moves_to_another() -> None:
     p = planner(workers=2)
     p.submit(job("a", pages=2), 0)

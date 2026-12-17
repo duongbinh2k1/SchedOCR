@@ -282,13 +282,14 @@ class Planner:
         else:
             window = [t for t in window if t.task_id not in self._crashed]
         tasks = self._policies.batching.select(model, window, room, oom)
-        if not tasks:
-            # the head alone is expected not to fit: make room, else try it anyway (OOM
-            # handling decides what an actual failure means)
+        if not tasks or oom.floor(window[0].task_id) >= room:
+            # the head alone is expected not to fit (by the batching's estimate, or because
+            # it already ran out of memory with this much room, whatever the batching): make
+            # room, else try it alone anyway (OOM handling decides what a failure means)
             victim = self._policies.residency.victim(worker, model, self._next_use)
             if victim is not None:
                 return Evict(worker.worker_id, victim)
-            tasks = window[:1]
+            tasks = tasks[:1] or window[:1]
         self._queues.take(kind, tasks)
         self._room[worker.worker_id] = room
         worker.last_used_ns[model] = now_ns
