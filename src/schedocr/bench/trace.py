@@ -81,23 +81,34 @@ def poisson(
     shape: JobShape = JobShape(),
     meta: Mapping[str, Any] | None = None,
 ) -> Trace:
-    """``jobs`` jobs with Poisson arrivals offering ``pages_per_s`` pages per second on
-    average; pages drawn uniformly (with replacement) from ``pages``."""
+    """``jobs`` jobs with Poisson arrivals offering exactly ``pages_per_s`` pages per second
+    (all pages / the last arrival); pages drawn uniformly (with replacement) from ``pages``.
+
+    Job sizes vary from 1 to 46 pages, so a few dozen jobs drawn at the average rate offer
+    anywhere from about 0.7 to 1.5 times the load asked for. The arrival times are scaled
+    afterwards so that the trace offers the load it is named after; gaps stay exponential."""
     if not pages or jobs < 1 or pages_per_s <= 0:
         raise ValueError("need pages, at least one job and a positive rate")
     rng = random.Random(seed)
     rate_jobs_s = pages_per_s / shape.mean_pages
     t_s = 0.0
-    out = []
-    for i in range(jobs):
+    drawn_jobs = []
+    for _ in range(jobs):
         t_s += rng.expovariate(rate_jobs_s)
         drawn = [rng.choice(pages) for _ in range(shape.draw(rng))]
-        out.append(TraceJob(f"j{i}", round(t_s * NS_PER_S), tuple(map(_page, drawn))))
+        drawn_jobs.append((t_s, drawn))
+    total = sum(len(d) for _, d in drawn_jobs)
+    scale = total / pages_per_s / t_s
+    out = [
+        TraceJob(f"j{i}", round(at_s * scale * NS_PER_S), tuple(map(_page, drawn)))
+        for i, (at_s, drawn) in enumerate(drawn_jobs)
+    ]
     header = {
         "kind": "poisson",
         "jobs": jobs,
         "pages_per_s": pages_per_s,
         "seed": seed,
+        "time_scale": scale,  # applied to the drawn arrivals to offer exactly pages_per_s
         "shape": asdict(shape),
         **(meta or {}),
     }

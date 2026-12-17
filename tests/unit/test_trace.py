@@ -44,7 +44,10 @@ def test_pages_are_classified_into_mixes(tmp_path: Path) -> None:
 def test_a_poisson_trace_offers_the_requested_load() -> None:
     t = poisson(POOL, jobs=2000, pages_per_s=0.5, seed=1)
     span_s = t.jobs[-1].at_ns / NS_PER_S
-    assert t.pages / span_s == pytest.approx(0.5, rel=0.1)
+    assert t.pages / span_s == pytest.approx(0.5, rel=1e-6)
+    for seed in range(5):  # a short trace too, whatever sizes it happens to draw
+        short = poisson(POOL, jobs=15, pages_per_s=0.4, seed=seed)
+        assert short.pages / (short.jobs[-1].at_ns / NS_PER_S) == pytest.approx(0.4, rel=1e-6)
     sizes = [len(j.pages) for j in t.jobs]
     assert sum(s <= 2 for s in sizes) / len(sizes) == pytest.approx(0.7, abs=0.03)
     assert max(sizes) <= 46 and statistics.mean(sizes) == pytest.approx(JobShape().mean_pages, 0.1)

@@ -31,7 +31,7 @@
 ## 4.4. Workloads
 
 - **Data:** OmniDocBench v1.6 (1651 pages, ten document sources), pinned dataset revision.
-- **Traces:** jobs of 1–46 pages drawn from the dataset (70 % short jobs of 1–2 pages, the rest 20–46 pages), open-loop Poisson arrivals at a given offered load in pages per second; fixed seed per trace (`schedocr trace`, `bench/trace.py`).
+- **Traces:** jobs of 1–46 pages drawn from the dataset (70 % short jobs of 1–2 pages, the rest 20–46 pages), open-loop Poisson arrivals at a given offered load in pages per second, the arrival times scaled so that a trace offers exactly that load (all pages / last arrival; D-17); fixed seed per trace (`schedocr trace`, `bench/trace.py`).
 - **Mix:** every trace draws from all 1651 pages (mixed). A formula-heavy mix (≥ 3 displayed formulas per page: 222 pages) exists in `schedocr trace --mix formula` but no experiment uses it (D-16).
 - **Capacity:** pages/s of P at 4 GiB with every job queued at once (a burst trace), on the mixed mix (E0). Every load below is a multiple of it.
 - **Load sweep:** arrival rate at 0.5, 1 and 2× measured capacity, for H3.
@@ -52,8 +52,8 @@
 | ID | Question | Systems | Variable |
 |---|---|---|---|
 | E0 | Precondition | P | Budget check, smoke run, capacity; every load below is chosen from it |
-| E1 | RQ1 | B0, B1, P | Budget 12, 8, 6, 4, 3, 2.5 GiB (12 GiB is about the most a 16 GiB card leaves one worker), mixed trace at 0.8× capacity |
-| E2 | RQ1 | P | Ablation at 4 GiB: remove EDF / memory-aware batching / lookahead / OOM recovery one at a time |
+| E1 | RQ1 | B0, B1, P | Budget 12, 8, 6, 4, 3, 2.5 GiB (12 GiB is about the most a 16 GiB card leaves one worker), mixed trace offering 1.0× capacity (asked for at 0.8×, made before D-17) |
+| E2 | RQ1 | P | Ablation at 4 GiB: remove EDF / memory-aware batching / lookahead / OOM recovery one at a time; mixed trace offering 1.2× capacity (asked for at 0.8×, made before D-17); three repeats |
 | E3 | RQ2 | P×1; P×n shared, fixed, auto | Mixed trace at 1.5× one worker's capacity, so one worker cannot keep up: 8 GiB as 1×8 and 2×4 (shared, fixed, auto); then 12 GiB as 3×4 (fixed, auto), where the fixed split leaves formula and table on one worker and auto may give them several |
 | E4 | RQ3 | B1, P, P + admission | Load sweep at 4 GiB: 0.5, 1, 2× capacity |
 | E5 | RQ4 | Dispatch RR, LL, state | 1, 2, 3 nodes and a node killed mid-run. On one GPU the nodes are emulated (separate processes over TCP, one 4 GiB worker each, sharing the GPU), so every node count gets the same load and only routing varies; scaling needs rented GPUs |
