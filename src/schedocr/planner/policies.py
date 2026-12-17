@@ -119,6 +119,7 @@ class BasicOom:
 
 
 FLOOR_GROWTH = 1.25
+MAX_INPUT_OOMS = 8  # an input that ran out of memory alone this often fails its job anyway
 SCALE_MARGIN = 1.1  # a batch that failed with room r is next estimated at 1.1 x r
 
 
@@ -131,7 +132,8 @@ class RecoverOom:
     memory floor (the room it failed with, grown x1.25 on repeat, capped below an empty
     worker's room) and is retried. An OOM with all the room
     the worker can give may be transient (the worker frees its cache after an OOM): the
-    input is retried once more at that room, and its job fails on a second such OOM."""
+    input is retried once more at that room, and its job fails on a second such OOM, or
+    after MAX_INPUT_OOMS failures alone in any case."""
 
     profiles: ProfileSet
     caps: dict[ModelKey, int] = field(default_factory=dict)
@@ -139,6 +141,7 @@ class RecoverOom:
     scales: dict[ModelKey, float] = field(default_factory=dict)
     floors: dict[TaskId, int] = field(default_factory=dict)
     failed_full: set[TaskId] = field(default_factory=set)
+    failures: dict[TaskId, int] = field(default_factory=dict)
 
     def cap(self, model: ModelKey) -> int | None:
         return self.caps.get(model)
@@ -166,6 +169,9 @@ class RecoverOom:
             self.scales[model] = max(self.scale(model), SCALE_MARGIN * room / estimate)
 
     def input_failed(self, task: TaskId, room: int, empty_room: int) -> bool:
+        self.failures[task] = self.failures.get(task, 0) + 1
+        if self.failures[task] >= MAX_INPUT_OOMS:
+            return True
         if room >= empty_room:
             if task in self.failed_full:
                 return True
