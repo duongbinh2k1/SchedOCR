@@ -4,7 +4,7 @@ Each entry: context, decision, consequences. Newest last.
 
 ### D-01 · 2026-12-15 · Scope
 
-- **Decision:** one planner whose baselines are switch combinations, no simulator (every number from real runs), no model tiers. Single-node core (C1, C2), several workers on one GPU with automatic placement (C3), output-length-aware batching (C4), admission control with load sweep (C5), evaluation with an industrial baseline (C8); phase 2 state-aware dispatcher across rented GPUs (C6); model-agnostic design (C7, D-09).
+- **Decision:** one planner whose baselines are switch combinations, no simulator (every number from real runs), no model tiers. Single-node core (C1, C2), several workers on one GPU with automatic placement (C3), admission control with load sweep (C4), evaluation against own baselines (C7); phase 2 state-aware dispatcher across rented GPUs (C5); model-agnostic design (C6, D-09). Output-length batching and an industrial baseline were in this scope until D-15.
 - **Consequences:** see `01-scope.md`; anything else needs a new entry first.
 
 ### D-02 · 2026-12-15 · Centralized node, dispatcher above for several GPUs
@@ -41,7 +41,7 @@ Each entry: context, decision, consequences. Newest last.
 ### D-08 · 2026-12-15 · Batch mates with similar input sizes
 
 - **Context:** padding to the largest input in a batch wastes memory and time, notably for text lines of very different widths.
-- **Decision:** choose batch mates of similar padded size (§3.5); C4 extends the same idea to output length.
+- **Decision:** choose batch mates of similar padded size (§3.5).
 
 ### D-09 · 2026-12-15 · Models, runtimes and pipelines as plugins
 
@@ -60,18 +60,21 @@ Each entry: context, decision, consequences. Newest last.
 - **Context:** the systems compared must parse as well as PaddleOCR's own pipeline; OmniDocBench's scorer pins old libraries, and its formula metric (CDM) needs a TeX installation.
 - **Decision:** OmniDocBench v1.6 scored with the official evaluation at commit `3b9b0bb6c778fff2a28c9123e2616443f1888296`, out of process: `.venv-eval` without CDM, the official Docker image with the pinned source mounted over it for CDM (`bench/quality.py`). The reference is `PPStructureV3` with the catalog's models and text-detection limit, the stages SchedOCR does not schedule switched off (`bench/reference.py`). A system matches the reference when Overall is within 1 point and no headline metric is clearly worse.
 - **Consequences:** first check, 100 random pages (`schedocr trace --each-page-once --limit 100 --seed 0`): reference Overall 77.93 (text ED 0.0848, CDM 96.85, TEDS 45.42), B0 at 8 GiB 78.14 (0.0840, 96.85, 45.97); reading-order ED 0.2577 vs 0.2569. The venv and Docker runtimes give identical non-CDM scores. Getting there needed the reference's exact inputs (formula painting, truncated crops).
+- **Superseded** by D-15: removed.
 
 ### D-12 · 2026-12-16 · Industrial baseline: PaddleX serving behaviour
 
 - **Context:** a comparison with an industrial serving system with the same models, GPU and budget. Triton with per-model dynamic batching would need PP-StructureV3 rebuilt as a Triton ensemble (layout, then per-region models, then assembly), a project of its own. PaddleX's serving wraps one pipeline instance and answers one request at a time.
 - **Decision:** the baseline is PaddleX serving behaviour, replayed in process (`bench/paddlex_serving.py`, `schedocr paddlex-serving`): one `PPStructureV3` with the reference's options, the same VRAM budget as a worker (the Paddle allocator limit from `BudgetSplit`), warmed up on one page before the clock starts, jobs first come first served, pages one after another. It writes the same events and Markdown as a replay.
 - **Consequences:** no HTTP or image encoding costs, which favours the baseline. It shows what the pipeline alone does under load; Triton stays possible later if time allows.
+- **Superseded** by D-15: removed.
 
 ### D-13 · 2026-12-16 · Output-length model: log-linear on ink hints
 
 - **Context:** §3.8 planned gradient-boosted quantile trees on region features.
 - **Decision:** log-linear least squares on log width, log height and `log1p` of hints computed in the worker (connected ink components, inked share), fitted from logged runs (`schedocr fit-length`) and stored in the profile.
 - **Consequences:** offline on 2066 OmniDocBench formulas (LaTeX length as the target), held-out rank correlation 0.90 against 0.79 for area alone; in P's batch window, the sum of the longest output per batch drops from 43753 (closest area) to 37442 (oracle 31381, FIFO 57068). Trees stay an option if real runs show a gap.
+- **Superseded** by D-15: removed.
 
 ### D-14 · 2026-12-16 · Headroom for memory that grows outside the allocator
 
@@ -82,8 +85,8 @@ Each entry: context, decision, consequences. Newest last.
 ### D-15 · 2026-12-17 · A smaller experiment set
 
 - **Context:** the first plan had nine experiments with three repeats each, several days of GPU time. In E1 the second repeat at 12 GiB matched the first (on-time jobs 7, 7 and 10–11 for B0, B1, P), so repeats added time and little information.
-- **Decision:** one run per configuration by default (`REPEATS=n` where a gap is near noise). Experiments renumbered E0–E5: E0 checks and capacity, E1 budget, E2 ablation, E3 workers and placement (1×8, 2×4, 3×4), E4 load (0.5, 1, 2× capacity), E5 emulated nodes (1, 2, 3 nodes at 4 GiB). Dropped: output length (P vs P+length), the model swap, the industrial baseline comparison and the quality run. RQ3 (output length) and the hypotheses on output length and on the industrial baseline are removed; the later ones are renumbered.
-- **Consequences:** under a day of GPU time for E2–E5. Output-length batching (C4) and the PaddleX baseline (D-12) stay in the code, built and tested, not evaluated (05-plan §5.4).
+- **Decision:** one run per configuration by default (`REPEATS=n` where a gap is near noise). Experiments renumbered E0–E5: E0 checks and capacity, E1 budget, E2 ablation, E3 workers and placement (1×8, 2×4, 3×4), E4 load (0.5, 1, 2× capacity), E5 emulated nodes (1, 2, 3 nodes at 4 GiB). Dropped, with their code: output-length prediction and P+length, the model swap, the industrial baseline (PaddleX serving), the quality scorer and reference run (`score`, `reference`, `setup-eval`). RQ3 (output length), its contribution and the hypotheses on output length and on the industrial baseline are removed; the later ones are renumbered. E0 measures capacity on the mixed and formula mixes only.
+- **Consequences:** under a day of GPU time for E2–E5; a smaller code base. The quality of P's output and the comparison with an industrial system are no longer measured (05-plan §5.4). D-11, D-12 and D-13 are superseded.
 
 ## Open
 

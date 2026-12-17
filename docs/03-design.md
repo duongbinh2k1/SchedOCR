@@ -30,7 +30,7 @@ class Planner:
 - Per page: tasks outstanding by kind, results gathered so far.
 - Per kind: ready queue.
 - Per worker: budget, resident models, running command, kinds it may run (placement). Resident memory is counted with the **profiled** weights: the weights a worker reports right after a load are logged only, since device readings lag on WSL2.
-- Learned: fan-out per (parent kind, child kind); per-input memory floors after OOM; per-kind batch-time and per-task-time averages; output-length model (§3.8).
+- Learned: fan-out per (parent kind, child kind); per-input memory floors after OOM; per-kind batch-time and per-task-time averages.
 
 ## 3.3. Cost model
 
@@ -80,24 +80,13 @@ Memory comes from NVML (Paddle's counters miss predictor memory); readings settl
 - An OOM with all the room the worker can give (an empty worker's room) may be transient, since the worker frees its allocator cache after an OOM: the input is retried once more; a second such OOM fails its job, with the reason in the event log. The run continues.
 - All pages of a job are registered before any of its tasks are queued, so failing a job mid-submit cannot orphan pages.
 
-## 3.8. Output-length prediction **[new]** (C4)
+## 3.8. Output-length prediction (removed)
 
-- Target: the number of output tokens of a task of an autoregressive kind (formula, table with the default adapters).
-- Features available before running: region width, height, aspect ratio, layout class and score, page source type; optionally cheap image statistics (ink density).
-- Model: start with a quantile regressor (e.g. gradient-boosted trees) trained offline on OmniDocBench regions with tokens from real runs; update online per run is optional.
-- Use 1 – batching: group tasks whose predicted lengths are close, so one long formula does not hold seven short ones.
-- Use 2 – cost: feed predicted `max_out` into the run-time estimate for ordering, admission and long-batch detection.
-- Evaluate: prediction error; batch-time spread; formula p95 batch time; on-time rate vs. the same system without prediction.
-- Implementation:
-  - Features: log width, log height and `log1p` of each hint. Hints are cheap facts computed in the worker after layout: `Workflow.annotate` adds them to regions (`Region.hints`), and the workflow copies them to the child task (`Task.hints`). For PP-StructureV3 formulas, the hints are connected ink components (≥ 3 px, Otsu threshold) and the inked share.
-  - Model (`OutputModel` in the profile, key `output`): log-linear least squares. It is simpler than trees and was enough in an offline check on OmniDocBench formulas (2066 regions, LaTeX length as the target): held-out rank correlation 0.90 with ink components, 0.79 with area alone.
-  - Data: every `batch_done` of an autoregressive model lists its inputs as `[width, height, hints, output_tokens]`. `schedocr fit-length RUN... --model M [--write]` fits the model and stores it in the profile.
-  - Use 1 (`batch=length`, baseline `P+length`): `MemoryAwareBatch` picks mates by closest log predicted length instead of closest resized area. Same offline check, with P's window of 32 and batches of 8 (sum of the longest output per batch, lower is better): FIFO 57068, area 43753, predicted length 37442, oracle 31381.
-  - Use 2 (cost) is not wired yet.
+Dropped with its experiment (D-15). Batch run time still grows with the longest output (`run.per_out_ns`, fitted from measured `max_out`); the planner does not predict it.
 
-## 3.9. Admission control **[new]** (C5)
+## 3.9. Admission control **[new]** (C4)
 
-- On arrival, estimate the job's finish time from queued GPU work ahead of its deadline (cost model + predicted outputs) and the node's measured throughput.
+- On arrival, estimate the job's finish time from queued GPU work ahead of its deadline (cost model) and the node's measured throughput.
 - If it cannot finish on time and the node is overloaded, reject it immediately (fast failure) rather than accept it and make other jobs late. Variants to compare: no admission; reject when predicted late; reject only when the queue exceeds a GPU-time horizon.
 - Rejected jobs count against the on-time rate in every report; the gain must appear as goodput, not as a smaller denominator.
 - Implementation (`planner/admission.py`, switch `admission={off,late,horizon}`): work is estimated from the measured GPU time per finished page (moving average; a task's share of its batch's time); before a page has finished, every job is admitted. `late` predicts finish = now + (pages left of admitted jobs due no later + the job's pages) × page time / live workers and rejects when that is after the deadline and there is work ahead (a job late on an idle node is admitted). `horizon` rejects while queued GPU time per worker exceeds 120 s. `submit` returns whether the job was admitted; a rejection is a `job_rejected` event with the reason and the predicted finish. Output-length prediction (§3.8) will refine the page time.
@@ -155,7 +144,7 @@ class ModelAdapter(Protocol):          # built as factory(options) from the cata
 ```
 
 - The planner sees only the model's profile; it never sees the adapter. The profiling tool copies the adapter's `spec` into the profile, so the planner gets the spec from there.
-- `spec.autoregressive` replaces any guess from profile coefficients for long-batch detection (§3.10) and marks the kinds that get output-length prediction (§3.8).
+- `spec.autoregressive` replaces any guess from profile coefficients for long-batch detection (§3.10).
 
 **Runtime** (one per worker process):
 
@@ -231,7 +220,7 @@ PP-StructureV3's assembler (`workflow/ppstructure/assemble.py`) reuses PaddleX 3
 - Run options (budget, workers, policy switches, trace) on the CLI; every run writes its full resolved config next to its event log.
 - Policy switches instead of separate policies: `order={fifo,edf}`, `batch={fixed,memory}`, `residency={all,lru,lookahead}`, `oom={basic,recover}`, `admission={off,late,horizon}`, `placement={shared,fixed,auto}`, with `batch=length` for length-aware batching. Baselines are named combinations (`BASELINES`: B0, B1, P, P+admission, P+length; §4.3 of 04-experiments); `replay --set switch=value` overrides one switch.
 
-## 3.15. Dispatcher (phase 2, C6)
+## 3.15. Dispatcher (phase 2, C5)
 
 - Sans-I/O like the planner (`dispatch/`): reports and job ends in, routes out; it imports only `core`.
 - **Node report** (`core/report.py`, `Planner.report`): per worker its kinds, resident models and free budget; admitted unfinished jobs with deadline and pages left; measured GPU time per page; queued GPU time (with learned fan-out); `cold_ns`, the load time of head-kind models that no worker holds.

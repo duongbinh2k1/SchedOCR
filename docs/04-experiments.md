@@ -24,7 +24,7 @@
 | B0 | All models loaded up front and never evicted; tasks in arrival order (FIFO), fixed batches (a batch may span pages). Meant for budgets that hold every model: a model that does not fit beside the others fails the jobs that need it |
 | B1 | LRU residency on demand, FIFO, fixed batches |
 | P | Full planner, one worker (EDF, memory-aware, lookahead, OOM recovery) |
-| P + admission | P with admission control (C5) |
+| P + admission | P with admission control (C4) |
 | P×2 shared / fixed / auto | Two workers; every kind on both / formula vs. the rest / automatic placement |
 | Dispatch RR / LL / state | Phase 2 routing: round-robin / least-loaded / state-aware |
 
@@ -32,7 +32,7 @@
 
 - **Data:** OmniDocBench v1.6 (1651 pages, nine document sources), pinned dataset revision.
 - **Traces:** jobs of 1–46 pages drawn from the dataset (70 % short jobs of 1–2 pages, the rest 20–46 pages), open-loop Poisson arrivals at a given offered load in pages per second; fixed seed per trace (`schedocr trace`, `bench/trace.py`).
-- **Mixes:** text-only (pages without formulas or tables: 908 pages), formula-heavy (≥ 3 displayed formulas per page: 222 pages), mixed (all 1651 pages), classified from OmniDocBench's layout annotations.
+- **Mixes:** formula-heavy (≥ 3 displayed formulas per page: 222 pages), mixed (all 1651 pages), classified from OmniDocBench's layout annotations.
 - **Capacity:** pages/s of P with every job queued at once (a burst trace), per mix and budget (E0). Every load below is a multiple of it.
 - **Load sweep:** arrival rate at 0.5, 1 and 2× measured capacity, for H3.
 

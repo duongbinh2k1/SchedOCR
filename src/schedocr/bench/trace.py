@@ -110,8 +110,7 @@ def each_page_once(
     seed: int,
     meta: Mapping[str, Any] | None = None,
 ) -> Trace:
-    """Every page once, as a one-page job, in random order with Poisson arrivals (quality
-    runs: every page is scored)."""
+    """Every page once, as a one-page job, in random order with Poisson arrivals (smoke runs)."""
     rng = random.Random(seed)
     order = list(pages)
     rng.shuffle(order)

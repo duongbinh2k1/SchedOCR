@@ -2,7 +2,7 @@
 
 An adapter for kind K takes :class:`TaskInput` items and returns K's output type. Outputs
 carry ``output_tokens``: the decoding steps an autoregressive model spent on the output
-(0 for other models), from which the planner learns run time and output-length prediction.
+(0 for other models), from which run time is fitted.
 """
 
 from __future__ import annotations
@@ -33,9 +33,6 @@ class Region:
     label: str  # layout class, e.g. "text", "table", "formula", "title"
     score: float
     order: int | None = None  # reading order, if the model gives one
-    # facts about the region for the planner, added by the workflow in the worker (e.g.
-    # ink components of a formula: its output length depends on them)
-    hints: tuple[tuple[str, float], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

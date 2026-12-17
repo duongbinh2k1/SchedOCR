@@ -55,7 +55,7 @@ class AdapterSpec:
     max_batch: int
     resize: InputResize = InputResize()
     # run time grows with the generated output (formula, table decoders): such a kind is
-    # treated as long-batch before it is measured, and gets output-length prediction
+    # treated as long-batch before it is measured
     autoregressive: bool = False
 
     def __post_init__(self) -> None:

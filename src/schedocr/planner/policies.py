@@ -217,12 +217,9 @@ WINDOW_BATCHES = 4  # memory-aware batching chooses mates among this many batche
 @dataclass(frozen=True, slots=True)
 class MemoryAwareBatch:
     """§3.5: mates of similar size to the head, from a window at the front of the queue (so
-    the order is barely bent), as many as fit the free memory by the cost model. With
-    ``by_length`` (§3.8), mates of a model with an output-length model are those of similar
-    predicted output length instead: a decoder's batch lasts as long as its longest output."""
+    the order is barely bent), as many as fit the free memory by the cost model."""
 
     profiles: ProfileSet
-    by_length: bool = False
 
     def window(self, model: ModelKey, cap: int | None) -> int:
         return WINDOW_BATCHES * _limit(self.profiles[model], cap)
@@ -239,11 +236,7 @@ class MemoryAwareBatch:
             floors = [oom.floor(t.task_id) for t in batch]
             return max(estimate, max(floors) + 1) if any(floors) else estimate
 
-        output = profile.output if self.by_length else None
-
         def likeness(t: Task) -> float:
-            if output is not None:
-                return math.log(output.predict(t.width, t.height, t.hints))
             w, h = resize.resized(t.width, t.height)
             return float(w * h)
 
@@ -340,7 +333,6 @@ ORDERINGS: dict[str, Callable[[ProfileSet], Ordering]] = {
 BATCHINGS: dict[str, Callable[[ProfileSet], Batching]] = {
     "fixed": FixedBatch,
     "memory": MemoryAwareBatch,
-    "length": lambda p: MemoryAwareBatch(p, by_length=True),
 }
 RESIDENCIES: dict[str, Callable[[ProfileSet], Residency]] = {
     "all": lambda _: AllResident(),
@@ -374,7 +366,6 @@ BASELINES: dict[str, dict[str, str]] = {
     "B1": _SIMPLE,
     "P": _FULL,
     "P+admission": {**_FULL, "admission": "late"},
-    "P+length": {**_FULL, "batch": "length"},
 }
 
 
