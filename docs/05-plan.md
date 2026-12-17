@@ -48,7 +48,8 @@ If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything
 - [x] Lookahead residency (next use from queues and learned kind edges)
 - [x] OOM recovery: cap with ceiling, learned activation scale, input floors, one retry at full room
 - [x] Experiment scripts `e0.sh`–`e5.sh` on `lib.sh` (04-experiments §4.7)
-- [x] E0, E1 (one run per configuration, a second at 12 GiB; D-15)
+- [x] E0
+- [ ] E1 (rerun on an exact-load trace, D-17)
 - [x] Multi-worker placement: shared, fixed split, automatic (C3)
 - [x] Admission control: `late` and `horizon` variants (C4)
 - [ ] E2 (three repeats, D-16), E3, E4

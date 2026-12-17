@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # E1 (RQ1, H1): B0, B1 and P on one worker as the budget shrinks, mixed trace.
 # Usage: scripts/e1.sh capacity   (capacity: pages/s of P on the mixed mix at 4 GiB, from e0)
-# Load: asked for at 0.8 x capacity; the trace was made before traces were scaled to the exact
-# load (D-17) and offers 1.0 x capacity.
+# Load: 0.8 x capacity, so P can keep up at 4 GiB and the budget is what makes the difference.
 # Budgets: 12 GiB is about the most a 16 GiB card leaves one worker (desktop + headroom).
 source "$(dirname "$0")/lib.sh"
 load=$(times "$1" 0.8)
