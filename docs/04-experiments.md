@@ -25,12 +25,12 @@
 | B1 | LRU residency on demand, FIFO, fixed batches |
 | P | Full planner, one worker (EDF, memory-aware, lookahead, OOM recovery) |
 | P + admission | P with admission control (C4) |
-| P×2 shared / fixed / auto | Two workers; every kind on both / formula vs. the rest / automatic placement |
+| P×n shared / fixed / auto | n workers; every kind on all / the autoregressive kinds (formula, table) on one worker, the rest on the others / automatic placement |
 | Dispatch RR / LL / state | Phase 2 routing: round-robin / least-loaded / state-aware |
 
 ## 4.4. Workloads
 
-- **Data:** OmniDocBench v1.6 (1651 pages, nine document sources), pinned dataset revision.
+- **Data:** OmniDocBench v1.6 (1651 pages, ten document sources), pinned dataset revision.
 - **Traces:** jobs of 1–46 pages drawn from the dataset (70 % short jobs of 1–2 pages, the rest 20–46 pages), open-loop Poisson arrivals at a given offered load in pages per second; fixed seed per trace (`schedocr trace`, `bench/trace.py`).
 - **Mixes:** formula-heavy (≥ 3 displayed formulas per page: 222 pages), mixed (all 1651 pages), classified from OmniDocBench's layout annotations.
 - **Capacity:** pages/s of P with every job queued at once (a burst trace), per mix and budget (E0). Every load below is a multiple of it.
@@ -45,7 +45,7 @@
 | Throughput | Pages/s finished |
 | Latency | Page p50/p95/p99; short-job (≤ 2 pages) p95; long-job seconds per page |
 | Memory | Device peak sampled every 20 ms through the run vs. workers × budget, allocator high-water mark per worker (`memory.json`); OOM count; failed jobs |
-| Model churn | Loads and evictions per run; placement changes |
+| Model churn | Loads and evictions per run |
 
 ## 4.6. Experiment list
 

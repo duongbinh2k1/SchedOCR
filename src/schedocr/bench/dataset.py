@@ -10,7 +10,6 @@ from pathlib import Path
 
 ANNOTATIONS = "OmniDocBench.json"
 FORMULA_CATEGORY = "equation_isolated"
-TABLE_CATEGORY = "table"
 FORMULA_HEAVY_MIN = 3
 
 
@@ -26,9 +25,7 @@ class DatasetPage:
     image: str  # relative to the dataset's images directory
     width: int
     height: int
-    source: str  # the document type (book, newspaper, ...)
     formulas: int
-    tables: int
 
     def in_mix(self, mix: Mix) -> bool:
         match mix:
@@ -51,9 +48,7 @@ def load_pages(root: Path) -> list[DatasetPage]:
                 image=info["image_path"],
                 width=int(info["width"]),
                 height=int(info["height"]),
-                source=info["page_attribute"]["data_source"],
                 formulas=categories.count(FORMULA_CATEGORY),
-                tables=categories.count(TABLE_CATEGORY),
             )
         )
     return pages

@@ -12,9 +12,6 @@ from dataclasses import dataclass
 class WorkerReport:
     worker: str
     alive: bool
-    kinds: tuple[str, ...]  # kinds it runs (placement)
-    resident: tuple[str, ...]  # model keys loaded
-    free_bytes: int  # budget left after the context and resident weights
 
 
 @dataclass(frozen=True, slots=True)

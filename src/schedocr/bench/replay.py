@@ -104,7 +104,7 @@ def run_node(
         "outside_allocator_bytes": overhead,
     }
     (cfg.out / "config.json").write_text(json.dumps(resolved, indent=2), encoding="utf-8")
-    # the profile as it was: calibrated profiles are edited in place later (04-experiments §4.1)
+    # the profile as it was, so a run stays readable if the profile is re-measured
     shutil.copyfile(cfg.profile, cfg.out / PROFILE_COPY)
 
     budget = BudgetSplit(cfg.budget_bytes, overhead)

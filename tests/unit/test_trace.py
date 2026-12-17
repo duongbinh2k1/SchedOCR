@@ -16,10 +16,7 @@ from schedocr.bench.trace import (
 )
 from schedocr.core.units import NS_PER_S
 
-POOL = [
-    DatasetPage(f"p{i}.png", 100 + i, 200, "book", formulas=i % 4, tables=i % 3 == 0)
-    for i in range(12)
-]
+POOL = [DatasetPage(f"p{i}.png", 100 + i, 200, formulas=i % 4) for i in range(12)]
 
 
 def test_pages_are_classified_into_mixes(tmp_path: Path) -> None:
@@ -41,7 +38,7 @@ def test_pages_are_classified_into_mixes(tmp_path: Path) -> None:
     pages = load_pages(tmp_path)
     assert [p.image for p in select(pages, Mix.FORMULA)] == ["formulas.png"]
     assert len(select(pages, Mix.MIXED)) == 3
-    assert (pages[2].formulas, pages[2].tables) == (1, 1)
+    assert pages[2].formulas == 1
 
 
 def test_a_poisson_trace_offers_the_requested_load() -> None:

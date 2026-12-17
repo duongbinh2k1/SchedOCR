@@ -46,7 +46,7 @@ The node is **centralized**: one planner owns every decision for one GPU. That i
 | Worker transport | node ↔ workers | ZeroMQ request/reply per worker; images are sent once per page and referenced by id afterwards |
 | GPU worker | one process per budget | Hosts one runtime and the model adapters; loads, evicts and runs models; one command at a time; reports run time, peak memory, output tokens and OOM per batch |
 | Assembly pool | CPU processes | Assembles a page whose tasks are done into Markdown and blocks (the workflow's assembler), off the GPU loop; may ask the planner for more tasks on the page |
-| Bench | separate CLI | Trace generation, replay, metric extraction from the event log, OmniDocBench scoring |
+| Bench | separate CLI | Trace generation, replay, the post-run memory check, metric extraction from the event log, the trace-driven dispatcher run |
 
 ## 2.3. Page workflow
 
@@ -60,7 +60,7 @@ page ─┬─► layout ──► regions ─┬─► table crops ──► ta
 
 ## 2.4. VRAM budgets
 
-- The node has a total budget `B` (the experiment variable); with `N` workers each gets `B/N`.
+- Each worker has its own budget (the experiment variable; `--budget-gib` is per worker), so `N` workers use `N` × budget.
 - A worker's budget = CUDA context and other memory outside the allocator (measured idle, ~200–230 MiB, plus 64 MiB for its growth while running, D-14) + Paddle allocator limit (`FLAGS_gpu_memory_limit_mb`). Paddle raises `MemoryError` at the limit; the model keeps working afterwards.
 - The planner keeps its own account of each worker's memory: resident weights + the activation estimate of the running batch, from the cost model. It never issues a command its estimate says will not fit.
 - `FLAGS_gpu_allocator_retry_time=1`: by default Paddle waits 10 s for memory to be freed after a failed allocation, which stalls the GPU on every OOM.
@@ -86,8 +86,8 @@ page ─┬─► layout ──► regions ─┬─► table crops ──► ta
         └────────┘ └────────┘ └────────┘
 ```
 
-- **Node state report** (every ~1 s): kinds, resident models and free budget per worker; admitted jobs with deadline and pages left; measured GPU time per page; load time of the first models if none is resident.
-- **Routing:** a job goes to the node expected to finish it earliest given that state: e.g. a formula-heavy job to a node with formula resident and spare formula capacity; an urgent job to the node with the least queued work ahead of its deadline. Baselines: round-robin, least-loaded (queued pages).
+- **Node state report** (every ~1 s): live workers; admitted jobs with deadline and pages left; measured GPU time per page; load time of the first models if none is resident.
+- **Routing:** a job goes to the node expected to finish it earliest given that state: load time if cold, plus the pages due before it and its own pages at the node's measured page time, per live worker. It does not look at a job's content. Baselines: round-robin, least-loaded (pages left).
 - **Failure demo:** a node that misses heartbeats is marked dead; its unfinished jobs are re-routed (a page is idempotent: re-running it is safe). The dispatcher is a single instance; a restarted dispatcher (`schedocr dispatch --resume`) rebuilds state from its own event log (jobs ended) and node reports (jobs held); nodes resend endings until acknowledged. No consensus or replicated dispatcher.
 - **Deployment:** rented GPU machines (Linux, not WSL2). Kubernetes only if it costs little: one pod per node, the GPU per pod from the device plugin; the per-worker budget still comes from the allocator limit, since Kubernetes cannot limit VRAM on a shared consumer GPU.
 
@@ -110,8 +110,11 @@ src/schedocr/
   runtime/     Runtime protocol, runtime registry, Paddle runtime, budget check
   worker/      GPU worker process: command loop over a runtime and adapters
   node/        node loop, ZeroMQ transport, intake, render and assembly pools, stall detection
+  dispatch/    phase 2 dispatcher: node state, routing, re-routing        (pure)
+  cluster/     dispatcher ↔ node messages and the ZeroMQ link
   profiling/   profiling tool: sweeps → profile YAML
-  bench/       traces, replay, metrics from event logs, OmniDocBench scoring
+  bench/       traces, replay, memory check, metrics from event logs, dispatcher run
+  lifecycle.py child processes exit when their parent is gone
   eventlog.py  JSONL event log writer and reader (event names live in core)
   plugins.py   the built-in plugin modules, imported once by entry points
   cli.py       command-line entry points

@@ -17,7 +17,7 @@ class Planner:
     def take_events(self) -> list[Event]                        # for the event log
 ```
 
-- Inputs are events with explicit timestamps; the planner never reads a clock, so a run can be replayed from its event log in tests.
+- Inputs are events with explicit timestamps; the planner never reads a clock, so tests drive it with a fake clock.
 - Policies are strategies composed per run (`planner/policies.py`): `Ordering.key(task, job, page)` / `choose(heads, switch_ns)`, `Batching.window(model, cap)` / `select(model, candidates, room, oom)`, `Residency.preload(worker, models)` / `victim(worker, keep, next_use)`, and `OomHandling` (caps, input floors, activation scale). A switch value names one implementation; baselines name a combination (`B0` = fifo + fixed + all + basic, `B1` = fifo + fixed + lru + basic, `P` = edf + memory + lookahead + recover). New policies are new classes in the tables, not branches in the planner.
 - `step` lets the ordering choose, for each idle worker, among the kinds with work that it may run; if the model is not resident it loads it (or evicts the residency policy's victim first). Batching then selects the batch from a window at the front of the kind's queue; if the head alone is not expected to fit the free memory, the residency policy's victim is evicted first, and with nothing left to evict the head runs alone anyway (OOM handling decides what a failure means). If the model can never fit (nothing may be evicted), the head's job fails with the reason instead of the planner stalling.
 - Commands: `Load(worker, model)`, `Evict(worker, model)`, `Run(worker, model, tasks)`. A worker runs one command at a time.
@@ -40,7 +40,7 @@ Per model, linear in the batch:
 - activations: `act_base + act_per_item × n + act_per_px × padded_px`;
 - run time: `run_base + run_per_item × n + run_per_px × padded_px + run_per_out × max_out`.
 
-`padded_px` follows the model's resize rule (e.g. text lines to height 48, padded to the widest line in the batch). `max_out` is the longest output in the batch (tokens), which dominates autoregressive models. Coefficients come from a profiling run, then calibrated on real runs. Profiles are versioned YAML files; a run records which one it used.
+`padded_px` follows the model's resize rule (e.g. text lines to height 48, padded to the widest line in the batch). `max_out` is the longest output in the batch (tokens), which dominates autoregressive models. Coefficients come from a profiling run. The planner estimates run time without `max_out` (it does not predict output length, §3.8), so `run_per_out` describes measured batches only. Profiles are versioned YAML files; a run keeps a copy of the one it used.
 
 **Profiling tool** (`schedocr profile`, `profiling/`). One worker on a fresh runtime, on the worker's own code path:
 
@@ -84,16 +84,16 @@ Memory comes from NVML (Paddle's counters miss predictor memory); readings settl
 
 Dropped with its experiment (D-15). Batch run time still grows with the longest output (`run.per_out_ns`, fitted from measured `max_out`); the planner does not predict it.
 
-## 3.9. Admission control **[new]** (C4)
+## 3.9. Admission control (C4)
 
-- On arrival, estimate the job's finish time from queued GPU work ahead of its deadline (cost model) and the node's measured throughput.
+- On arrival, estimate the job's finish time from the work ahead of its deadline and the node's measured GPU time per page.
 - If it cannot finish on time and the node is overloaded, reject it immediately (fast failure) rather than accept it and make other jobs late. Variants to compare: no admission; reject when predicted late; reject only when the queue exceeds a GPU-time horizon.
 - Rejected jobs count against the on-time rate in every report; the gain must appear as goodput, not as a smaller denominator.
 - Implementation (`planner/admission.py`, switch `admission={off,late,horizon}`): work is estimated from the measured GPU time per finished page (moving average; a task's share of its batch's time); before a page has finished, every job is admitted. `late` predicts finish = now + (pages left of admitted jobs due no later + the job's pages) × page time / live workers and rejects when that is after the deadline and there is work ahead (a job late on an idle node is admitted). `horizon` rejects while queued GPU time per worker exceeds 120 s. `submit` returns whether the job was admitted; a rejection is a `job_rejected` event with the reason and the predicted finish.
 
 ## 3.10. Placement on several workers (C3)
 
-With `N ≥ 2` workers on one GPU, each worker gets budget `B/N` and a set of kinds.
+With `N ≥ 2` workers on one GPU, each worker gets its own budget (`--budget-gib` is per worker; `2×4` is two workers of 4 GiB) and a set of kinds.
 
 - Demand per kind = (ready tasks + tasks expected from unfinished parents × fan-out) × GPU time per task (moving average of finished batches).
 - Kinds are assigned heaviest first to the least-loaded worker (LPT); a kind heavier than a fair share runs on several workers (one per fair share).
@@ -128,7 +128,7 @@ Goal: a new model, runtime, task kind or pipeline is added as new files plus con
 | `table` | table crop | structure (HTML tokens) and cell polygons, output tokens |
 | `formula` | formula crop | LaTeX, output tokens |
 
-Every output also carries what the planner learns from: `output_tokens`, the decoding steps an autoregressive model spent (LaTeX characters for a formula, structure tokens for a table; 0 for other kinds). Images are BGR arrays, as OpenCV decodes them.
+Every output also carries `output_tokens`, the decoding steps an autoregressive model spent (LaTeX characters for a formula, structure tokens for a table; 0 for other kinds), logged per batch as `max_out` and used by profiling. Images are BGR arrays, as OpenCV decodes them.
 
 **Model adapter** (strategy, one per model):
 
@@ -159,7 +159,7 @@ class Runtime(Protocol):               # built as factory(device_index=..., mode
     def release(self) -> None          # return cached memory to the device
 ```
 
-`BudgetSplit` = budget, of which the part outside the allocator; the runtime limits its allocator to the rest. The part outside is the profile's idle context plus `RUN_GROWTH_BYTES` (64 MiB) for what grows outside the allocator while a worker runs (D-14); the planner accounts for the same amount per worker, and the PaddleX baseline gets the same split. Paddle's own counters miss predictor memory, so the Paddle runtime reads device memory from NVML relative to its start (on WSL2 that is a worker's footprint only while it is the sole GPU process; the allocator limit is what enforces the budget).
+`BudgetSplit` = budget, of which the part outside the allocator; the runtime limits its allocator to the rest. The part outside is the profile's idle context plus `RUN_GROWTH_BYTES` (64 MiB) for what grows outside the allocator while a worker runs (D-14); the planner accounts for the same amount per worker. Paddle's own counters miss predictor memory, so the Paddle runtime reads device memory from NVML relative to its start (on WSL2 that is a worker's footprint only while it is the sole GPU process; the allocator limit is what enforces the budget).
 
 - Paddle: allocator limit (`FLAGS_gpu_memory_limit_mb`, retry time 1 ms). Other runtimes bring their own limit (e.g. ONNX Runtime `gpu_mem_limit`, PyTorch per-process memory fraction) and, if their dependencies conflict, their own venv; a worker runs one runtime, so they never share a process.
 
@@ -204,10 +204,11 @@ PP-StructureV3's assembler (`workflow/ppstructure/assemble.py`) reuses PaddleX 3
 | Event | Fields |
 |---|---|
 | `job_arrived` | job, pages, deadline |
-| `job_admitted` / `job_rejected` | job, reason, predicted finish |
-| `load` / `evict` | worker, model, bytes, time |
+| `job_admitted` | job |
+| `job_rejected` | job, reason, predicted finish |
+| `load` / `evict` | worker, model, time (load also bytes) |
 | `batch_start` / `batch_done` | worker, model, size, free bytes (start); timing, peak bytes, reserved peak bytes, max output (done) |
-| `oom` | worker, model, size, free bytes, inputs |
+| `oom` | worker, model, size, free bytes |
 | `placement` | kinds per worker |
 | `assembly` | page, attempt, assembly time, tasks requested |
 | `page_done` | page, job, latency |
@@ -216,14 +217,14 @@ PP-StructureV3's assembler (`workflow/ppstructure/assemble.py`) reuses PaddleX 3
 ## 3.14. Configuration
 
 - `configs/models.yaml`: per kind, the adapter, runtime and options (precision included).
-- `configs/profiles/*.yaml`: cost-model coefficients per GPU, with the calibration run that produced them.
+- `configs/profiles/*.yaml`: cost-model coefficients per GPU, with how they were measured (`source`).
 - Run options (budget, workers, policy switches, trace) on the CLI; every run writes its full resolved config next to its event log.
-- Policy switches instead of separate policies: `order={fifo,edf}`, `batch={fixed,memory}`, `residency={all,lru,lookahead}`, `oom={basic,recover}`, `admission={off,late,horizon}`, `placement={shared,fixed,auto}`, with `batch=length` for length-aware batching. Baselines are named combinations (`BASELINES`: B0, B1, P, P+admission, P+length; §4.3 of 04-experiments); `replay --set switch=value` overrides one switch.
+- Policy switches instead of separate policies: `order={fifo,edf}`, `batch={fixed,memory}`, `residency={all,lru,lookahead}`, `oom={basic,recover}`, `admission={off,late,horizon}`, `placement={shared,fixed,auto}`. Baselines are named combinations (`BASELINES`: B0, B1, P, P+admission; §4.3 of 04-experiments); `replay --set switch=value` overrides one switch.
 
 ## 3.15. Dispatcher (phase 2, C5)
 
 - Sans-I/O like the planner (`dispatch/`): reports and job ends in, routes out; it imports only `core`.
-- **Node report** (`core/report.py`, `Planner.report`): per worker its kinds, resident models and free budget; admitted unfinished jobs with deadline and pages left; measured GPU time per page; `cold_ns`, the load time of head-kind models that no worker holds.
+- **Node report** (`core/report.py`, `Planner.report`): which workers are alive; admitted unfinished jobs with deadline and pages left; measured GPU time per page; `cold_ns`, the load time of head-kind models that no worker holds.
 - **Routing** (`dispatch/routing.py`, `ROUTERS`): `rr` round-robin; `ll` fewest pages left; `state` earliest predicted finish = `cold_ns` + (pages due no later than the job + the job's pages) × the node's page time / its live workers. A node with no measured page time is assumed as fast as the others; with nothing measured, `state` is `ll`. Each node is seen as its last report plus the jobs routed to it since that the report does not show, so a burst does not all go to one node.
 - **Dispatcher** (`dispatch/dispatcher.py`): jobs are held until a node has reported. A node silent for 3 s is down (`node_down`). Its jobs that have not ended are routed again, earliest deadline first: a page is idempotent, so the first end of a job counts. A node that reports again is up (`node_up`). What a node reports holding is the truth about where a job is: a reported job is never routed again, so a node back from down keeps its jobs rather than getting them twice. Events: `job_arrived`, `job_routed`, `node_up`, `node_down`.
 - **Transport** (`cluster/`): the dispatcher binds a ZeroMQ ROUTER socket; each node connects a DEALER whose identity is its name. Messages: `Assign(job, remaining_ns, page sources)`, `Ack(job)` and `Stop` to nodes; `Report` (every second) and `Ended(job, how, ago_ns)` back. A deadline travels as the time remaining, since clocks differ by node; the node keeps it even when already past (so EDF orders a re-routed late job as its first node did) and moves the arrival with it. A node ignores an `Assign` of a job it holds. `Ended` is sent again with every report until the dispatcher acknowledges it, and the dispatcher acknowledges only once the end is in its log, so endings survive a dispatcher restart; `ago_ns` lets the dispatcher time the end on its own clock. A node never blocks on the link: while the dispatcher is down, at most 50 messages wait and later ones are dropped (reports come every second, endings again until acknowledged). Deadlines in a report are on the node's clock; the dispatcher moves them to its own by the report's timestamp.

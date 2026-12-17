@@ -3,7 +3,7 @@
 # capacity of P per mix, from which every other script's load is chosen.
 # Usage: scripts/e0.sh [budget-gib]   (default 4)
 # Capacity = pages/s of P with every job queued at once (a burst trace); one run per mix
-# (mixed for E1, E2, E4, E5; formula for E3).
+# (mixed for E1–E5; formula also for E3).
 source "$(dirname "$0")/lib.sh"
 budget=${1:-4}
 

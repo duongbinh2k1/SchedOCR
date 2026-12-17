@@ -26,7 +26,7 @@ English everywhere: docs, code, comments, commit messages, event names.
 ## 6.5. Tests
 
 - Unit tests for every planner rule, using a fake clock and fake profiles.
-- Replay tests: a recorded event log fed back into the planner yields the same commands.
+- Trace-replay tests: a small trace through the node loop with fake workers ends with every job done.
 - Integration tests with a real worker are marked `gpu` and deselected by default.
 
 ## 6.6. Git

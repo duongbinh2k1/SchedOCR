@@ -9,7 +9,7 @@ from schedocr.dispatch.dispatcher import Dispatcher
 from schedocr.dispatch.routing import Candidate, LeastLoaded, RoundRobin, StateAware
 
 S = 1_000_000_000
-WORKER = WorkerReport("w0", True, ("layout",), ("layout/m",), 10**9)
+WORKER = WorkerReport("w0", True)
 
 
 def report(node: str, jobs: tuple[JobReport, ...] = (), page_s: float | None = 1.0,

@@ -1,5 +1,5 @@
 """How a worker's VRAM budget splits between what the runtime's allocator may hold and what
-lies outside it (CUDA context, library handles), measured once per GPU (03-design §2.4)."""
+lies outside it (CUDA context, library handles), measured once per GPU (02-architecture §2.4)."""
 
 from __future__ import annotations
 
