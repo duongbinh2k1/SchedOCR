@@ -39,7 +39,6 @@ def test_pages_are_classified_into_mixes(tmp_path: Path) -> None:
     ]
     (tmp_path / "OmniDocBench.json").write_text(json.dumps(records))
     pages = load_pages(tmp_path)
-    assert [p.image for p in select(pages, Mix.TEXT)] == ["text.png"]
     assert [p.image for p in select(pages, Mix.FORMULA)] == ["formulas.png"]
     assert len(select(pages, Mix.MIXED)) == 3
     assert (pages[2].formulas, pages[2].tables) == (1, 1)

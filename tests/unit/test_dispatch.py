@@ -15,7 +15,7 @@ WORKER = WorkerReport("w0", True, ("layout",), ("layout/m",), 10**9)
 def report(node: str, jobs: tuple[JobReport, ...] = (), page_s: float | None = 1.0,
            workers: int = 1, cold_s: float = 0) -> NodeReport:  # fmt: skip
     return NodeReport(node, 0, (WORKER,) * workers, jobs,
-                      None if page_s is None else page_s * S, 0.0, int(cold_s * S))  # fmt: skip
+                      None if page_s is None else page_s * S, int(cold_s * S))  # fmt: skip
 
 
 def busy(pages: int, deadline_s: float) -> tuple[JobReport, ...]:
@@ -104,7 +104,7 @@ def test_a_restarted_dispatcher_rebuilds_from_its_log_and_the_reports() -> None:
 def test_reported_deadlines_are_moved_to_the_dispatcher_clock() -> None:
     d = Dispatcher(LeastLoaded(), ["a"])
     # the node's clock started 50 s before ours: its 60 s is our 10 s
-    shown = NodeReport("a", 70 * S, (WORKER,), (JobReport("old", 60 * S, 3),), S, 0.0, 0)
+    shown = NodeReport("a", 70 * S, (WORKER,), (JobReport("old", 60 * S, 3),), S, 0)
     d.on_report(shown, 20 * S)
     d.submit(job("new"), 20 * S)
     [route] = d.step(20 * S)

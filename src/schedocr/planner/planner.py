@@ -375,7 +375,6 @@ class Planner:
             workers=workers,
             jobs=jobs,
             page_gpu_ns=self._stats.page_ns,
-            queued_ns=sum(self._demand(self._pending()).values()),
             cold_ns=cold,
         )
 

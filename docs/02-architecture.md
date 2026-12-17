@@ -86,7 +86,7 @@ page ─┬─► layout ──► regions ─┬─► table crops ──► ta
         └────────┘ └────────┘ └────────┘
 ```
 
-- **Node state report** (every ~1 s): resident models per worker, free budget, queued work per kind in GPU seconds, earliest deadlines, recent throughput.
+- **Node state report** (every ~1 s): kinds, resident models and free budget per worker; admitted jobs with deadline and pages left; measured GPU time per page; load time of the first models if none is resident.
 - **Routing:** a job goes to the node expected to finish it earliest given that state: e.g. a formula-heavy job to a node with formula resident and spare formula capacity; an urgent job to the node with the least queued work ahead of its deadline. Baselines: round-robin, least-loaded (queued pages).
 - **Failure demo:** a node that misses heartbeats is marked dead; its unfinished jobs are re-routed (a page is idempotent: re-running it is safe). The dispatcher is a single instance; a restarted dispatcher (`schedocr dispatch --resume`) rebuilds state from its own event log (jobs ended) and node reports (jobs held); nodes resend endings until acknowledged. No consensus or replicated dispatcher.
 - **Deployment:** rented GPU machines (Linux, not WSL2). Kubernetes only if it costs little: one pod per node, the GPU per pod from the device plugin; the per-worker budget still comes from the allocator limit, since Kubernetes cannot limit VRAM on a shared consumer GPU.

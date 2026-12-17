@@ -31,7 +31,6 @@ class NodeReport:
     workers: tuple[WorkerReport, ...]
     jobs: tuple[JobReport, ...]  # admitted, unfinished
     page_gpu_ns: float | None  # measured GPU time per page; None before a page has finished
-    queued_ns: float  # GPU time of queued and expected tasks (learned fan-out)
     cold_ns: int  # time to load the models every page needs first, if none is resident
 
     @property

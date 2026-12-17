@@ -18,7 +18,6 @@ class Mix(StrEnum):
     """Which pages a trace draws from."""
 
     MIXED = "mixed"  # every page: the dataset's natural distribution
-    TEXT = "text"  # no formula, no table
     FORMULA = "formula"  # at least FORMULA_HEAVY_MIN displayed formulas
 
 
@@ -35,8 +34,6 @@ class DatasetPage:
         match mix:
             case Mix.MIXED:
                 return True
-            case Mix.TEXT:
-                return self.formulas == 0 and self.tables == 0
             case Mix.FORMULA:
                 return self.formulas >= FORMULA_HEAVY_MIN
 
