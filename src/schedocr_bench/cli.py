@@ -72,17 +72,13 @@ def replay(
     assembly_processes: int = 2,
     device: int = 0,
     overwrite: Annotated[bool, typer.Option(help="Replace results already in --out.")] = False,
-    in_process: Annotated[
-        bool, typer.Option(help="Feed the node loop directly instead of a server over HTTP.")
-    ] = False,
 ) -> None:
     """Replay a trace against a fresh server (planner, GPU workers, assembly)."""
     import logging
 
     from schedocr.core.events import Ev
     from schedocr.eventlog import read_events
-    from schedocr_bench.replay import replay as over_http
-    from schedocr_bench.replay import replay_in_process
+    from schedocr_bench.replay import replay
     from schedocr_bench.trace import read_trace
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -100,7 +96,7 @@ def replay(
         device=device,
         overwrite=overwrite,
     )
-    problems = (replay_in_process if in_process else over_http)(read_trace(trace_file), cfg)
+    problems = replay(read_trace(trace_file), cfg)
     events = out / "events.jsonl"
     if not events.exists():
         typer.echo(f"no event log: {'; '.join(problems)}", err=True)

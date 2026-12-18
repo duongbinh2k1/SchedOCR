@@ -25,6 +25,7 @@ from schedocr_bench.trace import Trace, TraceJob
 CLIENT_FILE = "client.json"
 MAX_ARRIVAL_LAG_MS = 50.0
 POLL_S = 0.5
+SLEEP_STEP_S = 0.05
 TIMEOUT_S = 600.0
 
 
@@ -83,12 +84,13 @@ async def play(
     bodies = {j.job: files_of(j, root) for j in trace.jobs}  # read before the clock starts
     limits = httpx.Limits(max_connections=None, max_keepalive_connections=None)
     async with httpx.AsyncClient(base_url=base_url, timeout=TIMEOUT_S, limits=limits) as http:
+        # a first request opens a connection and warms the server's request path; made
+        # here, it is not charged to the first job (about 40 ms otherwise)
+        (await http.get("/jobs")).raise_for_status()
         start = time.monotonic_ns()
 
         async def send(job: TraceJob) -> Sent:
-            delay = start + job.at_ns - time.monotonic_ns()
-            if delay > 0:
-                await asyncio.sleep(delay / 1e9)
+            await _until(start + job.at_ns)
             sent = time.monotonic_ns() - start
             try:
                 r = await http.post("/jobs", params={"id": job.job}, files=bodies[job.job])
@@ -110,6 +112,14 @@ async def play(
             if counts is not None and counts["done"] + counts["failed"] >= accepted:
                 return Played(start, sends)
             await asyncio.sleep(POLL_S)
+
+
+async def _until(due_ns: int) -> None:
+    """Sleep until ``due_ns`` (time.monotonic_ns) in short steps: one long asyncio sleep
+    oversleeps in proportion to its length (about 1 ms per second measured under WSL2,
+    100 ms on a 15-minute gap); short steps keep the lateness near 1 ms."""
+    while (left := due_ns - time.monotonic_ns()) > 0:
+        await asyncio.sleep(min(left / 1e9, SLEEP_STEP_S))
 
 
 def report(played: Played, arrivals: Mapping[str, int]) -> ClientReport:
