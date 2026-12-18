@@ -1,7 +1,7 @@
 """One run of the bench: a trace replayed against a fresh server, into a result directory.
 
 ``out/`` gets ``config.json`` (the resolved run configuration), ``events.jsonl`` (every
-decision and outcome, written by the server), ``pages/*.md`` and ``documents.jsonl``,
+decision and outcome, written by the server), ``pages/<job>/*.md`` and ``documents.jsonl``,
 ``client.jsonl`` and ``client.json`` (every send, and their summary), ``memory.json`` (the
 memory check), ``server.log`` and ``verdict.json`` (whether the run is reported).
 """
@@ -25,6 +25,7 @@ from typing import Any
 import httpx
 
 from schedocr.config.loader import load_profiles
+from schedocr.core.events import Ev
 from schedocr.core.ids import JobId, PageId
 from schedocr.core.jobs import Job, Page
 from schedocr.core.units import GIB
@@ -78,12 +79,26 @@ def replay(trace: Trace, cfg: RunConfig) -> list[str]:
         server = stack.enter_context(_server(cfg, port))
         base_url = f"http://127.0.0.1:{port}"
         _wait_ready(server, base_url, cfg.out / SERVER_LOG)
-        sends = asyncio.run(client.play(trace, cfg.pages_root, base_url))
-        client.write(sends, cfg.out)
-        server.terminate()  # SIGTERM: the server finishes its jobs (none left) and exits
-        code = server.wait(STOP_TIMEOUT_S)
-        if code != 0:
-            more.append(f"the server exited with {code} (see {SERVER_LOG})")
+        info = httpx.get(f"{base_url}/info", timeout=10).json()
+        _record(cfg.out, {"server": info})  # what the server says it runs
+        try:
+            played = asyncio.run(
+                client.play(trace, cfg.pages_root, base_url, lambda: server.poll() is None)
+            )
+        except client.ServerGoneError:
+            more.append(f"the server exited with {server.wait()} during the run ({SERVER_LOG})")
+        else:
+            server.terminate()  # the server finishes its jobs (none left) and exits
+            code = server.wait(STOP_TIMEOUT_S)
+            if code != 0:
+                more.append(f"the server exited with {code} ({SERVER_LOG})")
+            # each job's arrival as the server stamped it, on the same host clock (the
+            # event log is complete once the server has exited)
+            arrivals = {
+                e["job"]: info["clock_origin_ns"] + e["arrival_ns"]
+                for e in read_events(cfg.out / EVENTS, Ev.JOB_ARRIVED)
+            }
+            client.write(played, arrivals, cfg.out)
     _check_memory(watch, cfg)
     return write_verdict(cfg.out, more)
 
@@ -120,6 +135,15 @@ def _start_run(trace: Trace, cfg: RunConfig) -> None:
     shutil.copyfile(cfg.node.profile, cfg.out / PROFILE_COPY)
 
 
+def _record(out: Path, more: dict[str, Any]) -> None:
+    """Add to the run's config.json."""
+    path = out / "config.json"
+    path.write_text(
+        json.dumps({**json.loads(path.read_text(encoding="utf-8")), **more}, indent=2),
+        encoding="utf-8",
+    )
+
+
 def _watch(stack: ExitStack, cfg: RunConfig) -> DeviceWatch | None:
     if not cfg.watch_memory:
         return None
@@ -152,6 +176,7 @@ def serve_command(cfg: RunConfig, port: int) -> list[str]:
         "--out", str(cfg.out),
         "--events", str(cfg.out / EVENTS),
         "--run-id", cfg.run_id,
+        "--exit-with-parent",
     ]  # fmt: skip
     for switch, value in node.switches.items():
         cmd += ["--set", f"{switch}={value}"]
@@ -163,7 +188,10 @@ def serve_command(cfg: RunConfig, port: int) -> list[str]:
 @contextmanager
 def _server(cfg: RunConfig, port: int) -> Iterator[subprocess.Popen[bytes]]:
     with (cfg.out / SERVER_LOG).open("wb") as out:
-        proc = subprocess.Popen(serve_command(cfg, port), stdout=out, stderr=subprocess.STDOUT)
+        # a session of its own: a Ctrl-C at the bench reaches it once, from the bench
+        proc = subprocess.Popen(
+            serve_command(cfg, port), stdout=out, stderr=subprocess.STDOUT, start_new_session=True
+        )
         try:
             yield proc
         finally:

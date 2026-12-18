@@ -102,13 +102,16 @@ def replay(
     )
     problems = (replay_in_process if in_process else over_http)(read_trace(trace_file), cfg)
     events = out / "events.jsonl"
+    if not events.exists():
+        typer.echo(f"no event log: {'; '.join(problems)}", err=True)
+        raise typer.Exit(1)
     done = list(read_events(events, Ev.JOB_DONE))
     failed = list(read_events(events, Ev.JOB_FAILED))
-    [end] = read_events(events, Ev.RUN_END)
+    ends = list(read_events(events, Ev.RUN_END))
     on_time = sum(e["on_time"] for e in done)
+    span = f"{ends[0]['ts_ns'] / 1e9:.1f} s" if ends else "did not end"
     typer.echo(
-        f"{len(done)} jobs done ({on_time} on time), {len(failed)} failed, "
-        f"{end['ts_ns'] / 1e9:.1f} s; results in {out}"
+        f"{len(done)} jobs done ({on_time} on time), {len(failed)} failed, {span}; results in {out}"
     )
     if problems:
         typer.echo(f"not reported: {'; '.join(problems)}")
@@ -130,17 +133,13 @@ def _run_config(
 ) -> RunConfig:
     """A run's configuration: a baseline's policy switches, with ``--set`` overrides."""
     from schedocr.node.build import NodeConfig
-    from schedocr.planner.policies import BASELINES, SWITCHES
+    from schedocr.planner.policies import resolve_switches
     from schedocr_bench.replay import RunConfig
 
-    if baseline not in BASELINES:
-        raise typer.BadParameter(f"unknown baseline {baseline} (known: {', '.join(BASELINES)})")
-    switches = dict(BASELINES[baseline])
-    for item in set_ or []:
-        switch, _, value = item.partition("=")
-        if switch not in SWITCHES or not value:
-            raise typer.BadParameter(f"--set {item}: expected one of {', '.join(SWITCHES)}=value")
-        switches[switch] = value
+    try:
+        switches = resolve_switches(baseline, set_ or ())
+    except ValueError as e:
+        raise typer.BadParameter(str(e)) from None
     node = NodeConfig(
         catalog=catalog,
         profile=profile,

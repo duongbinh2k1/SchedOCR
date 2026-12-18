@@ -69,7 +69,8 @@ def render(ref: PageRef, dpi: int = PDF_DPI) -> Image:
             pix = doc[ref.index].get_pixmap(dpi=dpi, alpha=False)
             rgb = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3)
             return np.ascontiguousarray(rgb[:, :, ::-1])
-    image = cv2.imread(str(ref.path), cv2.IMREAD_COLOR)
+    # orientation as stored, as the header sizes are read: EXIF rotation is not applied
+    image = cv2.imread(str(ref.path), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
     if image is None:
         raise ValueError(f"cannot read {ref.path}")
     return np.asarray(image, dtype=np.uint8)

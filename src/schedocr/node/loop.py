@@ -16,6 +16,7 @@ from concurrent.futures import Future
 from dataclasses import dataclass, field
 
 from schedocr.core.commands import Command, Run, WorkerDied
+from schedocr.core.contracts import Image
 from schedocr.core.events import Ev, Event
 from schedocr.core.ids import JobId, PageId, WorkerId
 from schedocr.core.jobs import Job, Page
@@ -84,14 +85,13 @@ class Node:
         pool: WorkerPool,
         images: PageImages,
         assembly: Assembly,
-        sinks: Sequence[NodeSink] = (),
         clock: Clock = time.monotonic_ns,
     ) -> None:
         self._planner = planner
         self._pool = pool
         self._images = images
         self._assembly = assembly
-        self._sinks = list(sinks)
+        self._sinks: list[NodeSink] = []
         self._clock = clock
         self._shipping = _Shipping()
         self._pages: dict[PageId, Page] = {}
@@ -101,11 +101,15 @@ class Node:
         self._restarts: dict[WorkerId, int] = {}
         self._progress_ns = 0  # when something last happened
 
-    def serve(self, source: JobSource, start_ns: int | None = None) -> None:
-        """Until the source is finished and every job it gave has ended (or failed).
+    def serve(
+        self, source: JobSource, sinks: Sequence[NodeSink] = (), start_ns: int | None = None
+    ) -> None:
+        """Until the source is finished and every job it gave has ended (or failed); events
+        and finished pages go to ``sinks``.
 
         Times are from ``start_ns`` on the node's clock (default: now); a source that stamps
         jobs itself must use the same origin."""
+        self._sinks = list(sinks)
         self._start = self._clock() if start_ns is None else start_ns
         self._record(Event(Ev.RUN_START, 0))
         while not source.finished or not self._planner.idle:
@@ -159,8 +163,30 @@ class Node:
         put = {}
         if isinstance(command, Run):
             for page_id in self._shipping.missing(worker, (t.page_id for t in command.tasks)):
-                put[page_id] = self._images.get(self._pages[page_id])
+                image = self._image(self._pages[page_id])
+                if image is not None:
+                    put[page_id] = image
+            # a page that could not be read failed its job: its tasks are not sent
+            tasks = tuple(t for t in command.tasks if t.page_id in self._pages)
+            if not tasks:
+                self._planner.command_dropped(worker)
+                return
+            if len(tasks) < len(command.tasks):
+                command = Run(worker, command.model, tasks)
         self._pool.send(worker, Request(command, put, self._shipping.drops(worker)))
+
+    def _image(self, page: Page) -> Image | None:
+        """The page's image; None if it cannot be read, and then its job has failed."""
+        try:
+            return self._images.get(page)
+        except Exception as e:
+            self._fail(page.job_id, f"cannot read {page.page_id}: {e!r}")
+            return None
+
+    def _fail(self, job_id: JobId, reason: str) -> None:
+        self._planner.fail_job(job_id, reason, self._now())
+        # at once: other pages of the job handled in the same pass must see it is gone
+        self._forget_job_pages(job_id)
 
     def _flush(self) -> None:
         for event in self._planner.take_events():
@@ -170,9 +196,11 @@ class Node:
         for page in self._planner.take_ready():
             if page.page.page_id not in self._pages:
                 continue  # its job failed
+            image = self._image(page.page)
+            if image is None:
+                continue
             attempt = self._attempts.get(page.page.page_id, 0) + 1
             self._attempts[page.page.page_id] = attempt
-            image = self._images.get(page.page)
             future = self._assembly.submit(page, image, final=attempt >= MAX_ASSEMBLY_ATTEMPTS)
             self._assembling.append(_Assembling(page, attempt, future))
 
@@ -195,9 +223,7 @@ class Node:
         try:
             done = item.future.result()
         except Exception as e:
-            self._planner.fail_job(page.job_id, f"assembly of {page.page_id}: {e!r}", now)
-            # at once: a sibling page assembled in this same pass must see the job is gone
-            self._forget_job_pages(page.job_id)
+            self._fail(page.job_id, f"assembly of {page.page_id}: {e!r}")
             return
         more = len(done.result.requests) if isinstance(done.result, NeedsTasks) else 0
         self._record(
@@ -213,7 +239,10 @@ class Node:
             )
         )
         if isinstance(done.result, NeedsTasks):
-            self._planner.extend_page(page.page_id, done.result.requests, now)
+            try:
+                self._planner.extend_page(page.page_id, done.result.requests, now)
+            except ValueError as e:  # the assembler asked for tasks the workflow cannot run
+                self._fail(page.job_id, f"assembly of {page.page_id}: {e}")
             return
         self._planner.complete_page(page.page_id, now)
         self._release(page.page_id)

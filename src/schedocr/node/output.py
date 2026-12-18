@@ -21,8 +21,8 @@ def markdown_name(ref: PageRef) -> str:
 
 
 class DocumentWriter:
-    """``out/pages/<source>.md`` and ``out/documents.jsonl``. A page drawn twice by a trace
-    writes the same Markdown file twice; ``documents.jsonl`` has every page."""
+    """``out/pages/<job>/<source>.md`` and ``out/documents.jsonl`` (every page, with its
+    blocks). Pages are named after their source file, within their job."""
 
     def __init__(self, out: Path, refs: Mapping[PageId, PageRef]) -> None:
         self._pages = out / "pages"
@@ -35,7 +35,8 @@ class DocumentWriter:
 
     def on_page(self, page: PageOutputs, doc: PageDocument) -> None:
         ref = self._refs[page.page.page_id]
-        name = markdown_name(ref)
+        name = f"{page.page.job_id}/{markdown_name(ref)}"
+        (self._pages / page.page.job_id).mkdir(exist_ok=True)
         (self._pages / name).write_text(doc.markdown, encoding="utf-8")
         record = {
             "page": page.page.page_id,

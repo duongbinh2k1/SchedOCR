@@ -29,7 +29,7 @@ format:
 	$(PY) -m ruff check --fix src tests
 
 typecheck:
-	$(PY) -m mypy src
+	$(PY) -m mypy src tests
 
 test:
 	$(PY) -m pytest

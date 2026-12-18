@@ -1,0 +1,47 @@
+"""Whether a run is reported, and the client's report on the load it offered."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from schedocr_bench.client import MAX_ARRIVAL_LAG_MS, Played, Sent, report
+from schedocr_bench.tracking import params_of
+from schedocr_bench.verdict import problems, write_verdict
+
+MS = 1_000_000
+
+
+def ended_run(tmp_path: Path) -> Path:
+    (tmp_path / "events.jsonl").write_text('{"ev": "run_end", "ts_ns": 1, "run_id": "r"}\n')
+    (tmp_path / "config.json").write_text('{"watch_memory": false}')
+    return tmp_path
+
+
+def test_a_problem_known_only_during_the_run_stays_with_it(tmp_path: Path) -> None:
+    run = ended_run(tmp_path)
+    assert problems(run) == []
+    assert write_verdict(run, ["the server exited with 1"]) == ["the server exited with 1"]
+    assert problems(run) == ["the server exited with 1"]  # as report and MLflow see it
+    assert json.loads((run / "verdict.json").read_text())["ok"] is False
+
+
+def test_a_run_that_did_not_end_is_not_reported(tmp_path: Path) -> None:
+    (tmp_path / "config.json").write_text('{"watch_memory": false}')
+    assert problems(tmp_path) == ["the run did not end"]
+
+
+def test_the_load_offered_is_judged_by_when_the_server_stamped_each_job() -> None:
+    sends = [Sent("a", 0, 1 * MS, 2 * MS, 202), Sent("b", 100 * MS, 101 * MS, 103 * MS, 202)]
+    start = 5_000 * MS
+    on_time = report(Played(start, sends), {"a": start + 3 * MS, "b": start + 104 * MS})
+    assert on_time.ok and on_time.arrival_lag_max_ms == 4
+    late = report(Played(start, sends), {"a": start + 3 * MS, "b": start + 200 * MS})
+    assert not late.ok and late.arrival_lag_max_ms > MAX_ARRIVAL_LAG_MS
+    refused = report(Played(start, [*sends[:1], Sent("b", 0, 0, 0, 503)]), {"a": start})
+    assert not refused.ok and refused.accepted == 1
+
+
+def test_a_run_s_configuration_becomes_flat_parameters() -> None:
+    config = {"workers": 2, "switches": {"order": "edf"}, "argv": ["x"], "trace": {"seed": 1}}
+    assert params_of(config) == {"workers": "2", "switches.order": "edf", "trace.seed": "1"}

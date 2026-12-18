@@ -16,7 +16,6 @@ from schedocr.config.loader import Catalog, load_catalog, load_profiles
 from schedocr.core.contracts import Image
 from schedocr.core.ids import WorkerId
 from schedocr.core.jobs import Page
-from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ProfileSet
 from schedocr.node.assembly import ProcessAssembly
 from schedocr.node.loop import Node
@@ -55,46 +54,37 @@ def make_planner(
     profiles: ProfileSet,
     workers: Sequence[WorkerId],
     budget_bytes: int,
+    overhead_bytes: int,
     switches: Mapping[str, str],
 ) -> Planner:
-    """The planner of a node whose workers each hold ``budget_bytes``; it accounts for the
-    same fixed cost per worker as each worker's allocator limit leaves out."""
-    overhead = outside_allocator(profiles.context_bytes)
+    """The planner of a node whose workers each hold ``budget_bytes``, of which
+    ``overhead_bytes`` lie outside the allocator."""
     return Planner(
         workflows.get(catalog.workflow)(),
         profiles,
         catalog.use,
-        [WorkerSpec(w, budget_bytes, overhead) for w in workers],
+        [WorkerSpec(w, budget_bytes, overhead_bytes) for w in workers],
         make_policies(profiles, **switches),
     )
 
 
-@dataclass(slots=True)
 class RunningNode:
-    """A started node; ``serve`` runs it until its job source is finished."""
+    """A started, warmed-up node. ``serve`` runs it once, until its job source is finished."""
 
-    config: NodeConfig
-    catalog: Catalog
-    profiles: ProfileSet
-    _planner: Planner
-    _pool: ProcessPool
-    _assembly: ProcessAssembly
-    _images: PageImages
-
-    @property
-    def overhead_bytes(self) -> int:
-        return outside_allocator(self.profiles.context_bytes)
-
-    @property
-    def use(self) -> Mapping[TaskKind, ModelKey]:
-        return self.catalog.use
+    def __init__(self, config: NodeConfig, catalog: Catalog, profiles: ProfileSet, node: Node):
+        self.config = config
+        self.catalog = catalog
+        self.profiles = profiles
+        self._node: Node | None = node
 
     def serve(
         self, source: JobSource, sinks: Sequence[NodeSink], start_ns: int | None = None
     ) -> None:
         """Until the source is finished; ``start_ns`` on ``time.monotonic_ns`` (default: now)."""
-        node = Node(self._planner, self._pool, self._images, self._assembly, sinks)
-        node.serve(source, start_ns)
+        node, self._node = self._node, None
+        if node is None:
+            raise RuntimeError("a node serves once; start another")
+        node.serve(source, sinks, start_ns)
 
 
 @contextmanager
@@ -106,9 +96,11 @@ def start_node(cfg: NodeConfig, read: Callable[[Page], Image]) -> Iterator[Runni
     catalog = load_catalog(cfg.catalog)
     profiles = load_profiles(cfg.profile)
     worker_ids = [WorkerId(f"w{i}") for i in range(cfg.workers)]
+    # the planner accounts for exactly what each worker's allocator limit leaves out
+    overhead = outside_allocator(profiles.context_bytes)
     # checks every budget against the models before any process starts
-    planner = make_planner(catalog, profiles, worker_ids, cfg.budget_bytes, cfg.switches)
-    budget = BudgetSplit(cfg.budget_bytes, outside_allocator(profiles.context_bytes))
+    planner = make_planner(catalog, profiles, worker_ids, cfg.budget_bytes, overhead, cfg.switches)
+    budget = BudgetSplit(cfg.budget_bytes, overhead)
     configs = [
         WorkerConfig(
             w,
@@ -130,4 +122,4 @@ def start_node(cfg: NodeConfig, read: Callable[[Page], Image]) -> Iterator[Runni
         images = PageImages(read)
         stack.callback(images.close)
         assembly.warm_up()
-        yield RunningNode(cfg, catalog, profiles, planner, pool, assembly, images)
+        yield RunningNode(cfg, catalog, profiles, Node(planner, pool, images, assembly))

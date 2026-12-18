@@ -4,7 +4,7 @@
 # Load: 0.8 x capacity, so P can keep up at 4 GiB and the budget is what makes the difference.
 # Budgets: 12 GiB is about the most a 16 GiB card leaves one worker (desktop + headroom).
 source "$(dirname "$0")/lib.sh"
-load=$(times "$1" 0.8)
+load=$(times "${1:?usage: scripts/e1.sh capacity}" 0.8)
 trace=$(make_trace "e1_mixed_l$(tag "$load")" mixed "$load" 11)
 budgets=(12 8 6 4 3 2.5)
 for budget in "${budgets[@]}"; do

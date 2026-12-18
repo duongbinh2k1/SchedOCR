@@ -1,4 +1,5 @@
-"""What the planner knows: jobs and their page DAGs, ready queues, workers (03-design §3.2)."""
+"""The planner's state types (03-design §3.2): job, page and worker records, and the
+ready queues."""
 
 from __future__ import annotations
 

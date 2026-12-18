@@ -1,6 +1,7 @@
 """Finished runs into MLflow: each result directory becomes one MLflow run, with its
 configuration as parameters, its metrics, its verdict as tags and its small files as
-artifacts. A directory logged once is skipped after (tag ``schedocr.path``).
+artifacts. Only finished runs (with a ``verdict.json``) are logged; a directory is logged
+again only if it holds a newer run (tags ``schedocr.path`` and ``schedocr.finished``).
 
 MLflow lives in its own environment, not in the venv with Paddle (``make mlflow-log``,
 docs/07-environment.md): this module imports it only when called.
@@ -14,11 +15,13 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from schedocr_bench.metrics import run_metrics
-from schedocr_bench.verdict import problems
+from schedocr.eventlog import read_events
+from schedocr_bench.metrics import compute
+from schedocr_bench.verdict import VERDICT_FILE, problems
 
 ARTIFACTS = ("config.json", "metrics.json", "memory.json", "client.json", "verdict.json")
 PATH_TAG = "schedocr.path"
+FINISHED_TAG = "schedocr.finished"  # the verdict's mtime: a rerun into the same path differs
 
 
 def params_of(config: Mapping[str, Any]) -> dict[str, str]:
@@ -37,7 +40,7 @@ def params_of(config: Mapping[str, Any]) -> dict[str, str]:
 
 
 def metrics_of(run: Path) -> dict[str, float]:
-    m = run_metrics(run).as_dict()
+    m = compute(read_events(run / "events.jsonl")).as_dict()
     out = {k: float(v) for k, v in m.items() if isinstance(v, int | float) and math.isfinite(v)}
     for kind in ("peak_bytes", "reserved_peak_bytes"):
         for worker, value in m[kind].items():
@@ -55,8 +58,8 @@ def log_runs(runs: Iterable[Path], tracking_uri: str, artifacts: Path) -> list[s
     logged = []
     for run in runs:
         run = run.resolve()
-        if not (run / "config.json").exists():
-            continue
+        if not (run / VERDICT_FILE).exists():
+            continue  # not finished
         name = run.parent.name
         experiment = client.get_experiment_by_name(name)
         experiment_id = (
@@ -64,7 +67,10 @@ def log_runs(runs: Iterable[Path], tracking_uri: str, artifacts: Path) -> list[s
             if experiment is not None
             else client.create_experiment(name, (artifacts / name).resolve().as_uri())
         )
-        query = f"tags.`{PATH_TAG}` = '{run}'"
+        finished = str((run / VERDICT_FILE).stat().st_mtime_ns)
+        query = (
+            f"tags.`{PATH_TAG}` = '{_quoted(str(run))}' and tags.`{FINISHED_TAG}` = '{finished}'"
+        )
         if client.search_runs([experiment_id], query, max_results=1):
             continue
         config = json.loads((run / "config.json").read_text(encoding="utf-8"))
@@ -76,6 +82,7 @@ def log_runs(runs: Iterable[Path], tracking_uri: str, artifacts: Path) -> list[s
             mlflow.set_tags(
                 {
                     PATH_TAG: str(run),
+                    FINISHED_TAG: finished,
                     "reported": str(not found).lower(),
                     "problems": "; ".join(found),
                     "commit": str(config.get("commit")),
@@ -86,3 +93,8 @@ def log_runs(runs: Iterable[Path], tracking_uri: str, artifacts: Path) -> list[s
                     mlflow.log_artifact(str(run / name_))
         logged.append(str(run))
     return logged
+
+
+def _quoted(value: str) -> str:
+    """A value inside single quotes of an MLflow search filter."""
+    return value.replace("\\", "\\\\").replace("'", "\\'")

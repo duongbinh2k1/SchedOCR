@@ -9,23 +9,16 @@ import pytest
 
 from contract_support import CATALOG, model_dir
 from helpers import PagesSink
-from schedocr.config.loader import load_catalog, load_profiles
 from schedocr.core.events import Ev
-from schedocr.core.ids import JobId, PageId, WorkerId
+from schedocr.core.ids import JobId, PageId
 from schedocr.core.jobs import Job, Page
 from schedocr.core.units import GIB
 from schedocr.eventlog import EventLog, read_events
-from schedocr.node.assembly import ProcessAssembly
-from schedocr.node.loop import Node
-from schedocr.node.pool import ProcessPool
-from schedocr.node.render import PageImages, describe, render
+from schedocr.node.build import NodeConfig, start_node
+from schedocr.node.render import describe, render
 from schedocr.node.sinks import LogSink
 from schedocr.node.sources import Arrival, ScheduledJobs
-from schedocr.planner.planner import Planner, WorkerSpec
-from schedocr.planner.policies import BASELINES, make_policies
-from schedocr.runtime.budget import BudgetSplit
-from schedocr.worker.process import WorkerConfig
-from schedocr.workflow.ppstructure.workflow import PPStructureV3
+from schedocr.planner.policies import BASELINES
 
 pytestmark = pytest.mark.gpu
 
@@ -44,30 +37,25 @@ def test_the_node_turns_real_pages_into_markdown_on_a_4_gib_worker(tmp_path: Pat
         for i, info in enumerate(infos)
     ]
     refs = {p.page_id: info.ref for p, info in zip(pages, infos, strict=True)}
-    profiles = load_profiles(PROFILE)
-    catalog = load_catalog(CATALOG)
-    w = WorkerId("w0")
-    planner = Planner(
-        PPStructureV3(),
-        profiles,
-        catalog.use,
-        [WorkerSpec(w, BUDGET, profiles.context_bytes)],
-        make_policies(profiles, **BASELINES["B1"]),
+    # the product's path: budget split, planner and processes as `serve` builds them
+    cfg = NodeConfig(
+        catalog=CATALOG,
+        profile=PROFILE,
+        budget_bytes=BUDGET,
+        switches=BASELINES["B1"],
+        model_dir=model_dir(),
+        assembly_processes=2,
     )
-    budget = BudgetSplit(BUDGET, profiles.context_bytes)
-    pool = ProcessPool([WorkerConfig(w, CATALOG, budget, model_dir=model_dir().resolve())])
-    assembly = ProcessAssembly(catalog.workflow, processes=2)
-    images = PageImages(lambda p: render(refs[p.page_id]))
     sink = PagesSink()
     events = tmp_path / "events.jsonl"
-    try:
-        with EventLog(events, "gpu") as log:
-            node = Node(planner, pool, images, assembly, [sink, LogSink(log)])
-            node.serve(ScheduledJobs([Arrival(0, Job.arrive(p.job_id, (p,), 0)) for p in pages]))
-    finally:
-        pool.close()
-        assembly.close()
-        images.close()
+    with (
+        start_node(cfg, lambda p: render(refs[p.page_id])) as node,
+        EventLog(events, "gpu") as log,
+    ):
+        node.serve(
+            ScheduledJobs([Arrival(0, Job.arrive(p.job_id, (p,), 0)) for p in pages]),
+            [sink, LogSink(log)],
+        )
 
     done = sink.pages
     assert len(done) == PAGE_COUNT

@@ -18,9 +18,9 @@ curl localhost:8000/jobs/j1            # state, latency, on time
 curl localhost:8000/jobs/j1/result     # Markdown and blocks per page, once done
 ```
 
-The API is described at the top of `src/schedocr/server/app.py`. A job's deadline is its arrival + 10 s + 5 s per page. On SIGINT/SIGTERM the server stops taking jobs and finishes those it has.
+The API is described at the top of `src/schedocr/server/app.py`. A job's deadline is its arrival + 10 s + 5 s per page. On the first SIGINT/SIGTERM the server stops taking jobs (`/ready` and new submissions answer 503), finishes those it has while still answering status and result requests, then exits; a second signal stops the HTTP side at once.
 
-Monitoring: `make monitoring` starts Prometheus (`:9090`) and Grafana (`:3000`, dashboard "SchedOCR node") with Docker Compose (`deploy/`); Prometheus scrapes `/metrics` of a server on port 8000. Device memory there is the whole GPU (WSL2).
+Monitoring: `make monitoring` starts Prometheus (`:9090`) and Grafana (`:3000`, dashboard "SchedOCR node") with Docker Compose (`deploy/`); Prometheus scrapes `/metrics` of a server on port 8000 as `host.docker.internal:8000`: with Docker Desktop (WSL2) the default `--host 127.0.0.1` is reachable; with Docker Engine on Linux, start the server with `--host 0.0.0.0` (or the docker bridge address). Device memory there is the whole GPU (WSL2).
 
 Running experiments (`schedocr-bench`, a separate package that drives the product):
 
@@ -32,7 +32,7 @@ schedocr-bench report results/runs/mixed_b1_4g results/runs/mixed_p_4g
 make mlflow-log && make mlflow-ui      # every run under results/runs into MLflow, then browse it on :5000
 ```
 
-A trace is JSON lines (a `meta` header, then one job per line with its arrival time and pages, paths relative to `--pages-root`). `--each-page-once [--limit N]` makes a trace of one-page jobs. `replay` starts `schedocr serve` on a free port with the run's configuration, waits for `/ready`, sends every job at its time (open loop), waits until all have ended, then stops the server. A result directory holds one run: `config.json` (resolved configuration and trace header), `events.jsonl`, `pages/*.md` (named after the source image), `documents.jsonl`, `client.jsonl`/`client.json`, `memory.json`, `server.log` and `verdict.json`; `replay` refuses a directory that already holds a run unless `--overwrite`. `--baseline` sets every policy switch (`B0`, `B1`, `P`); `--set switch=value` overrides one (e.g. `--set order=fifo` for an ablation, `--set placement=fixed`). `report` computes the metrics of 04-experiments §4.5 from the event log and writes `metrics.json`. MLflow runs in its own environment (`uv run --with mlflow`), since it would change packages Paddle depends on; its store is `results/mlflow.db`.
+A trace is JSON lines (a `meta` header, then one job per line with its arrival time and pages, paths relative to `--pages-root`). `--each-page-once [--limit N]` makes a trace of one-page jobs. `replay` starts `schedocr serve` on a free port with the run's configuration, waits for `/ready`, sends every job at its time (open loop), waits until all have ended, then stops the server. A result directory holds one run: `config.json` (resolved configuration and trace header), `events.jsonl`, `pages/<job>/*.md` (named after the source image), `documents.jsonl`, `client.jsonl`/`client.json`, `memory.json`, `server.log` and `verdict.json`; `replay` refuses a directory that already holds a run unless `--overwrite`. `--baseline` sets every policy switch (`B0`, `B1`, `P`); `--set switch=value` overrides one (e.g. `--set order=fifo` for an ablation, `--set placement=fixed`). `report` computes the metrics of 04-experiments §4.5 from the event log and writes `metrics.json`. MLflow runs in its own environment (`uv run --with mlflow`), since it would change packages Paddle depends on; its store is `results/mlflow.db`.
 
 ## 7.2. WSL2 limits
 

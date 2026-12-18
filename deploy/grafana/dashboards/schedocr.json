@@ -109,7 +109,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "increase(schedocr_jobs_on_time_total[15m]) / clamp_min(sum(increase(schedocr_jobs_finished_total[15m])), 1)",
+          "expr": "sum(increase(schedocr_jobs_on_time_total[15m])) / clamp_min(sum(increase(schedocr_jobs_finished_total[15m])), 1)",
           "legendFormat": "on time",
           "datasource": {
             "type": "prometheus",
