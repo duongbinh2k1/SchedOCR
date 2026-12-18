@@ -180,7 +180,7 @@ def replay(
     out: Annotated[Path, typer.Option(help="Result directory.")],
     budget_gib: Annotated[float, typer.Option(help="VRAM budget per worker.")] = 4.0,
     workers: int = 1,
-    baseline: Annotated[str, typer.Option(help="B0, B1, P or P+admission.")] = "B1",
+    baseline: Annotated[str, typer.Option(help="B0, B1 or P.")] = "B1",
     set_: Annotated[
         list[str] | None,
         typer.Option("--set", help="Override one policy switch of the baseline: switch=value."),
@@ -278,7 +278,7 @@ def report(
     from schedocr.core.units import MIB
 
     typer.echo(
-        f"{'run':32} {'jobs':>4} {'fail':>4} {'rej':>4} {'on time':>7} {'short':>5} {'long':>5} "
+        f"{'run':32} {'jobs':>4} {'fail':>4} {'on time':>7} {'short':>5} {'long':>5} "
         f"{'good/s':>6} "
         f"{'pages/s':>7} {'p50 s':>6} {'p95 s':>6} {'short95':>7} {'OOM':>4} {'loads':>5} "
         f"{'held MiB':>8}"
@@ -291,7 +291,7 @@ def report(
         m = run_metrics(run)
         peak = max(m.reserved_peak_bytes.values(), default=0) // MIB
         typer.echo(
-            f"{run.name:32} {m.jobs:4d} {m.jobs_failed:4d} {m.jobs_rejected:4d} "
+            f"{run.name:32} {m.jobs:4d} {m.jobs_failed:4d} "
             f"{m.on_time_rate:7.2f} {m.short_on_time_rate:5.2f} {m.long_on_time_rate:5.2f} "
             f"{m.goodput_pages_s:6.3f} {m.throughput_pages_s:7.3f} {m.page_p50_s:6.1f} "
             f"{m.page_p95_s:6.1f} {m.short_job_p95_s:7.1f} {m.ooms:4d} {m.loads:5d} {peak:8d}"

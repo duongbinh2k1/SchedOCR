@@ -7,7 +7,7 @@ Sections marked **[new]** are outlines, to be designed in detail when implemente
 ```python
 class Planner:
     def __init__(self, workflow, profiles, use, workers: Sequence[WorkerSpec], policies: Policies)
-    def submit(self, job: Job, now_ns: int) -> bool             # False: rejected by admission (§3.9)
+    def submit(self, job: Job, now_ns: int) -> None
     def on_result(self, result: Result, now_ns: int) -> None
     def step(self, now_ns: int) -> list[Command]                # one command per idle worker
     def take_ready(self) -> list[PageOutputs]                   # pages whose tasks are all done
@@ -30,7 +30,7 @@ class Planner:
 - Per page: tasks outstanding by kind, results gathered so far.
 - Per kind: ready queue.
 - Per worker: budget, resident models, running command, kinds it may run (placement). Resident memory is counted with the **profiled** weights: the weights a worker reports right after a load are logged only, since device readings lag on WSL2.
-- Learned: which kinds create which; per-input memory floors after OOM; GPU time per page.
+- Learned: which kinds create which; per-input memory floors after OOM.
 
 ## 3.3. Cost model
 
@@ -84,12 +84,9 @@ Memory comes from NVML (Paddle's counters miss predictor memory); readings settl
 
 Dropped with its experiment (D-15). Batch run time still grows with the longest output (`run.per_out_ns`, fitted from measured `max_out`); the planner does not predict it.
 
-## 3.9. Admission control (C4)
+## 3.9. Admission control (removed)
 
-- On arrival, estimate the job's finish time from the work ahead of its deadline and the node's measured GPU time per page.
-- If it cannot finish on time and the node is overloaded, reject it immediately (fast failure) rather than accept it and make other jobs late. Variants to compare: no admission; reject when predicted late; reject only when the queue exceeds a GPU-time horizon.
-- Rejected jobs count against the on-time rate in every report; the gain must appear as goodput, not as a smaller denominator.
-- Implementation (`planner/admission.py`, switch `admission={off,late,horizon}`): work is estimated from the measured GPU time per finished page (moving average; a task's share of its batch's time); before a page has finished, every job is admitted. `late` predicts finish = now + (pages left of admitted jobs due no later + the job's pages) × page time / live workers and rejects when that is after the deadline and there is work ahead (a job late on an idle node is admitted). `horizon` rejects while queued GPU time per worker exceeds 120 s. `submit` returns whether the job was admitted; a rejection is a `job_rejected` event with the reason and the predicted finish.
+Rejecting jobs predicted late on arrival was built and measured under overload, then dropped with its experiment (D-21). Every job that arrives is accepted.
 
 ## 3.10. Placement on several workers (C3)
 
@@ -202,8 +199,6 @@ PP-StructureV3's assembler (`workflow/ppstructure/assemble.py`) reuses PaddleX 3
 | Event | Fields |
 |---|---|
 | `job_arrived` | job, pages, deadline |
-| `job_admitted` | job |
-| `job_rejected` | job, reason, predicted finish |
 | `load` / `evict` | worker, model, time (load also bytes) |
 | `batch_start` / `batch_done` | worker, model, size, free bytes (start); timing, peak bytes, reserved peak bytes, max output (done) |
 | `oom` | worker, model, size, free bytes |
@@ -217,4 +212,4 @@ PP-StructureV3's assembler (`workflow/ppstructure/assemble.py`) reuses PaddleX 3
 - `configs/models.yaml`: per kind, the adapter, runtime and options (precision included).
 - `configs/profiles/*.yaml`: cost-model coefficients per GPU, with how they were measured (`source`).
 - Run options (budget, workers, policy switches, trace) on the CLI; every run writes its full resolved config next to its event log.
-- Policy switches instead of separate policies: `order={fifo,edf}`, `batch={fixed,memory}`, `residency={all,lru,lookahead}`, `oom={basic,recover}`, `admission={off,late,horizon}`, `placement={shared,fixed}`. Baselines are named combinations (`BASELINES`: B0, B1, P, P+admission; §4.3 of 04-experiments); `replay --set switch=value` overrides one switch.
+- Policy switches instead of separate policies: `order={fifo,edf}`, `batch={fixed,memory}`, `residency={all,lru,lookahead}`, `oom={basic,recover}`, `placement={shared,fixed}`. Baselines are named combinations (`BASELINES`: B0, B1, P; §4.3 of 04-experiments); `replay --set switch=value` overrides one switch.

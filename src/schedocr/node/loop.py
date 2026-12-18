@@ -157,8 +157,7 @@ class Node:
         return wait
 
     def _submit(self, job: Job, now: int) -> None:
-        if not self._planner.submit(job, now):
-            return  # rejected
+        self._planner.submit(job, now)
         for page in job.pages:
             self._pages[page.page_id] = page
             self._images.prefetch(page)

@@ -118,6 +118,12 @@ Each entry: context, decision, consequences. Newest last.
 - **Decision:** remove phase 2: the dispatcher, the node link and its protocol, the node report, the `node` and `dispatch` commands, E5, RQ4, H4 and C5 (C6 and C7 become C5 and C6). D-01 and D-02 are superseded on that point. The E5 results are archived outside the repository.
 - **Consequences:** the system and the thesis cover one GPU with one or several workers; several GPUs are future work.
 
+### D-21 · 2026-12-18 · Admission control and the overload experiment removed
+
+- **Context:** E4 swept the load at 4 GiB (0.5, 1, 2× capacity) for B1, P and P with admission. P was on time more often than B1 at every load, admission added little (0.95 against 0.90 at 0.5×, 0.60 against 0.55 at 1×, the same at 2×), and at 2× P's goodput fell below B1's because EDF keeps serving jobs already late. The thesis is kept to the budget and the workers on one GPU.
+- **Decision:** remove admission control (`planner/admission.py`, the `admission` switch, P+admission, `job_admitted` / `job_rejected`, the per-page GPU time only it used), E4, RQ3, H3 and C4 (C5 and C6 become C4 and C5). The E4 results are archived outside the repository.
+- **Consequences:** every job that arrives is accepted. Overload behaviour, and EDF's known weakness there, are future work.
+
 ## Open
 
-- Job intake: in-process trace replay only.
+- Job intake: in-process trace replay only; every job is accepted.

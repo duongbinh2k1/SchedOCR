@@ -21,7 +21,6 @@ class PageState:
     outstanding: int = 0  # tasks queued or running
     tasks: dict[TaskId, Task] = field(default_factory=dict)
     outputs: dict[TaskId, TaskOutput] = field(default_factory=dict)
-    gpu_ns: float = 0.0  # its tasks' shares of their batches' time
 
 
 @dataclass(slots=True)

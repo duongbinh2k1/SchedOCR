@@ -105,7 +105,7 @@ def test_a_page_runs_through_the_whole_pipeline() -> None:
     )
     assert page.outputs.keys() == page.tasks.keys()
     evs = [e.ev for e in p.take_events()]
-    assert evs[:3] == [Ev.PLACEMENT, Ev.JOB_ARRIVED, Ev.JOB_ADMITTED] and evs[-2:] == [
+    assert evs[:2] == [Ev.PLACEMENT, Ev.JOB_ARRIVED] and evs[-2:] == [
         Ev.PAGE_DONE,
         Ev.JOB_DONE,
     ]
@@ -336,27 +336,6 @@ def test_edf_lets_a_short_job_pass_a_long_one() -> None:
     drive(p)
     done = [e.fields["job"] for e in p.take_events() if e.ev is Ev.JOB_DONE]
     assert done == ["short", "long"]
-
-
-def test_admission_rejects_jobs_that_cannot_make_it_under_overload() -> None:
-    p = planner("P+admission")
-
-    def slow(cmd: Command) -> int:
-        return 3_000_000_000 if isinstance(cmd, Run) else 10  # 3 s per batch
-
-    p.submit(job("first", pages=1, size=10), 0)
-    drive(p, wall=slow)  # measures a page's GPU time
-    assert p.submit(job("a", pages=4, arrival_ns=1, size=10), 1)
-    for i in range(10):
-        p.submit(job(f"b{i}", pages=4, arrival_ns=2 + i, size=10), 2 + i)
-    events = p.take_events()
-    rejected = [e.fields["job"] for e in events if e.ev is Ev.JOB_REJECTED]
-    admitted = [e.fields["job"] for e in events if e.ev is Ev.JOB_ADMITTED]
-    assert rejected and "a" in admitted
-    assert not set(rejected) & set(admitted)
-    drive(p, wall=slow)  # rejected jobs are never run, the rest finish
-    done = {e.fields["job"] for e in p.take_events() if e.ev is Ev.JOB_DONE}
-    assert done == set(admitted) - {"first"}
 
 
 AUTOREGRESSIVE = (TaskKind.FORMULA, TaskKind.TABLE)

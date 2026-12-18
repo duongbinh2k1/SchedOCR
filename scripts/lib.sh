@@ -79,7 +79,7 @@ report() {
   "${SCHEDOCR[@]}" report "${dirs[@]}" | tee "results/$1.txt"
 }
 
-# times load factor: load x factor, for load sweeps.
+# times load factor: load x factor.
 times() { python3 -c "print(round($1 * $2, 4))"; }
 
 # tag 0.15 -> 015, for names.

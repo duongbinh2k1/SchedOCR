@@ -13,7 +13,7 @@
 │                         │      Planner       │  pure logic:          │
 │                         │  order · batch ·   │  events in,           │
 │                         │  residency · OOM · │  commands out         │
-│                         │  placement · admit │                       │
+│                         │  placement         │                       │
 │                         └──┬─────────────▲───┘                       │
 │                  commands  │             │ results / OOM / timing    │
 │                         ┌──▼─────────────┴───┐                       │
@@ -33,13 +33,13 @@
                           └──────────── one GPU ───────────┘
 ```
 
-The node is **centralized**: one planner owns every decision for one GPU (RQ1–RQ3). Several GPUs are out of scope (D-20).
+The node is **centralized**: one planner owns every decision for one GPU (RQ1, RQ2). Several GPUs are out of scope (D-20).
 
 ## 2.2. Components
 
 | Component | Process | Responsibility |
 |---|---|---|
-| Intake | node | Accepts jobs (in-process for trace replay), stamps arrival time and deadline, applies admission control (planner decision) |
+| Intake | node | Accepts jobs (in-process for trace replay), stamps arrival time and deadline |
 | Render pool | CPU threads | Page sizes from the document header at intake (PDF via PyMuPDF, images via Pillow); decoding started when a job is submitted, off the loop; an image is held only while its page is in flight |
 | Planner | node (library) | All scheduling decisions. No I/O, no clock, no Paddle: driven by events, returns commands |
 | Node loop | node | The only place with I/O: feeds events (arrivals, results, timer ticks) to the planner, sends its commands to workers through a `WorkerPool` (worker processes over ZeroMQ, or in-process workers for tests), hands finished pages to assembly, writes the event log |
@@ -74,7 +74,7 @@ page ─┬─► layout ──► regions ─┬─► table crops ──► ta
 
 ## 2.6. Observability
 
-Every decision and outcome is an event in a JSONL log (arrival, admission, batch start/done with timing and peak memory, load, evict, OOM, placement, page done, job done). All metrics in reports are computed from this log by the bench tools; nothing is measured by hand.
+Every decision and outcome is an event in a JSONL log (arrival, batch start/done with timing and peak memory, load, evict, OOM, placement, page done, job done). All metrics in reports are computed from this log by the bench tools; nothing is measured by hand.
 
 ## 2.7. Code layout
 
@@ -84,7 +84,7 @@ src/schedocr/
                commands and results, errors, event names            (pure)
   config/      loading configs/models.yaml and profiles into core types
   planner/     the planner: state, cost model, ordering, batching, residency, OOM,
-               placement, admission                                   (pure)
+               placement                                              (pure)
   workflow/    Workflow protocol and the PP-StructureV3 workflow (task expansion is pure;
                assembly to Markdown/JSON lives in workflow/*/assemble.py, CPU only)
   models/      ModelAdapter protocol, adapter registry, adapters per runtime

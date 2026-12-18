@@ -8,7 +8,6 @@ Eight months from mid-December 2026, one GPU (several GPUs dropped, D-20).
 |---|---|---|
 | 1 | Skeleton: package layout, config, event log, worker process with budget enforcement, profiling tool, single-worker planner with FIFO + fixed batches (B0, B1) | B0 parses OmniDocBench pages with reference quality; `check-budget` passes |
 | 2 | EDF, memory-aware batching, lookahead residency, OOM recovery, several workers with shared or fixed placement; trace replay and metrics | E1 and E3 run end to end; no failed jobs at 4 GiB |
-| 3 | Admission control; load sweep tooling | E4 runs end to end |
 | 4 | All single-node experiments; figures | All single-node results final; draft of the thesis chapters on the single node |
 | 5–6 | Writing; remaining fixes | Full thesis draft |
 | 7–8 | Buffer, review, defense preparation | |
@@ -43,12 +42,11 @@ Eight months from mid-December 2026, one GPU (several GPUs dropped, D-20).
 - [x] Memory-aware batching: similar mates from a window, activation estimate within the free budget
 - [x] Lookahead residency (next use from queues and learned kind edges)
 - [x] OOM recovery: cap with ceiling, learned activation scale, input floors, one retry at full room
-- [x] Experiment scripts `e0.sh`–`e4.sh` on `lib.sh` (04-experiments §4.7)
+- [x] Experiment scripts `e0.sh`–`e3.sh` on `lib.sh` (04-experiments §4.7)
 - [x] E0
 - [x] E1 (rerun on an exact-load trace, D-17)
 - [x] Multi-worker placement: shared, fixed split (C3; automatic placement removed, D-19)
-- [x] Admission control: `late` and `horizon` variants (C4)
-- [x] E2 (three repeats, D-16), E3, E4
+- [x] E2 (three repeats, D-16), E3
 - [x] Failure handling per 02-architecture §2.5: dead workers restarted (at most 3 times), their kinds covered meanwhile; a crashed batch retried once, alone, then its job fails; stall detection; children exit with their node
 - [x] Measurement: device memory sampled through the run, allocator high-water mark per worker, post-run memory check (`memory.json`; `report` leaves failing runs out), assembly warm-up, commit and command line in `config.json`
 
@@ -60,4 +58,4 @@ Kept here so that none of it is mistaken for done.
 - A tool aggregating repeats (04-experiments §4.1); `report` shows runs one by one.
 - Quality of P's output: not scored (the scorer was removed, D-15). P runs the same models with the same pre- and post-processing as B0, which matched the reference on 100 pages (D-11).
 - No comparison with an industrial serving system (PaddleX serving, D-12, removed in D-15).
-- A swapped model (another formula model or a second runtime) showing the planner adapts with only an adapter and a profile (C5; D-15).
+- A swapped model (another formula model or a second runtime) showing the planner adapts with only an adapter and a profile (C4; D-15).
