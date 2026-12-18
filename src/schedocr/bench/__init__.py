@@ -1,1 +1,1 @@
-"""Traces, replay, metrics from event logs and OmniDocBench scoring."""
+"""Traces, replay, metrics from event logs, memory check."""

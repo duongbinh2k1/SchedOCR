@@ -8,4 +8,8 @@ class OutOfMemory(Exception):  # noqa: N818 - reads as a condition, like MemoryE
 
 
 class ConfigError(ValueError):
-    """A configuration or profile file is invalid."""
+    """A configuration, a profile or a worker budget is invalid."""
+
+
+class DuplicateJobError(ValueError):
+    """A job id was submitted twice."""

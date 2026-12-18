@@ -50,11 +50,35 @@ Eight months from mid-December 2026, one GPU (several GPUs dropped, D-20).
 - [x] Failure handling per 02-architecture §2.5: dead workers restarted (at most 3 times), their kinds covered meanwhile; a crashed batch retried once, alone, then its job fails; stall detection; children exit with their node
 - [x] Measurement: device memory sampled through the run, allocator high-water mark per worker, post-run memory check (`memory.json`; `report` leaves failing runs out), assembly warm-up, commit and command line in `config.json`
 
+## 5.4. Restructure: product and bench apart (D-22)
+
+Target layout:
+
+```
+src/schedocr/            the product; never imports schedocr_bench
+  core/ planner/ workflow/ models/ runtime/ worker/ config/ profiling/
+  node/                  loop, pools, job sources (Protocol), event sinks, build.py (a running
+                         node from a NodeConfig; warm-up before the clock)
+  server/                HTTP app (submit, status, result, /ready, /info), job store,
+                         Prometheus sink
+  cli.py                 schedocr serve | parse | profile | env-check | check-budget | version
+src/schedocr_bench/      research only: dataset, trace, client (open-loop HTTP load), harness
+                         (memory watch, spawns serve per run), metrics, memory check,
+                         provenance, MLflow logging, report; cli: schedocr-bench
+deploy/                  docker compose: Prometheus + Grafana with a dashboard
+```
+
+- [x] A. Clean in place: dead code, error types, dependencies, logging (script traps and provenance go with D, test helpers with B)
+- [ ] B. Planner split (job book, coverage), explicit SLO, per-worker overhead in `WorkerSpec`
+- [ ] C. Job sources and sinks in the node loop, `node/build.py`, `schedocr_bench` package, `parse`
+- [ ] D. `serve` (deadline stamped on receipt), bench client and harness (one server per run), in-process replay removed after a parity check
+- [ ] E. Prometheus sink and Grafana dashboard; MLflow logging of runs
+- [ ] F. Docs; GPU tests; a short parity run against the old numbers; E0–E3 rerun
+
 ## 5.4. Designed but not done
 
 Kept here so that none of it is mistaken for done.
 
-- HTTP intake for clients (the node serves a trace only).
 - A tool aggregating repeats (04-experiments §4.1); `report` shows runs one by one.
 - Quality of P's output: not scored (the scorer was removed, D-15). P runs the same models with the same pre- and post-processing as B0, which matched the reference on 100 pages (D-11).
 - No comparison with an industrial serving system (PaddleX serving, D-12, removed in D-15).

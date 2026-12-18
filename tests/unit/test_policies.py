@@ -123,3 +123,11 @@ def test_lookahead_evicts_the_model_needed_last() -> None:
     victim = Lookahead().victim(w, rec, uses.get)
     assert victim == det
     assert Lookahead().victim(w, rec, lambda m: None if m == det else (1,)) == det
+
+
+def test_recover_oom_forgets_finished_tasks() -> None:
+    oom = RecoverOom(PROFILES)
+    oom.input_failed(TaskId(1), 100, 1000)
+    assert oom.floor(TaskId(1)) == 100
+    oom.forget([TaskId(1)])
+    assert oom.floor(TaskId(1)) == 0 and not oom.failures

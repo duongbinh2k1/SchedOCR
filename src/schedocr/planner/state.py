@@ -27,7 +27,6 @@ class PageState:
 class JobState:
     job: Job
     pages_left: set[PageId]
-    failed: str | None = None  # the reason, once failed
 
 
 @dataclass(slots=True)
@@ -80,13 +79,10 @@ class ReadyQueues:
             raise ValueError("taking tasks that are not queued")
         self._queues[kind] = kept
 
-    def remove_job(self, job_id: JobId) -> list[Task]:
-        """Drop every queued task of a job (it failed); returns them."""
-        removed: list[Task] = []
+    def remove_job(self, job_id: JobId) -> None:
+        """Drop every queued task of a job (it failed)."""
         for kind, queue in self._queues.items():
-            removed += [e[2] for e in queue if e[2].job_id == job_id]
             self._queues[kind] = [e for e in queue if e[2].job_id != job_id]
-        return removed
 
     def kinds(self) -> Iterator[TaskKind]:
         return (k for k, queue in self._queues.items() if queue)

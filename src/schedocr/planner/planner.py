@@ -25,6 +25,7 @@ from schedocr.core.commands import (
     RunOom,
     WorkerDied,
 )
+from schedocr.core.errors import ConfigError, DuplicateJobError
 from schedocr.core.events import Ev, Event
 from schedocr.core.ids import JobId, PageId, TaskId, WorkerId
 from schedocr.core.jobs import Job, Task
@@ -54,7 +55,7 @@ class Planner:
     ) -> None:
         missing = [k for k in workflow.kinds if k not in use or use[k] not in profiles]
         if missing:
-            raise ValueError(f"no profiled model for {sorted(missing)}")
+            raise ConfigError(f"no profiled model for {sorted(missing)}")
         self._workflow = workflow
         self._profiles = profiles
         self._use = {k: use[k] for k in workflow.kinds}
@@ -84,7 +85,7 @@ class Planner:
                 if profiles[self._use[k]].weights_bytes > w.free_bytes(profiles.context_bytes)
             )
             if too_big:
-                raise ValueError(f"{w.worker_id}: a budget that fits no model of {too_big}")
+                raise ConfigError(f"{w.worker_id}: a budget that fits no model of {too_big}")
         self._place(policies.placement.initial(self._placement_view()), 0)
 
     # --- inputs -------------------------------------------------------------------------
@@ -92,7 +93,7 @@ class Planner:
     def submit(self, job: Job, now_ns: int) -> None:
         """A job arrives: all its pages are registered first, then their root tasks queued."""
         if job.job_id in self._jobs:
-            raise ValueError(f"{job.job_id} submitted twice")
+            raise DuplicateJobError(f"{job.job_id} submitted twice")
         self._emit(
             Ev.JOB_ARRIVED,
             now_ns,
@@ -211,8 +212,7 @@ class Planner:
         for model in sorted(worker.resident):
             if model.kind not in worker.kinds:
                 return Evict(worker.worker_id, model)  # its kind moved away
-        weights = {m: self._profiles[m].weights_bytes for m in self._models_of(worker)}
-        for model in self._policies.residency.preload(worker, weights):
+        for model in self._policies.residency.preload(worker, self._models_of(worker)):
             if self._fits(worker, model):
                 return Load(worker.worker_id, model)
         kind = self._next_kind(worker)
@@ -482,6 +482,7 @@ class Planner:
             for task_id in page.tasks:
                 self._page_of_task.pop(task_id, None)
                 self._crashed.discard(task_id)
+            self._policies.oom.forget(page.tasks)
 
     def _order_key(self, task: Task) -> tuple[int, ...]:
         return self._policies.ordering.key(

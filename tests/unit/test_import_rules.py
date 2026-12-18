@@ -9,11 +9,16 @@ import pytest
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "schedocr"
 PURE = ["core", "planner", "workflow"]
-FORBIDDEN = {"paddle", "paddlex", "paddleocr", "zmq", "time", "os", "io", "socket", "subprocess"}
+FORBIDDEN = {
+    "paddle", "paddlex", "paddleocr", "cv2", "zmq", "time", "os", "io", "socket", "subprocess"
+}  # fmt: skip
 # A workflow's assembly module runs in the assembly processes, never in the planner: it may
 # use the pure-Python part of PaddleX (still not Paddle itself).
 ASSEMBLY_MODULE = "assemble.py"
 ASSEMBLY_ALLOWED = {"paddlex"}
+# A workflow's input module cuts model inputs in the worker processes: it may use OpenCV.
+INPUTS_MODULE = "inputs.py"
+INPUTS_ALLOWED = {"cv2"}
 # allowed imports from inside the package, per pure package
 ALLOWED_INTERNAL = {
     "core": {"core"},
@@ -39,11 +44,13 @@ def test_pure_packages_import_nothing_impure(package: str) -> None:
     for path in sorted((SRC / package).rglob("*.py")):
         for name in _imports(path):
             top = name.split(".")[0]
-            exempt = path.name == ASSEMBLY_MODULE and top in ASSEMBLY_ALLOWED
+            exempt = (path.name == ASSEMBLY_MODULE and top in ASSEMBLY_ALLOWED) or (
+                path.name == INPUTS_MODULE and top in INPUTS_ALLOWED
+            )
             if top in FORBIDDEN and not exempt:
                 bad.append(f"{path.relative_to(SRC)}: {name}")
-            if package == "planner" and name.endswith(".assemble"):
-                bad.append(f"{path.relative_to(SRC)}: {name} (assembly is not for the planner)")
+            if package == "planner" and name.endswith((".assemble", ".inputs")):
+                bad.append(f"{path.relative_to(SRC)}: {name} (for worker or assembly processes)")
             if top == "schedocr":
                 sub = name.split(".")[1] if "." in name else ""
                 if sub not in ALLOWED_INTERNAL[package]:

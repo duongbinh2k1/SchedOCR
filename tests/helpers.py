@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
+from schedocr.config.loader import NO_RESIZE
 from schedocr.core.ids import JobId, PageId
 from schedocr.core.jobs import Job, Page
 from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ModelProfile
 from schedocr.core.spec import AdapterSpec, InputResize
-
-NO_RESIZE = InputResize()
 
 
 def job(job_id: str = "j1", pages: int = 1, arrival_ns: int = 0, size: int = 1000) -> Job:

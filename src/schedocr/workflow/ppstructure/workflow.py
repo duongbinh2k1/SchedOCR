@@ -36,16 +36,10 @@ MASK_ATTR = "mask"
 @workflows.register("ppstructure-v3")
 class PPStructureV3:
     name = "ppstructure-v3"
-    kinds = frozenset(TaskKind)
+    kinds = frozenset(
+        {TaskKind.LAYOUT, TaskKind.TEXT_DET, TaskKind.TEXT_REC, TaskKind.TABLE, TaskKind.FORMULA}
+    )
     head_kinds = frozenset({TaskKind.LAYOUT, TaskKind.TEXT_DET})
-
-    def __init__(
-        self,
-        table_labels: frozenset[str] = TABLE_LABELS,
-        formula_labels: frozenset[str] = FORMULA_LABELS,
-    ) -> None:
-        self._table_labels = table_labels
-        self._formula_labels = formula_labels
 
     def start(self, job: Job, page: Page, new_id: NewTaskId) -> list[Task]:
         return [
@@ -63,15 +57,15 @@ class PPStructureV3:
     def children(self, task: Task, output: TaskOutput, new_id: NewTaskId) -> list[Task]:
         if task.kind is TaskKind.LAYOUT:
             assert isinstance(output, LayoutOutput)
-            formulas = tuple(r.box for r in output.regions if r.label in self._formula_labels)
+            formulas = tuple(r.box for r in output.regions if r.label in FORMULA_LABELS)
             mask: dict[str, object] = {MASK_ATTR: formulas} if formulas else {}
             out = [replace(task, task_id=new_id(), kind=TaskKind.TEXT_DET, parent=task.task_id,
                            attrs=mask)]  # fmt: skip
             for region in output.regions:
-                if region.label in self._table_labels:
+                if region.label in TABLE_LABELS:
                     attrs = {"label": region.label, **mask}
                     out.append(_crop(task, TaskKind.TABLE, region.box, new_id, attrs))
-                elif region.label in self._formula_labels:
+                elif region.label in FORMULA_LABELS:
                     attrs = {"label": region.label}
                     out.append(_crop(task, TaskKind.FORMULA, region.box, new_id, attrs))
             return out
