@@ -10,7 +10,7 @@ cells=("1 8 shared" "2 4 shared" "2 4 fixed" "3 4 fixed")
 for r in $(seq 1 "$REPEATS"); do
   for cell in "${cells[@]}"; do
     set -- $cell
-    run e3 "$1x$2_$3" "$r" "${SCHEDOCR[@]}" replay "$trace" --baseline P \
+    run e3 "$1x$2_$3" "$r" "${BENCH[@]}" replay "$trace" --baseline P \
       --workers "$1" --budget-gib "$2" --set placement="$3"
   done
 done

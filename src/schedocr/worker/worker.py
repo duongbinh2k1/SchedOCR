@@ -8,7 +8,7 @@ from its page image by the workflow.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 
 from schedocr.config.loader import ModelEntry
 from schedocr.core.commands import (
@@ -28,11 +28,10 @@ from schedocr.core.errors import OutOfMemory
 from schedocr.core.ids import PageId, WorkerId
 from schedocr.core.kinds import ModelKey
 from schedocr.core.spec import AdapterSpec
+from schedocr.core.units import Clock
 from schedocr.models.base import ModelAdapter, build_adapter
 from schedocr.runtime.base import Runtime
 from schedocr.workflow.base import Workflow
-
-Clock = Callable[[], int]
 
 
 class Worker:

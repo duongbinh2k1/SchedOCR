@@ -13,13 +13,13 @@ do_or_print make check-budget
 say "smoke run: 5 one-page jobs, P, ${budget} GiB; must finish with no failed job"
 smoke=$TRACES/e0_smoke.jsonl
 mkdir -p "$TRACES"
-[ -f "$smoke" ] || do_or_print "${SCHEDOCR[@]}" trace "$smoke" --mix mixed --each-page-once \
+[ -f "$smoke" ] || do_or_print "${BENCH[@]}" trace "$smoke" --mix mixed --each-page-once \
   --limit 5 --pages-per-s 0.5 --seed 0 >/dev/null
-run e0 smoke_${budget}g 1 "${SCHEDOCR[@]}" replay "$smoke" --baseline P \
+run e0 smoke_${budget}g 1 "${BENCH[@]}" replay "$smoke" --baseline P \
   --budget-gib "$budget"
 
 burst=$(make_trace e0_burst_mixed mixed 100 1 10)
-run e0 capacity_mixed_${budget}g 1 "${SCHEDOCR[@]}" replay "$burst" --baseline P \
+run e0 capacity_mixed_${budget}g 1 "${BENCH[@]}" replay "$burst" --baseline P \
   --budget-gib "$budget"
 report e0
 echo "capacity = the pages/s column of the capacity_mixed row; pass it to e1-e3"

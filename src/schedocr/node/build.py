@@ -1,0 +1,129 @@
+"""A running node from its configuration: what ``parse``, ``serve`` and the bench all start.
+
+``start_node`` loads the catalog and profile, builds the planner, starts the worker and
+assembly processes and waits until both are warm, so a run's clock starts on a ready node.
+"""
+
+from __future__ import annotations
+
+import importlib
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from schedocr.config.loader import Catalog, load_catalog, load_profiles
+from schedocr.core.contracts import Image
+from schedocr.core.ids import WorkerId
+from schedocr.core.jobs import Page
+from schedocr.core.kinds import ModelKey, TaskKind
+from schedocr.core.profile import ProfileSet
+from schedocr.node.assembly import ProcessAssembly
+from schedocr.node.loop import Node
+from schedocr.node.pool import ProcessPool
+from schedocr.node.render import PageImages
+from schedocr.node.sinks import NodeSink
+from schedocr.node.sources import JobSource
+from schedocr.planner.planner import Planner, WorkerSpec
+from schedocr.planner.policies import BASELINES, make_policies
+from schedocr.plugins import load_builtin
+from schedocr.runtime.budget import BudgetSplit, outside_allocator
+from schedocr.worker.process import WorkerConfig
+from schedocr.workflow.base import workflows
+
+# The policies a node runs with unless told otherwise: the planner's full set (04 §4.2).
+DEFAULT_POLICY = "P"
+
+
+@dataclass(frozen=True, slots=True)
+class NodeConfig:
+    catalog: Path
+    profile: Path
+    budget_bytes: int  # per worker
+    workers: int = 1
+    # policy switches (planner/policies.py), e.g. a baseline's
+    switches: Mapping[str, str] = field(default_factory=lambda: dict(BASELINES[DEFAULT_POLICY]))
+    assembly_processes: int = 2
+    device_index: int = 0
+    model_dir: Path = Path("models")
+    runtime: str = "paddle"
+    plugins: tuple[str, ...] = ()  # extra plugin modules for workers and assembly (tests)
+
+
+def make_planner(
+    catalog: Catalog,
+    profiles: ProfileSet,
+    workers: Sequence[WorkerId],
+    budget_bytes: int,
+    switches: Mapping[str, str],
+) -> Planner:
+    """The planner of a node whose workers each hold ``budget_bytes``; it accounts for the
+    same fixed cost per worker as each worker's allocator limit leaves out."""
+    overhead = outside_allocator(profiles.context_bytes)
+    return Planner(
+        workflows.get(catalog.workflow)(),
+        profiles,
+        catalog.use,
+        [WorkerSpec(w, budget_bytes, overhead) for w in workers],
+        make_policies(profiles, **switches),
+    )
+
+
+@dataclass(slots=True)
+class RunningNode:
+    """A started node; ``serve`` runs it until its job source is finished."""
+
+    config: NodeConfig
+    catalog: Catalog
+    profiles: ProfileSet
+    _planner: Planner
+    _pool: ProcessPool
+    _assembly: ProcessAssembly
+    _images: PageImages
+
+    @property
+    def overhead_bytes(self) -> int:
+        return outside_allocator(self.profiles.context_bytes)
+
+    @property
+    def use(self) -> Mapping[TaskKind, ModelKey]:
+        return self.catalog.use
+
+    def serve(self, source: JobSource, sinks: Sequence[NodeSink]) -> None:
+        Node(self._planner, self._pool, self._images, self._assembly, sinks).serve(source)
+
+
+@contextmanager
+def start_node(cfg: NodeConfig, read: Callable[[Page], Image]) -> Iterator[RunningNode]:
+    """Start the node's processes; ``read`` gives a page's image (it runs in threads)."""
+    load_builtin()
+    for module in cfg.plugins:
+        importlib.import_module(module)
+    catalog = load_catalog(cfg.catalog)
+    profiles = load_profiles(cfg.profile)
+    worker_ids = [WorkerId(f"w{i}") for i in range(cfg.workers)]
+    # checks every budget against the models before any process starts
+    planner = make_planner(catalog, profiles, worker_ids, cfg.budget_bytes, cfg.switches)
+    budget = BudgetSplit(cfg.budget_bytes, outside_allocator(profiles.context_bytes))
+    configs = [
+        WorkerConfig(
+            w,
+            cfg.catalog.resolve(),
+            budget,
+            runtime=cfg.runtime,
+            device_index=cfg.device_index,
+            model_dir=cfg.model_dir.resolve(),
+            plugins=cfg.plugins,
+            warm_up=next(iter(catalog.use.values())),
+        )
+        for w in worker_ids
+    ]
+    with ExitStack() as stack:
+        pool = ProcessPool(configs)  # returns once every worker has warmed up
+        stack.callback(pool.close)
+        assembly = ProcessAssembly(catalog.workflow, cfg.assembly_processes, cfg.plugins)
+        stack.callback(assembly.close)
+        images = PageImages(read)
+        stack.callback(images.close)
+        assembly.warm_up()
+        yield RunningNode(cfg, catalog, profiles, planner, pool, assembly, images)

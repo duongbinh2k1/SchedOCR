@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from schedocr.config.loader import load_catalog, save_profiles
+from schedocr.config.loader import load_catalog, load_profiles, save_profiles
 from schedocr.core.commands import Evict, Load, Run
 from schedocr.core.ids import WorkerId
 from schedocr.core.kinds import TaskKind
@@ -122,3 +122,13 @@ def measure_context(cfg: SessionConfig) -> int:
         worker.handle(Run(worker.worker_id, model, (tasks[kind][0],)))
         worker.handle(Evict(worker.worker_id, model))
     return Profiler(worker, runtime).context_bytes()
+
+
+def set_context(profile: Path, context: int) -> None:
+    """Replace a profile's ``context_bytes``, keeping everything else."""
+    import yaml
+
+    profiles = load_profiles(profile)
+    source = str(yaml.safe_load(profile.read_text()).get("source", ""))
+    source += f"; context re-measured after every model ran ({context} B)"
+    save_profiles(ProfileSet(profiles.gpu, context, list(profiles)), profile, source)

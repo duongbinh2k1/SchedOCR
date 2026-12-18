@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 import fakes
-from helpers import job, profile
+from helpers import PagesSink, job, profile
 from schedocr.config.loader import load_catalog
 from schedocr.core.commands import Result
 from schedocr.core.events import Ev
@@ -18,10 +18,11 @@ from schedocr.core.kinds import TaskKind
 from schedocr.core.profile import ProfileSet
 from schedocr.eventlog import EventLog, read_events
 from schedocr.node.assembly import Assembly, InlineAssembly
-from schedocr.node.intake import Arrival
 from schedocr.node.loop import STALL_NS, Node
 from schedocr.node.pool import InProcessPool, WorkerPool
 from schedocr.node.render import PageImages
+from schedocr.node.sinks import LogSink
+from schedocr.node.sources import Arrival, ScheduledJobs
 from schedocr.planner.planner import Planner, WorkerSpec
 from schedocr.planner.policies import BASELINES, make_policies
 from schedocr.worker.worker import Worker
@@ -48,7 +49,7 @@ Done = list[tuple[PageOutputs, PageDocument]]
 def run(
     pool: WorkerPool, catalog: Path, log: Path, jobs: int = 3, assembly: Assembly | None = None
 ) -> Done:
-    done: Done = []
+    sink = PagesSink()
     planner = make_planner(catalog, list(pool.workers))
     arrivals = [Arrival(i * 1_000_000, job(f"j{i}", pages=2, size=200)) for i in range(jobs)]
     images = PageImages(blank)
@@ -62,15 +63,14 @@ def run(
                 pool,
                 images,
                 assembly,
-                lambda p, d: done.append((p, d)),
-                events,
+                [sink, LogSink(events)],
                 clock=lambda: next(ticks),
             )
-            node.run(arrivals)
+            node.serve(ScheduledJobs(arrivals))
     finally:
         images.close()
         assembly.close()
-    return done
+    return sink.pages
 
 
 def test_the_node_runs_jobs_to_completion_and_logs_them(tmp_path: Path) -> None:
@@ -146,7 +146,7 @@ def test_a_run_that_stops_progressing_ends_with_an_error(tmp_path: Path) -> None
     planner = make_planner(catalog, list(pool.workers))
     ticks = itertools.count(0, STALL_NS // 100)
     node = Node(planner, pool, PageImages(blank), InlineAssembly(fakes.FakeAssembler()),
-                lambda p, d: None, clock=lambda: next(ticks))  # fmt: skip
+                clock=lambda: next(ticks))  # fmt: skip
     # its one batch never answers: the limit while a batch runs applies, not the idle one
     with pytest.raises(RuntimeError, match="no progress for 1800 s"):
-        node.run([Arrival(0, job("j0", pages=1, size=200))])
+        node.serve(ScheduledJobs([Arrival(0, job("j0", pages=1, size=200))]))

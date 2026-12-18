@@ -7,18 +7,20 @@ import sys
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[3]
+# git finds the repository from any directory inside it
+HERE = Path(__file__).resolve().parent
 
 
 def provenance() -> dict[str, Any]:
     def git(*args: str) -> str:
         done = subprocess.run(
-            ["git", "-C", str(ROOT), *args], capture_output=True, text=True, check=False
+            ["git", "-C", str(HERE), *args], capture_output=True, text=True, check=False
         )
         return done.stdout.strip() if done.returncode == 0 else ""
 
     return {
         "commit": git("rev-parse", "HEAD") or None,
-        "dirty": bool(git("status", "--porcelain", "--untracked-files=no")),
+        # new files not yet committed count too: they may be code the run used
+        "dirty": bool(git("status", "--porcelain")),
         "argv": sys.argv,
     }

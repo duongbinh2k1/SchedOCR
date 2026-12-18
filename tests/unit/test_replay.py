@@ -11,14 +11,16 @@ import pytest
 
 import fakes
 from helpers import profile
-from schedocr.bench.replay import RunConfig, replay
-from schedocr.bench.trace import Trace, TraceJob, TracePage
 from schedocr.config.loader import save_profiles
 from schedocr.core.events import Ev
 from schedocr.core.kinds import TaskKind
 from schedocr.core.profile import ProfileSet
 from schedocr.core.units import GIB
 from schedocr.eventlog import read_events
+from schedocr.node.build import NodeConfig
+from schedocr.planner.policies import BASELINES
+from schedocr_bench.replay import RunConfig, replay
+from schedocr_bench.trace import Trace, TraceJob, TracePage
 
 A = TracePage("a.png", 300, 200)
 
@@ -41,17 +43,17 @@ def test_a_trace_is_replayed_into_a_result_directory(tmp_path: Path) -> None:
     profiles = tmp_path / "profile.yaml"
     save_profiles(ProfileSet("fake", 50, [profile(k, "fake") for k in TaskKind]), profiles, "t")
     out = tmp_path / "run"
-    cfg = RunConfig(
-        out=out,
-        pages_root=images,
+    node = NodeConfig(
         catalog=catalog,
         profile=profiles,
         budget_bytes=GIB,
         workers=2,
+        switches=BASELINES["B1"],
         runtime="fake",
         plugins=("fakes",),
         assembly_processes=1,
     )
+    cfg = RunConfig(node, out=out, pages_root=images, watch_memory=False)
     replay(trace, cfg)
 
     assert [e["job"] for e in read_events(out / "events.jsonl", Ev.JOB_DONE)] == ["j0", "j1"]

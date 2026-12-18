@@ -1,4 +1,4 @@
-"""Where finished pages go: Markdown per page (for scoring) and a JSON line per page."""
+"""A node sink writing finished pages: Markdown per page and a JSON line per page."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from dataclasses import asdict
 from pathlib import Path
 from types import TracebackType
 
+from schedocr.core.events import Event
 from schedocr.core.ids import PageId
 from schedocr.node.render import PageRef
 from schedocr.workflow.base import PageDocument, PageOutputs
@@ -29,7 +30,10 @@ class DocumentWriter:
         self._pages.mkdir(parents=True, exist_ok=True)
         self._index = (out / "documents.jsonl").open("w", encoding="utf-8")
 
-    def __call__(self, page: PageOutputs, doc: PageDocument) -> None:
+    def on_event(self, event: Event) -> None:
+        pass
+
+    def on_page(self, page: PageOutputs, doc: PageDocument) -> None:
         ref = self._refs[page.page.page_id]
         name = markdown_name(ref)
         (self._pages / name).write_text(doc.markdown, encoding="utf-8")

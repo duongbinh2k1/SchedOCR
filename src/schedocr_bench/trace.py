@@ -19,8 +19,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from schedocr.bench.dataset import DatasetPage
 from schedocr.core.units import NS_PER_S
+from schedocr_bench.dataset import DatasetPage
 
 
 @dataclass(frozen=True, slots=True)

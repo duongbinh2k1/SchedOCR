@@ -28,7 +28,6 @@ log = logging.getLogger(__name__)
 @dataclass(frozen=True, slots=True)
 class WorkerConfig:
     worker_id: WorkerId
-    endpoint: str  # the node's socket, e.g. tcp://127.0.0.1:5555
     catalog: Path
     budget: BudgetSplit | None
     runtime: str = "paddle"
@@ -38,7 +37,8 @@ class WorkerConfig:
     warm_up: ModelKey | None = None  # loaded and unloaded once before the worker is ready
 
 
-def serve(cfg: WorkerConfig) -> None:
+def serve(cfg: WorkerConfig, endpoint: str) -> None:
+    """Answer the node at ``endpoint`` (e.g. tcp://127.0.0.1:5555) until told to stop."""
     import zmq
 
     from schedocr.config.loader import load_catalog
@@ -62,7 +62,7 @@ def serve(cfg: WorkerConfig) -> None:
     ctx = zmq.Context()
     sock = ctx.socket(zmq.REP)
     sock.setsockopt(zmq.LINGER, 1000)
-    sock.connect(cfg.endpoint)
+    sock.connect(endpoint)
     try:
         while True:
             message = decode_message(sock.recv())

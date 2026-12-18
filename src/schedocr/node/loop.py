@@ -1,17 +1,17 @@
 """The node loop: the only place with I/O around the planner (02-architecture §2.2).
 
-It submits jobs when they arrive (and starts decoding their pages), sends the planner's
-commands to the workers (with the page images each worker still lacks), feeds replies back
-with their arrival time, has ready pages assembled off the loop, and writes every event to
-the log. A page is done when its assembly returns a document; if assembly asks for more
-tasks, the planner schedules them and the page is assembled again (at most
-``MAX_ASSEMBLY_ATTEMPTS`` times; the last attempt must finish with what it has).
+It takes jobs from its source when they are due (and starts decoding their pages), sends
+the planner's commands to the workers (with the page images each worker still lacks), feeds
+replies back with their arrival time, has ready pages assembled off the loop, and hands every
+event and finished page to its sinks. A page is done when its assembly returns a document;
+if assembly asks for more tasks, the planner schedules them and the page is assembled again
+(at most ``MAX_ASSEMBLY_ATTEMPTS`` times; the last attempt must finish with what it has).
 """
 
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable, Sequence
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 
@@ -19,17 +19,16 @@ from schedocr.core.commands import Command, Run, WorkerDied
 from schedocr.core.events import Ev, Event
 from schedocr.core.ids import JobId, PageId, WorkerId
 from schedocr.core.jobs import Job, Page
-from schedocr.eventlog import EventLog
+from schedocr.core.units import Clock
 from schedocr.node.assembly import Assembled, Assembly
-from schedocr.node.intake import Arrival, TraceIntake
 from schedocr.node.pool import WorkerPool
 from schedocr.node.render import PageImages
+from schedocr.node.sinks import NodeSink
+from schedocr.node.sources import JobSource
 from schedocr.planner.planner import Planner
 from schedocr.worker.protocol import Request
-from schedocr.workflow.base import NeedsTasks, PageDocument, PageOutputs
+from schedocr.workflow.base import NeedsTasks, PageOutputs
 
-Clock = Callable[[], int]
-OnPage = Callable[[PageOutputs, PageDocument], None]
 # How long the loop waits for replies when nothing else is due.
 IDLE_WAIT_MS = 50
 # While pages are being assembled, the loop looks at them this often.
@@ -85,38 +84,30 @@ class Node:
         pool: WorkerPool,
         images: PageImages,
         assembly: Assembly,
-        on_page: OnPage,
-        log: EventLog | None = None,
+        sinks: Sequence[NodeSink] = (),
         clock: Clock = time.monotonic_ns,
     ) -> None:
         self._planner = planner
         self._pool = pool
         self._images = images
         self._assembly = assembly
-        self._on_page = on_page
-        self._log = log
+        self._sinks = list(sinks)
         self._clock = clock
         self._shipping = _Shipping()
         self._pages: dict[PageId, Page] = {}
         self._attempts: dict[PageId, int] = {}
         self._assembling: list[_Assembling] = []
         self._start = 0
-        self._intake = TraceIntake(())
         self._restarts: dict[WorkerId, int] = {}
         self._progress_ns = 0  # when something last happened
 
-    def run(self, arrivals: Iterable[Arrival]) -> None:
-        """Until every job has arrived and finished (or failed)."""
-        self.serve(TraceIntake(arrivals))
-
-    def serve(self, intake: TraceIntake) -> None:
-        """Until the intake is finished and every job it gave has ended."""
-        self._intake = intake
+    def serve(self, source: JobSource) -> None:
+        """Until the source is finished and every job it gave has ended (or failed)."""
         self._start = self._clock()
         self._record(Event(Ev.RUN_START, 0))
-        while not intake.finished or not self._planner.idle:
+        while not source.finished or not self._planner.idle:
             now = self._now()
-            for job in intake.poll(now):
+            for job in source.poll(now):
                 self._submit(job, now)
                 self._progress_ns = now
             for command in self._planner.step(now):
@@ -132,7 +123,7 @@ class Node:
                 state = self._planner.describe()
                 self._record(Event(Ev.STALLED, now, {"state": state}))
                 raise RuntimeError(f"no progress for {limit // 10**9} s: {state}")
-            for result in self._pool.receive(self._wait_ms(now)):
+            for result in self._pool.receive(self._wait_ms(source, now)):
                 self._planner.on_result(result, self._now())
                 if isinstance(result, WorkerDied):
                     self._restart(result.worker)  # may take minutes: it warms the worker up
@@ -148,8 +139,8 @@ class Node:
         if self._pool.restart(worker):
             self._planner.worker_restarted(worker, self._now())
 
-    def _wait_ms(self, now: int) -> int:
-        wait = min(IDLE_WAIT_MS, self._intake.wait_ms(now))
+    def _wait_ms(self, source: JobSource, now: int) -> int:
+        wait = min(IDLE_WAIT_MS, source.wait_ms(now))
         if self._assembling:
             wait = min(wait, ASSEMBLY_POLL_MS)
         return wait
@@ -223,7 +214,8 @@ class Node:
             return
         self._planner.complete_page(page.page_id, now)
         self._release(page.page_id)
-        self._on_page(item.page, done.result)
+        for sink in self._sinks:
+            sink.on_page(item.page, done.result)
 
     def _forget_job_pages(self, job_id: JobId) -> None:
         for page_id in [p for p, page in self._pages.items() if page.job_id == job_id]:
@@ -236,8 +228,8 @@ class Node:
         self._shipping.finished(page_id)
 
     def _record(self, event: Event) -> None:
-        if self._log is not None:
-            self._log.write(event)
+        for sink in self._sinks:
+            sink.on_event(event)
 
     def _now(self) -> int:
         return self._clock() - self._start

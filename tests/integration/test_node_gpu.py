@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from contract_support import CATALOG, model_dir
+from helpers import PagesSink
 from schedocr.config.loader import load_catalog, load_profiles
 from schedocr.core.events import Ev
 from schedocr.core.ids import JobId, PageId, WorkerId
@@ -15,15 +16,15 @@ from schedocr.core.jobs import Job, Page
 from schedocr.core.units import GIB
 from schedocr.eventlog import EventLog, read_events
 from schedocr.node.assembly import ProcessAssembly
-from schedocr.node.intake import Arrival
 from schedocr.node.loop import Node
 from schedocr.node.pool import ProcessPool
 from schedocr.node.render import PageImages, describe, render
+from schedocr.node.sinks import LogSink
+from schedocr.node.sources import Arrival, ScheduledJobs
 from schedocr.planner.planner import Planner, WorkerSpec
 from schedocr.planner.policies import BASELINES, make_policies
 from schedocr.runtime.budget import BudgetSplit
 from schedocr.worker.process import WorkerConfig
-from schedocr.workflow.base import PageDocument, PageOutputs
 from schedocr.workflow.ppstructure.workflow import PPStructureV3
 
 pytestmark = pytest.mark.gpu
@@ -54,20 +55,21 @@ def test_the_node_turns_real_pages_into_markdown_on_a_4_gib_worker(tmp_path: Pat
         make_policies(profiles, **BASELINES["B1"]),
     )
     budget = BudgetSplit(BUDGET, profiles.context_bytes)
-    pool = ProcessPool([WorkerConfig(w, "", CATALOG, budget, model_dir=model_dir().resolve())])
+    pool = ProcessPool([WorkerConfig(w, CATALOG, budget, model_dir=model_dir().resolve())])
     assembly = ProcessAssembly(catalog.workflow, processes=2)
     images = PageImages(lambda p: render(refs[p.page_id]))
-    done: list[tuple[PageOutputs, PageDocument]] = []
+    sink = PagesSink()
     events = tmp_path / "events.jsonl"
     try:
         with EventLog(events, "gpu") as log:
-            node = Node(planner, pool, images, assembly, lambda p, d: done.append((p, d)), log)
-            node.run([Arrival(0, Job.arrive(p.job_id, (p,), 0)) for p in pages])
+            node = Node(planner, pool, images, assembly, [sink, LogSink(log)])
+            node.serve(ScheduledJobs([Arrival(0, Job.arrive(p.job_id, (p,), 0)) for p in pages]))
     finally:
         pool.close()
         assembly.close()
         images.close()
 
+    done = sink.pages
     assert len(done) == PAGE_COUNT
     for page, doc in done:
         assert len(doc.markdown) > 100 and doc.blocks, page.page.page_id
