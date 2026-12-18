@@ -9,7 +9,7 @@ trace=$(make_trace "e1_mixed_l$(tag "$load")" mixed "$load" 11)
 for r in $(seq 1 "$REPEATS"); do
   for budget in 12 8 6 4 3 2.5; do
     for system in B0 B1 P; do
-      run e1 "${system}_${budget}g" "$r" "${SCHEDOCR[@]}" replay "$trace" \
+      run e1 "${system}_${budget}g" "$r" "${BENCH[@]}" replay "$trace" \
         --baseline "$system" --budget-gib "$budget"
     done
   done

@@ -20,7 +20,7 @@ from schedocr.worker.process import WorkerConfig
 def pool(catalog: Path, names: list[str]) -> ProcessPool:
     return ProcessPool(
         [
-            WorkerConfig(WorkerId(n), "", catalog, None, runtime="fake", plugins=("fakes",))
+            WorkerConfig(WorkerId(n), catalog, None, runtime="fake", plugins=("fakes",))
             for n in names
         ]
     )
@@ -56,7 +56,7 @@ def test_a_worker_that_cannot_be_restarted_is_stopped_and_closing_does_not_hang(
     try:
         # w0 dies; its replacement cannot start
         p._configs[WorkerId("w0")] = WorkerConfig(
-            WorkerId("w0"), "", catalog, None, runtime="no-such-runtime"
+            WorkerId("w0"), catalog, None, runtime="no-such-runtime"
         )
         p._procs[WorkerId("w0")].kill()
         assert not p.restart(WorkerId("w0"))
@@ -122,6 +122,6 @@ def test_a_worker_that_cannot_start_is_reported_at_once(tmp_path: Path) -> None:
     import pytest
 
     catalog = fakes.fake_catalog(tmp_path / "models.yaml")
-    bad = WorkerConfig(WorkerId("w0"), "", catalog, None, runtime="no-such-runtime")
+    bad = WorkerConfig(WorkerId("w0"), catalog, None, runtime="no-such-runtime")
     with pytest.raises(RuntimeError, match="did not start: exited"):
         ProcessPool([bad])

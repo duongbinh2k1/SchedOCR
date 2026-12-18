@@ -68,3 +68,13 @@ def test_loading_the_builtin_plugins_imports_no_framework() -> None:
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "[]"
+
+
+def test_the_product_never_imports_the_bench() -> None:
+    bad = [
+        f"{path.relative_to(SRC)}: {name}"
+        for path in sorted(SRC.rglob("*.py"))
+        for name in _imports(path)
+        if name.split(".")[0] == "schedocr_bench"
+    ]
+    assert not bad, "the product imports the bench:\n" + "\n".join(bad)

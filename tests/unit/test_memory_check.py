@@ -6,8 +6,8 @@ import itertools
 import time
 from pathlib import Path
 
-from schedocr.bench.memory_check import DeviceWatch, memory_ok
 from schedocr.core.units import GIB, MIB
+from schedocr_bench.memory_check import DeviceWatch, memory_ok
 
 
 def watch(tmp_path: Path, readings: list[int]) -> DeviceWatch:

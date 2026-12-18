@@ -39,14 +39,14 @@ The node is **centralized**: one planner owns every decision for one GPU (RQ1, R
 
 | Component | Process | Responsibility |
 |---|---|---|
-| Intake | node | Accepts jobs (in-process for trace replay), stamps arrival time and deadline |
+| Job source | node | Gives the loop the jobs due now (`node/sources.py`): a schedule known in advance (`parse`, trace replay); whoever creates a job stamps its arrival and deadline (`Slo`) |
 | Render pool | CPU threads | Page sizes from the document header at intake (PDF via PyMuPDF, images via Pillow); decoding started when a job is submitted, off the loop; an image is held only while its page is in flight |
 | Planner | node (library) | All scheduling decisions. No I/O, no clock, no Paddle: driven by events, returns commands |
 | Node loop | node | The only place with I/O: feeds events (arrivals, results, timer ticks) to the planner, sends its commands to workers through a `WorkerPool` (worker processes over ZeroMQ, or in-process workers for tests), hands finished pages to assembly, writes the event log |
 | Worker transport | node ↔ workers | ZeroMQ request/reply per worker; images are sent once per page and referenced by id afterwards |
 | GPU worker | one process per budget | Hosts one runtime and the model adapters; loads, evicts and runs models; one command at a time; reports run time, peak memory, output tokens and OOM per batch |
 | Assembly pool | CPU processes | Assembles a page whose tasks are done into Markdown and blocks (the workflow's assembler), off the GPU loop; may ask the planner for more tasks on the page |
-| Bench | separate CLI | Trace generation, replay, the post-run memory check, metric extraction from the event log |
+| Bench | separate package and CLI (`schedocr_bench`, `schedocr-bench`) | Trace generation, replay, the post-run memory check, metric extraction from the event log; the product never imports it |
 
 ## 2.3. Page workflow
 
@@ -91,13 +91,15 @@ src/schedocr/
   models/      ModelAdapter protocol, adapter registry, adapters per runtime
   runtime/     Runtime protocol, runtime registry, Paddle runtime, budget check
   worker/      GPU worker process: command loop over a runtime and adapters
-  node/        node loop, ZeroMQ transport, intake, render and assembly pools, stall detection
+  node/        node loop, job sources, sinks (event log, documents), ZeroMQ transport, render
+               and assembly pools, stall detection; build.py starts a node from its config
   profiling/   profiling tool: sweeps → profile YAML
-  bench/       traces, replay, memory check, metrics from event logs
   lifecycle.py child processes exit when their parent is gone
   eventlog.py  JSONL event log writer and reader (event names live in core)
   plugins.py   the built-in plugin modules, imported once by entry points
-  cli.py       command-line entry points
+  cli.py       schedocr: parse, profile, env-check, check-budget, version
+src/schedocr_bench/  research only: dataset, traces, replay, memory check, metrics, report;
+               cli.py is schedocr-bench
 tests/
   unit/        pure modules, fake clock and profiles
   contract/    adapter and runtime contract suite (marked gpu)

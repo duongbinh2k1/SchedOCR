@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from schedocr.config.loader import NO_RESIZE
+from schedocr.core.events import Event
 from schedocr.core.ids import JobId, PageId
 from schedocr.core.jobs import Job, Page
 from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ModelProfile
 from schedocr.core.spec import AdapterSpec, InputResize
+from schedocr.workflow.base import PageDocument, PageOutputs
 
 
 def job(job_id: str = "j1", pages: int = 1, arrival_ns: int = 0, size: int = 1000) -> Job:
@@ -41,3 +43,16 @@ def profile(
         run_per_px_ns=1.0,
         run_per_out_ns=5.0,
     )
+
+
+class PagesSink:
+    """A node sink keeping finished pages."""
+
+    def __init__(self) -> None:
+        self.pages: list[tuple[PageOutputs, PageDocument]] = []
+
+    def on_event(self, event: Event) -> None:
+        pass
+
+    def on_page(self, page: PageOutputs, doc: PageDocument) -> None:
+        self.pages.append((page, doc))

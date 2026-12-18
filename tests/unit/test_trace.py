@@ -6,15 +6,15 @@ from pathlib import Path
 
 import pytest
 
-from schedocr.bench.dataset import DatasetPage, Mix, load_pages, select
-from schedocr.bench.trace import (
+from schedocr.core.units import NS_PER_S
+from schedocr_bench.dataset import DatasetPage, Mix, load_pages, select
+from schedocr_bench.trace import (
     JobShape,
     each_page_once,
     poisson,
     read_trace,
     write_trace,
 )
-from schedocr.core.units import NS_PER_S
 
 POOL = [DatasetPage(f"p{i}.png", 100 + i, 200, formulas=i % 4) for i in range(12)]
 

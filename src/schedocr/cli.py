@@ -1,14 +1,11 @@
-"""Command-line entry points."""
+"""The product command line (``schedocr``)."""
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated
+from typing import Annotated
 
 import typer
-
-if TYPE_CHECKING:
-    from schedocr.bench.replay import RunConfig
 
 from schedocr import __version__
 from schedocr.core.units import MIB, gib_to_bytes
@@ -75,7 +72,7 @@ def check_budget(
 @app.command()
 def profile(
     out: Annotated[Path, typer.Argument(help="Profile YAML to write.")],
-    pages: Annotated[Path, typer.Option(help="Page images.")] = Path("data/omnidocbench/images"),
+    pages: Annotated[Path, typer.Option(help="Page images to take model inputs from.")],
     catalog: Path = Path("configs/models.yaml"),
     gpu: Annotated[str, typer.Option(help="Recorded in the profile.")] = "RTX 5060 Ti 16GB",
     min_pages: Annotated[int, typer.Option(help="Pages to take inputs from, at least.")] = 30,
@@ -92,7 +89,12 @@ def profile(
     import multiprocessing as mp
 
     from schedocr.core.kinds import TaskKind
-    from schedocr.profiling.session import SessionConfig, measure_context, run_session
+    from schedocr.profiling.session import (
+        SessionConfig,
+        measure_context,
+        run_session,
+        set_context,
+    )
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     cfg = SessionConfig(
@@ -113,7 +115,7 @@ def profile(
         finally:
             pool.close()
             pool.join()
-        _set_context(out, context)
+        set_context(out, context)
         typer.echo(f"{out}: context {context / 2**20:.0f} MiB")
         return
     try:
@@ -129,181 +131,60 @@ def profile(
     typer.echo(f"wrote {out}")
 
 
-def _set_context(profile: Path, context: int) -> None:
-    """Replace a profile's ``context_bytes``, keeping everything else."""
-    from schedocr.config.loader import load_profiles, save_profiles
-    from schedocr.core.profile import ProfileSet
-
-    profiles = load_profiles(profile)
-    source = yaml_source(profile) + f"; context re-measured after every model ran ({context} B)"
-    save_profiles(ProfileSet(profiles.gpu, context, list(profiles)), profile, source)
-
-
-DATASET = Path("data/omnidocbench")
+DEFAULT_CATALOG = Path("configs/models.yaml")
+DEFAULT_PROFILE = Path("configs/profiles/rtx5060ti_20261216.yaml")
 
 
 @app.command()
-def trace(
-    out: Annotated[Path, typer.Argument(help="Trace file to write (JSONL).")],
-    jobs: Annotated[int, typer.Option(help="Jobs (Poisson traces).")] = 30,
-    pages_per_s: Annotated[float, typer.Option(help="Offered load, pages per second.")] = 0.25,
-    mix: Annotated[str, typer.Option(help="mixed or formula.")] = "mixed",
-    each_page_once: Annotated[
-        bool, typer.Option(help="Every page of the mix once, as one-page jobs (smoke runs).")
-    ] = False,
-    limit: Annotated[int, typer.Option(help="With --each-page-once: at most this many.")] = 0,
-    dataset: Path = DATASET,
-    seed: int = 0,
-) -> None:
-    """Generate a workload trace from OmniDocBench."""
-    import random
-
-    from schedocr.bench import trace as traces
-    from schedocr.bench.dataset import Mix, load_pages, select
-
-    pages = select(load_pages(dataset), Mix(mix))
-    meta = {"mix": mix, "dataset": str(dataset)}
-    if each_page_once:
-        if limit:
-            pages = random.Random(seed).sample(pages, min(limit, len(pages)))
-        t = traces.each_page_once(pages, pages_per_s, seed, meta)
-    else:
-        t = traces.poisson(pages, jobs, pages_per_s, seed, meta=meta)
-    traces.write_trace(t, out)
-    last = t.jobs[-1].at_ns / 1e9
-    typer.echo(f"wrote {out}: {len(t.jobs)} jobs, {t.pages} pages, last arrival {last:.1f} s")
-
-
-@app.command()
-def replay(
-    trace_file: Annotated[Path, typer.Argument(help="Trace to replay.")],
-    out: Annotated[Path, typer.Option(help="Result directory.")],
+def parse(
+    files: Annotated[list[Path], typer.Argument(help="PDFs and page images, one job each.")],
+    out: Annotated[Path, typer.Option(help="Where pages/*.md and documents.jsonl go.")],
     budget_gib: Annotated[float, typer.Option(help="VRAM budget per worker.")] = 4.0,
     workers: int = 1,
-    baseline: Annotated[str, typer.Option(help="B0, B1 or P.")] = "B1",
-    set_: Annotated[
-        list[str] | None,
-        typer.Option("--set", help="Override one policy switch of the baseline: switch=value."),
-    ] = None,
-    pages_root: Path = DATASET / "images",
-    catalog: Path = Path("configs/models.yaml"),
-    profile: Path = Path("configs/profiles/rtx5060ti_20261216.yaml"),
-    assembly_processes: int = 2,
+    catalog: Path = DEFAULT_CATALOG,
+    profile: Path = DEFAULT_PROFILE,
+    events: Annotated[bool, typer.Option(help="Also write the event log.")] = False,
     device: int = 0,
-    overwrite: Annotated[bool, typer.Option(help="Replace results already in --out.")] = False,
 ) -> None:
-    """Replay a trace through the planner, GPU workers and assembly."""
+    """Parse documents into Markdown with the scheduler's default policies."""
     import logging
+    from contextlib import ExitStack
 
-    from schedocr.bench.replay import replay as run_replay
-    from schedocr.bench.trace import read_trace
-    from schedocr.core.events import Ev
-    from schedocr.eventlog import read_events
+    from schedocr.core.ids import JobId, PageId
+    from schedocr.core.jobs import Job, Page
+    from schedocr.eventlog import EventLog
+    from schedocr.node.build import NodeConfig, start_node
+    from schedocr.node.output import DocumentWriter
+    from schedocr.node.render import PageRef, describe, render
+    from schedocr.node.sinks import LogSink, NodeSink
+    from schedocr.node.sources import Arrival, ScheduledJobs
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    cfg = _run_config(
-        out=out,
-        pages_root=pages_root,
-        catalog=catalog,
-        profile=profile,
-        budget_gib=budget_gib,
-        workers=workers,
-        baseline=baseline,
-        set_=set_,
-        assembly_processes=assembly_processes,
-        device=device,
-        overwrite=overwrite,
-    )
-    run_replay(read_trace(trace_file), cfg)
-    events = out / "events.jsonl"
-    done = list(read_events(events, Ev.JOB_DONE))
-    failed = list(read_events(events, Ev.JOB_FAILED))
-    [end] = read_events(events, Ev.RUN_END)
-    on_time = sum(e["on_time"] for e in done)
-    typer.echo(
-        f"{len(done)} jobs done ({on_time} on time), {len(failed)} failed, "
-        f"{end['ts_ns'] / 1e9:.1f} s; results in {out}"
-    )
-
-
-def _run_config(
-    *,
-    out: Path,
-    pages_root: Path,
-    catalog: Path,
-    profile: Path,
-    budget_gib: float,
-    workers: int,
-    baseline: str,
-    set_: list[str] | None,
-    assembly_processes: int,
-    device: int,
-    overwrite: bool,
-) -> RunConfig:
-    """A run's configuration: a baseline's policy switches, with ``--set`` overrides."""
-    from schedocr.bench.replay import RunConfig
-    from schedocr.planner.policies import BASELINES, SWITCHES
-
-    if baseline not in BASELINES:
-        raise typer.BadParameter(f"unknown baseline {baseline} (known: {', '.join(BASELINES)})")
-    switches = dict(BASELINES[baseline])
-    for item in set_ or []:
-        switch, _, value = item.partition("=")
-        if switch not in SWITCHES or not value:
-            raise typer.BadParameter(f"--set {item}: expected one of {', '.join(SWITCHES)}=value")
-        switches[switch] = value
-    return RunConfig(
-        out=out,
-        pages_root=pages_root,
+    arrivals = []
+    refs: dict[PageId, PageRef] = {}
+    for n, path in enumerate(files):
+        job_id = JobId(f"{n}-{path.stem}")
+        pages = []
+        for i, info in enumerate(describe(path)):
+            page = Page(PageId(f"{job_id}-p{i}"), job_id, i, info.width, info.height)
+            refs[page.page_id] = info.ref
+            pages.append(page)
+        arrivals.append(Arrival(0, Job.arrive(job_id, tuple(pages), 0)))
+    cfg = NodeConfig(
         catalog=catalog,
         profile=profile,
         budget_bytes=gib_to_bytes(budget_gib),
         workers=workers,
-        switches=switches,
-        assembly_processes=assembly_processes,
         device_index=device,
-        run_id=out.name,
-        extra={"baseline": baseline},
-        overwrite=overwrite,
     )
-
-
-@app.command()
-def report(
-    runs: Annotated[list[Path], typer.Argument(help="Result directories.")],
-) -> None:
-    """Metrics of runs (on-time rate, goodput, latency, memory); writes metrics.json."""
-    from schedocr.bench.memory_check import memory_ok
-    from schedocr.bench.metrics import run_metrics
-    from schedocr.core.units import MIB
-
-    typer.echo(
-        f"{'run':32} {'jobs':>4} {'fail':>4} {'on time':>7} {'short':>5} {'long':>5} "
-        f"{'good/s':>6} "
-        f"{'pages/s':>7} {'p50 s':>6} {'p95 s':>6} {'short95':>7} {'OOM':>4} {'loads':>5} "
-        f"{'held MiB':>8}"
-    )
-    discarded = []
-    for run in runs:
-        if memory_ok(run) is False:  # 04-experiments §4.1: discarded, not reported
-            discarded.append(run.name)
-            continue
-        m = run_metrics(run)
-        peak = max(m.reserved_peak_bytes.values(), default=0) // MIB
-        typer.echo(
-            f"{run.name:32} {m.jobs:4d} {m.jobs_failed:4d} "
-            f"{m.on_time_rate:7.2f} {m.short_on_time_rate:5.2f} {m.long_on_time_rate:5.2f} "
-            f"{m.goodput_pages_s:6.3f} {m.throughput_pages_s:7.3f} {m.page_p50_s:6.1f} "
-            f"{m.page_p95_s:6.1f} {m.short_job_p95_s:7.1f} {m.ooms:4d} {m.loads:5d} {peak:8d}"
-        )
-    if discarded:
-        typer.echo(f"discarded (failed the memory check, see memory.json): {', '.join(discarded)}")
-
-
-def yaml_source(profile: Path) -> str:
-    import yaml
-
-    return str(yaml.safe_load(profile.read_text()).get("source", ""))
+    out.mkdir(parents=True, exist_ok=True)
+    with ExitStack() as stack:
+        node = stack.enter_context(start_node(cfg, lambda page: render(refs[page.page_id])))
+        sinks: list[NodeSink] = [stack.enter_context(DocumentWriter(out, refs))]
+        if events:
+            sinks.append(LogSink(stack.enter_context(EventLog(out / "events.jsonl", "parse"))))
+        node.serve(ScheduledJobs(arrivals), sinks)
+    typer.echo(f"{len(refs)} pages of {len(files)} documents in {out}")
 
 
 if __name__ == "__main__":

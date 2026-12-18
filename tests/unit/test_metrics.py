@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from schedocr.bench.metrics import compute, percentile
+from schedocr_bench.metrics import compute, percentile
 
 S = 1_000_000_000
 
@@ -45,14 +45,14 @@ def test_percentile_is_nearest_rank() -> None:
 
 
 def test_provenance_names_the_commit_and_command() -> None:
-    from schedocr.bench.provenance import provenance
+    from schedocr_bench.provenance import provenance
 
     p = provenance()
     assert p["commit"] and len(p["commit"]) == 40 and isinstance(p["argv"], list)
 
 
 def test_an_overwrite_leaves_nothing_of_the_run_before(tmp_path: Path) -> None:
-    from schedocr.bench.replay import RESULT_FILES, prepare_out
+    from schedocr_bench.replay import RESULT_FILES, prepare_out
 
     for name in RESULT_FILES:
         (tmp_path / name).write_text("old")

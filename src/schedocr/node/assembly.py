@@ -27,6 +27,10 @@ class Assembled:
 
 
 class Assembly(Protocol):
+    def warm_up(self) -> None:
+        """Ready to assemble at once (called before a run's clock starts)."""
+        ...
+
     def submit(self, page: PageOutputs, image: Image, final: bool) -> Future[Assembled]: ...
 
     def close(self) -> None: ...
@@ -43,6 +47,9 @@ class InlineAssembly:
         except Exception as e:
             future.set_exception(e)
         return future
+
+    def warm_up(self) -> None:
+        pass
 
     def close(self) -> None:
         pass

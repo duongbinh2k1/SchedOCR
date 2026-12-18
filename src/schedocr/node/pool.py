@@ -10,7 +10,6 @@ from __future__ import annotations
 import logging
 import multiprocessing as mp
 from collections.abc import Callable, Sequence
-from dataclasses import replace
 from multiprocessing.process import BaseProcess
 from typing import Protocol
 
@@ -112,7 +111,7 @@ class ProcessPool:
         spawn = mp.get_context("spawn")  # the runtime must configure before its framework loads
         proc = spawn.Process(
             target=serve,
-            args=(replace(self._configs[worker], endpoint=f"tcp://127.0.0.1:{port}"),),
+            args=(self._configs[worker], f"tcp://127.0.0.1:{port}"),
             name=f"schedocr-{worker}",
             daemon=True,
         )

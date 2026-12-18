@@ -7,7 +7,7 @@
 #   - results go to results/runs/<experiment>/<configuration>_r<k>; a run whose metrics.json
 #     exists is not run again, and a run left half done is cleared and run again, so an
 #     interrupted script can simply be restarted;
-#   - at the end, `schedocr report` over the experiment's runs goes to results/<experiment>.txt
+#   - at the end, `schedocr-bench report` over the experiment's runs goes to results/<experiment>.txt
 #     (runs that fail the memory check are left out there and named).
 # DRY=1 prints the commands instead of running them.
 
@@ -15,7 +15,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 export LD_LIBRARY_PATH=/usr/lib/wsl/lib
-SCHEDOCR=(.venv/bin/python -m schedocr.cli)
+BENCH=(.venv/bin/python -m schedocr_bench.cli)
 REPEATS=${REPEATS:-1}
 DRY=${DRY:-}
 TRACES=results/traces
@@ -39,7 +39,7 @@ do_or_print() {
 make_trace() {
   local path=$TRACES/$1.jsonl
   mkdir -p "$TRACES"
-  [ -f "$path" ] || do_or_print "${SCHEDOCR[@]}" trace "$path" --mix "$2" \
+  [ -f "$path" ] || do_or_print "${BENCH[@]}" trace "$path" --mix "$2" \
     --pages-per-s "$3" --seed "$4" --jobs "${5:-$JOBS}" >/dev/null
   echo "$path"
 }
@@ -61,7 +61,7 @@ run() {
   mkdir -p "$(dirname "$out")"
   say "$out: running"
   if "$@" --out "$out" >"$out.log" 2>&1; then
-    "${SCHEDOCR[@]}" report "$out" >/dev/null || true
+    "${BENCH[@]}" report "$out" >/dev/null || true
     say "$out: $(tail -1 "$out.log")"
   else
     say "$out: FAILED (see $out.log)"
@@ -76,7 +76,7 @@ report() {
     [ -f "$d/events.jsonl" ] && dirs+=("${d%/}")
   done
   [ ${#dirs[@]} -gt 0 ] || return 0
-  "${SCHEDOCR[@]}" report "${dirs[@]}" | tee "results/$1.txt"
+  "${BENCH[@]}" report "${dirs[@]}" | tee "results/$1.txt"
 }
 
 # times load factor: load x factor.
