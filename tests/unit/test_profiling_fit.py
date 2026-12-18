@@ -12,7 +12,7 @@ def test_an_exact_linear_cost_is_recovered() -> None:
     cost = [5 + 2 * a + 0.5 * b + 3 * c for a, b, c in zip(n, px, out, strict=True)]
     fit = fit_cost(n, px, out, cost, use_out=True)
     assert (fit.base, fit.per_item, fit.per_px, fit.per_out) == pytest.approx((5, 2, 0.5, 3))
-    assert fit.r2 == pytest.approx(1.0) and fit.rel_err == pytest.approx(0.0, abs=1e-9)
+    assert fit.rel_err == pytest.approx(0.0, abs=1e-9)
     assert fit(2, 100, 1) == pytest.approx(5 + 4 + 50 + 3)
 
 
@@ -38,13 +38,13 @@ def test_the_batch_stops_growing_when_throughput_stops_rising() -> None:
 
     # 100 ns fixed + 10 ns per item: doubling pays off until the fixed cost is spread thin
     # (128 → 256 gains 4 %, below the 5 % bar)
-    shared = CostFit(base=100, per_item=10, per_px=0, per_out=0, r2=1, rel_err=0)
+    shared = CostFit(base=100, per_item=10, per_px=0, per_out=0, rel_err=0)
     assert pick_max_batch(shared, [1, 2, 4, 8, 16, 32, 64, 128, 256], 0, 0) == 128
     # nothing shared: no size beats 1
-    alone = CostFit(base=0, per_item=10, per_px=1, per_out=0, r2=1, rel_err=0)
+    alone = CostFit(base=0, per_item=10, per_px=1, per_out=0, rel_err=0)
     assert pick_max_batch(alone, [1, 2, 4], 100, 0) == 1
     # decoding steps are shared by the batch, so long outputs favour batching
-    decode = CostFit(base=0, per_item=10, per_px=0, per_out=5, r2=1, rel_err=0)
+    decode = CostFit(base=0, per_item=10, per_px=0, per_out=5, rel_err=0)
     assert pick_max_batch(decode, [1, 2, 4, 8], 0, 100) == 8
     with pytest.raises(ValueError):
         pick_max_batch(alone, [], 0, 0)

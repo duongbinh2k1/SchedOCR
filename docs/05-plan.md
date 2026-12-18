@@ -8,7 +8,7 @@ Eight months from mid-December 2026, one GPU (several GPUs dropped, D-20).
 |---|---|---|
 | 1 | Skeleton: package layout, config, event log, worker process with budget enforcement, profiling tool, single-worker planner with FIFO + fixed batches (B0, B1) | B0 parses OmniDocBench pages with reference quality; `check-budget` passes |
 | 2 | EDF, memory-aware batching, lookahead residency, OOM recovery, several workers with shared or fixed placement; trace replay and metrics | E1 and E3 run end to end; no failed jobs at 4 GiB |
-| 4 | All single-node experiments; figures | All single-node results final; draft of the thesis chapters on the single node |
+| 3–4 | All experiments; figures | All results final; draft of the thesis chapters |
 | 5–6 | Writing; remaining fixes | Full thesis draft |
 | 7–8 | Buffer, review, defense preparation | |
 

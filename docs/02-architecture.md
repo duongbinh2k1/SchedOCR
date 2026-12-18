@@ -81,9 +81,10 @@ Every decision and outcome is an event in a JSONL log (arrival, batch start/done
 ```
 src/schedocr/
   core/        shared vocabulary: ids, units, task kinds, jobs/pages/tasks, task contracts,
-               commands and results, errors, event names            (pure)
+               commands and results, errors, event names, model profiles and the cost
+               model, adapter specs, registries                      (pure)
   config/      loading configs/models.yaml and profiles into core types
-  planner/     the planner: state, cost model, ordering, batching, residency, OOM,
+  planner/     the planner: state, ordering, batching, residency, OOM,
                placement                                              (pure)
   workflow/    Workflow protocol and the PP-StructureV3 workflow (task expansion is pure;
                assembly to Markdown/JSON lives in workflow/*/assemble.py, CPU only)
@@ -104,4 +105,4 @@ tests/
 configs/       models.yaml, profiles/
 ```
 
-Dependency rule: `core` imports nothing from the package; `planner` imports only `core` and the pure part of `workflow`; nothing below `node` imports `node`. `planner`, `core` and the pure part of `workflow` must not import a runtime, ZeroMQ, `time` or do I/O. A unit test enforces it.
+Dependency rule: `core` imports nothing from the package; `planner` imports only `core` and the pure part of `workflow`; nothing below `node` imports `node`. `planner`, `core` and the pure part of `workflow` must not import a runtime, ZeroMQ, `time` or do I/O; a unit test enforces that part.

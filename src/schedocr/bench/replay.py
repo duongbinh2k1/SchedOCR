@@ -63,19 +63,10 @@ class RunConfig:
 
 
 def replay(trace: Trace, cfg: RunConfig) -> None:
+    """One node (planner, workers, assembly) serving ``trace`` into ``cfg.out``."""
     arrivals, refs = trace_arrivals(trace, cfg.pages_root)
-    run_node(cfg, TraceIntake(arrivals), refs, {"trace": dict(trace.meta)})
-
-
-def run_node(
-    cfg: RunConfig,
-    intake: TraceIntake,
-    refs: dict[PageId, PageRef],
-    meta: dict[str, Any],
-    name: str = "node",
-) -> None:
-    """One node (planner, workers, assembly) serving ``intake`` into ``cfg.out``. ``refs``
-    maps every page the intake gives to its source; the intake may add to it."""
+    intake = TraceIntake(arrivals)
+    meta: dict[str, Any] = {"trace": dict(trace.meta)}
     load_builtin()
     for module in cfg.plugins:
         importlib.import_module(module)
@@ -137,7 +128,7 @@ def run_node(
         assembly.warm_up()  # the workers warmed up as they started: the clock starts after both
         events = stack.enter_context(EventLog(cfg.out / "events.jsonl", cfg.run_id))
         writer = stack.enter_context(DocumentWriter(cfg.out, refs))
-        Node(planner, pool, images, assembly, writer, events, name=name).serve(intake)
+        Node(planner, pool, images, assembly, writer, events).serve(intake)
     if watch is not None:
         reserved = compute(read_events(cfg.out / "events.jsonl")).reserved_peak_bytes
         check = watch.check(cfg.workers, cfg.budget_bytes, reserved)

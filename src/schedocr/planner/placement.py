@@ -3,7 +3,7 @@ a dead worker's kinds are covered by the live ones (the planner does that)."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -19,7 +19,6 @@ class PlacementView:
     kinds: frozenset[TaskKind]
     head_kinds: frozenset[TaskKind]  # every page runs these first
     autoregressive: frozenset[TaskKind]  # declared by their adapters
-    fits: Mapping[WorkerId, frozenset[TaskKind]]  # kinds whose model fits the worker's budget
 
 
 class Placement(Protocol):
@@ -27,10 +26,10 @@ class Placement(Protocol):
 
 
 class Shared:
-    """Every worker runs every kind that fits it."""
+    """Every worker runs every kind."""
 
     def initial(self, view: PlacementView) -> Assignment:
-        return {w: view.fits[w] for w in view.workers}
+        return dict.fromkeys(view.workers, view.kinds)
 
 
 class FixedSplit:
@@ -42,9 +41,9 @@ class FixedSplit:
         if len(workers) == 1:
             return Shared().initial(view)
         slow = view.autoregressive - view.head_kinds
-        out = {workers[0]: slow & view.fits[workers[0]]}
+        out = {workers[0]: slow}
         for w in workers[1:]:
-            out[w] = (view.kinds - slow) & view.fits[w]
+            out[w] = view.kinds - slow
         return out
 
 

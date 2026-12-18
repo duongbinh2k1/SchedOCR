@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 from types import TracebackType
 from typing import IO, Any
@@ -36,10 +36,6 @@ class EventLog:
         if self._file is None:
             raise RuntimeError("event log is not open")
         self._file.write(json.dumps(event.record(self.run_id), default=_encode) + "\n")
-
-    def write_all(self, events: Iterable[Event]) -> None:
-        for e in events:
-            self.write(e)
 
     def flush(self) -> None:
         if self._file is not None:

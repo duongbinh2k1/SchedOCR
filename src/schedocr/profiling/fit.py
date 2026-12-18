@@ -20,7 +20,6 @@ class CostFit:
     per_item: float
     per_px: float
     per_out: float
-    r2: float
     rel_err: float  # median |predicted - measured| / measured over the samples
 
     def __call__(self, n: float, batch_px: float, max_out: float = 0.0) -> float:
@@ -66,14 +65,11 @@ def fit_cost(
             if sse < best_sse:
                 best_sse, best = sse, dict(zip(subset, map(float, solution), strict=True))
                 best_pred = pred
-    total = float(((y - y.mean()) ** 2).sum())
-    residual = float(((y - best_pred) ** 2).sum())
     return CostFit(
         base=best.get("base", 0.0),
         per_item=best.get("n", 0.0),
         per_px=best.get("px", 0.0),
         per_out=best.get("out", 0.0),
-        r2=1.0 - residual / total if total > 0 else 1.0,
         rel_err=float(np.median(np.abs(best_pred - y) / y)),
     )
 

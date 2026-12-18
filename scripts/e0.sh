@@ -18,10 +18,8 @@ mkdir -p "$TRACES"
 run e0 smoke_${budget}g 1 "${SCHEDOCR[@]}" replay "$smoke" --baseline P \
   --budget-gib "$budget"
 
-for mix in mixed; do
-  burst=$(make_trace e0_burst_$mix "$mix" 100 1 10)
-  run e0 capacity_${mix}_${budget}g 1 "${SCHEDOCR[@]}" replay "$burst" --baseline P \
-    --budget-gib "$budget"
-done
+burst=$(make_trace e0_burst_mixed mixed 100 1 10)
+run e0 capacity_mixed_${budget}g 1 "${SCHEDOCR[@]}" replay "$burst" --baseline P \
+  --budget-gib "$budget"
 report e0
-echo "capacity = the pages/s column of the capacity_mixed row; pass it to e1-e5"
+echo "capacity = the pages/s column of the capacity_mixed row; pass it to e1-e3"

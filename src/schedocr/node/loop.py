@@ -88,7 +88,6 @@ class Node:
         on_page: OnPage,
         log: EventLog | None = None,
         clock: Clock = time.monotonic_ns,
-        name: str = "node",
     ) -> None:
         self._planner = planner
         self._pool = pool
@@ -102,7 +101,6 @@ class Node:
         self._attempts: dict[PageId, int] = {}
         self._assembling: list[_Assembling] = []
         self._start = 0
-        self._name = name
         self._intake = TraceIntake(())
         self._restarts: dict[WorkerId, int] = {}
         self._progress_ns = 0  # when something last happened
@@ -115,7 +113,7 @@ class Node:
         """Until the intake is finished and every job it gave has ended."""
         self._intake = intake
         self._start = self._clock()
-        self._record(Event(Ev.RUN_START, 0, {"node": self._name}))
+        self._record(Event(Ev.RUN_START, 0))
         while not intake.finished or not self._planner.idle:
             now = self._now()
             for job in intake.poll(now):

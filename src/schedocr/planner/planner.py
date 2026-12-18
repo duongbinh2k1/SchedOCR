@@ -77,19 +77,14 @@ class Planner:
         # kinds a live worker took over from a dead one, given back when it restarts
         self._covering: dict[WorkerId, dict[WorkerId, frozenset[TaskKind]]] = {}
         self._stats = KindStats()
-        self._fit_kinds = {
-            w.worker_id: frozenset(
+        for w in self._workers.values():  # every worker can run every kind (03-design §3.10)
+            too_big = sorted(
                 k
                 for k in workflow.kinds
-                if profiles[self._use[k]].weights_bytes <= w.free_bytes(profiles.context_bytes)
+                if profiles[self._use[k]].weights_bytes > w.free_bytes(profiles.context_bytes)
             )
-            for w in self._workers.values()
-        }
-        for w, kinds in self._fit_kinds.items():
-            if kinds != workflow.kinds:
-                raise ValueError(
-                    f"{w}: a budget that fits no model of {sorted(workflow.kinds - kinds)}"
-                )
+            if too_big:
+                raise ValueError(f"{w.worker_id}: a budget that fits no model of {too_big}")
         self._place(policies.placement.initial(self._placement_view()), 0)
 
     # --- inputs -------------------------------------------------------------------------
@@ -182,17 +177,14 @@ class Planner:
 
     def _cover(self, now_ns: int) -> None:
         """Every kind runs on some live worker: a kind left only on dead workers goes to the
-        live worker that fits it and runs the fewest kinds."""
+        live worker that runs the fewest kinds."""
         live = [w for w in self._workers.values() if w.alive]
         if not live:
             return
         covered = frozenset().union(*(w.kinds for w in live))
         new = {w.worker_id: w.kinds for w in live}
         for kind in sorted(self._workflow.kinds - covered):
-            fits = [w for w in new if kind in self._fit_kinds[w]]
-            if not fits:
-                continue  # no live worker can hold its model; its jobs fail when it is chosen
-            taker = min(fits, key=lambda w: (len(new[w]), w))
+            taker = min(new, key=lambda w: (len(new[w]), w))
             new[taker] = new[taker] | {kind}
             owners = [w.worker_id for w in self._workers.values() if kind in w.kinds]
             for owner in owners:
@@ -324,7 +316,6 @@ class Planner:
             autoregressive=frozenset(
                 k for k in kinds if self._profiles[self._use[k]].spec.autoregressive
             ),
-            fits=self._fit_kinds,
         )
 
     # --- results ------------------------------------------------------------------------
@@ -338,6 +329,7 @@ class Planner:
             size=len(result.outputs),
             wall_ns=result.timing.wall_ns,
             compute_ns=result.timing.compute_ns,
+            input_ns=result.timing.input_ns,
             peak_bytes=result.peak_bytes,
             reserved_peak_bytes=result.reserved_peak_bytes,
             max_out=max(o.output_tokens for o in result.outputs.values()),
