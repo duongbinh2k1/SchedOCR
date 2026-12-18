@@ -55,7 +55,7 @@ If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything
 - [x] E2 (three repeats, D-16), E3, E4
 - [x] Dispatcher core: node reports, routing rr/ll/state, node down and re-routing (C5)
 - [x] Dispatcher transport (ZeroMQ), node intake, emulated nodes, failure demo script
-- [ ] E5: emulated-node runs on the GPU
+- [x] E5: emulated-node runs on the GPU
 - [x] Failure handling per 02-architecture §2.5: dead workers restarted (at most 3 times), their kinds covered meanwhile; a crashed batch retried once, alone, then its job fails; stall detection; children exit with their node
 - [x] Measurement: device memory sampled through the run, allocator high-water mark per worker, post-run memory check (`memory.json`; `report` leaves failing runs out), assembly warm-up, commit and command line in `config.json`
 - [x] Dispatcher: node reports decide where a job is (no double assign), endings acknowledged, late re-routed jobs keep their deadline, `dispatch --resume`
