@@ -65,14 +65,14 @@ page ─┬─► layout ──► regions ─┬─► table crops ──► ta
 
 - Each worker has its own budget (the experiment variable; `--budget-gib` is per worker), so `N` workers use `N` × budget.
 - A worker's budget = CUDA context and other memory outside the allocator (measured idle, ~200–230 MiB, plus 64 MiB for its growth while running, D-14) + Paddle allocator limit (`FLAGS_gpu_memory_limit_mb`). Paddle raises `MemoryError` at the limit; the model keeps working afterwards.
-- The planner keeps its own account of each worker's memory: resident weights + the activation estimate of the running batch, from the cost model. It never issues a command its estimate says will not fit.
+- The planner keeps its own account of each worker's memory: the weights of its resident models. A model is loaded only if its weights fit. How large a batch is for the free memory left is the batching policy's choice: memory-aware batching (P) sizes it with the cost model's activation estimate; fixed batching (B0, B1) ignores memory. A head task expected not to fit is still run alone once nothing more can be evicted; the OOM policy decides what a failure then means (03-design §3.1, §3.5, §3.7).
 - `FLAGS_gpu_allocator_retry_time=1`: by default Paddle waits 10 s for memory to be freed after a failed allocation, which stalls the GPU on every OOM.
 - The budget is an experimental control (it lets one GPU stand for smaller GPUs and for co-located tenants); it is not itself a contribution.
 
 ## 2.5. Failure handling on one node
 
-- **OOM in a batch:** the worker reports it; the planner halves the batch cap for that kind and requeues the tasks (not counted as a retry). A single input that OOMs gets a per-input memory floor; only a job with an input that cannot fit an empty worker fails, with a reason.
-- **Worker crash** (e.g. an unrecoverable CUDA error): the node restarts the worker; its in-flight tasks are requeued once, then the job fails.
+- **OOM in a batch:** the worker reports it and the tasks are requeued (not counted as a retry). With OOM recovery (P) the planner halves the batch cap for that model; a single input that runs out of memory alone gets a memory floor and runs again only with more room; its job fails, with a reason, once the input cannot fit an empty worker or has failed alone 8 times. With basic OOM handling (B0, B1) a single input that runs out of memory fails its job.
+- **Worker crash** (e.g. an unrecoverable CUDA error): the node restarts the worker (at most 3 times in any hour; past that it stays down and its kinds move to live workers); its in-flight tasks are requeued once, then run alone, and a second crash fails their job.
 - **Stall detection:** if nothing progresses for a fixed time while work is pending, the node dumps the planner state and stops the run with an error, instead of hanging.
 
 ## 2.6. Observability

@@ -2,8 +2,9 @@
 
     POST   /jobs[?id=...]     multipart, one or more ``file`` parts (PDFs, images): a job of
                               their pages in order -> 202 {"job", "pages", "deadline_in_s"}
-                              (400 bad id or files, 409 id taken, 413 too large, 415 not a
-                              PDF or image, 503 not taking jobs)
+                              (400 bad id or files, 409 id taken, 411 no Content-Length,
+                              413 too large: bytes, pages or pixels, 415 not a PDF or
+                              image, 503 not taking jobs)
     GET    /jobs              how many jobs are queued, running, done, failed
     GET    /jobs/{id}         a job's state, latency, on time, seconds to its deadline
     GET    /jobs/{id}/result  its documents once done (409 not yet; 410 it failed)
@@ -137,7 +138,12 @@ def _error(status: int, message: str) -> JSONResponse:
 
 
 def _length(request: Request) -> int:
+    """The body's declared size: a body of unknown size (chunked) is refused, as the size
+    cap could not be checked before it is spooled."""
+    value = request.headers.get("content-length")
+    if value is None:
+        raise RejectedError(411, "Content-Length required")
     try:
-        return int(request.headers.get("content-length") or 0)
+        return int(value)
     except ValueError:
-        raise RejectedError(400, "bad content-length") from None
+        raise RejectedError(400, "bad Content-Length") from None

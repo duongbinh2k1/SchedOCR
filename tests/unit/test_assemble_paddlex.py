@@ -29,7 +29,7 @@ PAGE = Page(PageId("p"), JobId("j"), 0, 800, 600)
 def _task(
     i: int, kind: TaskKind, box: tuple[int, int, int, int] | None = None, **attrs: object
 ) -> Task:
-    return Task(TaskId(i), kind, PAGE.page_id, PAGE.job_id, 0, 800, 600, box=box, attrs=attrs)
+    return Task(TaskId(i), kind, PAGE.page_id, PAGE.job_id, 800, 600, box=box, attrs=attrs)
 
 
 def _page(extra: Mapping[Task, TaskOutput] | None = None) -> PageOutputs:

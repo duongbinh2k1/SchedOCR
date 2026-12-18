@@ -48,10 +48,13 @@ class EventLog:
 
 
 def read_events(path: Path, *kinds: Ev) -> Iterator[dict[str, Any]]:
-    """Records of ``path`` in order, only those of ``kinds`` if any are given."""
+    """Records of ``path`` in order, only those of ``kinds`` if any are given. A last line
+    cut short (the writer was killed mid-write) is left out; ``truncated`` tells."""
     wanted = {str(k) for k in kinds}
     with path.open(encoding="utf-8") as f:
         for line in f:
+            if not line.endswith("\n"):
+                return  # cut short: only ever the last line
             if not line.strip():
                 continue
             record: dict[str, Any] = json.loads(line)
@@ -63,3 +66,13 @@ def _encode(value: object) -> object:
     if isinstance(value, (set, frozenset, tuple)):
         return sorted(value, key=str) if isinstance(value, (set, frozenset)) else list(value)
     return str(value)
+
+
+def truncated(path: Path) -> bool:
+    """Whether the log's last line was cut short."""
+    with path.open("rb") as f:
+        f.seek(0, 2)
+        if f.tell() == 0:
+            return False
+        f.seek(-1, 2)
+        return f.read(1) != b"\n"

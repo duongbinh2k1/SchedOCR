@@ -57,8 +57,7 @@ def test_batches_take_similar_inputs_across_the_size_range() -> None:
     from schedocr.profiling.inputs import batches
 
     tasks = [
-        Task(TaskId(i), TaskKind.FORMULA, PageId("p"), JobId("j"), 0, 10 * i, 10)
-        for i in range(1, 11)
+        Task(TaskId(i), TaskKind.FORMULA, PageId("p"), JobId("j"), 10 * i, 10) for i in range(1, 11)
     ]
     out = batches(tasks, sizes=[1, 4, 32], total=9)
     assert [len(b) for b in out] == [1, 1, 1, 4, 4, 4]  # no batch of 32 from 10 tasks

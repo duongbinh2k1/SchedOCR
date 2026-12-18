@@ -125,3 +125,30 @@ def test_a_worker_that_cannot_start_is_reported_at_once(tmp_path: Path) -> None:
     bad = WorkerConfig(WorkerId("w0"), catalog, None, runtime="no-such-runtime")
     with pytest.raises(RuntimeError, match="did not start: exited"):
         ProcessPool([bad])
+
+
+def test_assembly_processes_are_started_again_after_one_dies(tmp_path: Path) -> None:
+    import os
+    import signal
+
+    from schedocr.node import assembly as assembly_module
+
+    assembly = ProcessAssembly("ppstructure-fake", processes=1, plugins=("fakes",))
+    try:
+        assembly.warm_up()
+        [pid] = {assembly._pool.submit(assembly_module._ping).result()}
+        os.kill(pid, signal.SIGKILL)
+        # the pool is broken once it notices; a submit then gets a fresh process
+        for _ in range(100):
+            if assembly._pool._broken:
+                break
+            multiprocessing.connection.wait([], timeout=0.05)
+        catalog = fakes.fake_catalog(tmp_path / "models.yaml", workflow="ppstructure-fake")
+        workers = pool(catalog, ["w0"])
+        try:
+            finished = run(workers, catalog, tmp_path / "events.jsonl", jobs=1, assembly=assembly)
+        finally:
+            workers.close()
+        assert len(finished) == 2
+    finally:
+        assembly.close()

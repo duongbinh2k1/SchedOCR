@@ -40,7 +40,9 @@ class PrometheusSink:
         self.jobs = Counter("schedocr_jobs_finished", "Jobs ended", ["outcome"], registry=r)
         self.on_time = Counter("schedocr_jobs_on_time", "Jobs done by their deadline", registry=r)
         self.pages = Counter("schedocr_pages_done", "Pages done", registry=r)
-        self.in_flight = Gauge("schedocr_jobs_in_flight", "Jobs accepted, not ended", registry=r)
+        self.in_flight = Gauge(
+            "schedocr_jobs_in_flight", "Jobs the node has taken (arrived), not ended", registry=r
+        )
         self.latency = Histogram(
             "schedocr_job_latency_seconds", "Job latency from acceptance",
             ["size"], buckets=LATENCY_BUCKETS_S, registry=r,

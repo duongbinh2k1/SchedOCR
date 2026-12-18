@@ -22,7 +22,7 @@ def test_a_page_starts_with_layout() -> None:
     ids = _ids()
     [root] = PPStructureV3().start(j, j.pages[0], lambda: TaskId(next(ids)))
     assert root.kind is TaskKind.LAYOUT
-    assert root.deadline_ns == j.deadline_ns and root.box is None
+    assert root.job_id == j.job_id and root.box is None
 
 
 def test_layout_creates_detection_and_crops_and_detection_creates_lines() -> None:

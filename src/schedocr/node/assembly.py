@@ -8,11 +8,13 @@ the calling thread (tests, debugging). Both return futures the loop polls.
 from __future__ import annotations
 
 import importlib
+import logging
 import multiprocessing as mp
 import os
 import time
 from collections.abc import Sequence
 from concurrent.futures import Future, ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -57,13 +59,17 @@ class InlineAssembly:
 
 class ProcessAssembly:
     def __init__(self, workflow: str, processes: int = 2, plugins: Sequence[str] = ()) -> None:
-        self._pool = ProcessPoolExecutor(
-            processes,
+        self._processes = processes
+        self._args = (workflow, tuple(plugins))
+        self._pool = self._new_pool()
+
+    def _new_pool(self) -> ProcessPoolExecutor:
+        return ProcessPoolExecutor(
+            self._processes,
             mp_context=mp.get_context("spawn"),
             initializer=_init,
-            initargs=(workflow, tuple(plugins)),
+            initargs=self._args,
         )
-        self._processes = processes
 
     def warm_up(self) -> None:
         """Start every process (each loads its workflow's assembler) before the clock does."""
@@ -79,12 +85,21 @@ class ProcessAssembly:
             pids |= {f.result() for f in [self._pool.submit(_ping) for _ in range(self._processes)]}
 
     def submit(self, page: PageOutputs, image: Image, final: bool) -> Future[Assembled]:
-        return self._pool.submit(_assemble, page, image, final)
+        try:
+            return self._pool.submit(_assemble, page, image, final)
+        except BrokenProcessPool:
+            # a process died (killed, or crashed on a page): the pages it held failed with
+            # it; later pages go to fresh processes
+            log.warning("an assembly process died; starting the assembly processes again")
+            self._pool.shutdown(cancel_futures=True)
+            self._pool = self._new_pool()
+            return self._pool.submit(_assemble, page, image, final)
 
     def close(self) -> None:
         self._pool.shutdown(cancel_futures=True)
 
 
+log = logging.getLogger(__name__)
 _assembler: Assembler | None = None  # one per assembly process
 
 WARM_UP_TIMEOUT_S = 300.0  # each process loads its workflow's assembler (seconds)

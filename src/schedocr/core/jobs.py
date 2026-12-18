@@ -66,7 +66,6 @@ class Task:
     kind: TaskKind
     page_id: PageId
     job_id: JobId
-    deadline_ns: int
     width: int  # input size in pixels, before the model's resize
     height: int
     # Where the input comes from on the page: (x0, y0, x1, y1); None for the whole page.

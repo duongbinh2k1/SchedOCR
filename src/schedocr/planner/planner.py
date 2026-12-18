@@ -83,6 +83,13 @@ class Planner:
             )
             if too_big:
                 raise ConfigError(f"{w.worker_id}: a budget that fits no model of {too_big}")
+            weights = sum(profiles[self._use[k]].weights_bytes for k in workflow.kinds)
+            if not policies.residency.evicts and weights > w.free_bytes():
+                # all-resident (B0) is defined only for budgets that hold every model
+                raise ConfigError(
+                    f"{w.worker_id}: residency 'all' needs {weights} bytes for the weights, "
+                    f"the budget leaves {w.free_bytes()}"
+                )
         self._book = JobBook(workflow, policies.ordering, self._emit, self._forget)
         self._coverage = Coverage(workflow.kinds)
         self._stats = KindStats()

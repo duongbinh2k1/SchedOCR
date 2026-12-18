@@ -11,12 +11,18 @@ say "budget check"
 do_or_print make check-budget
 
 say "smoke run: 5 one-page jobs, P, ${budget} GiB; must finish with no failed job"
-smoke=$TRACES/e0_smoke.jsonl
-mkdir -p "$TRACES"
-[ -f "$smoke" ] || do_or_print "${BENCH[@]}" trace "$smoke" --mix mixed --each-page-once \
-  --limit 5 --pages-per-s 0.5 --seed 0 >/dev/null
+smoke=$(trace_file "$TRACES/e0_smoke.jsonl" --mix mixed --each-page-once --limit 5 \
+  --pages-per-s 0.5 --seed 0)
 run e0 smoke_${budget}g 1 "${BENCH[@]}" replay "$smoke" --baseline P \
   --budget-gib "$budget"
+if [ -z "$DRY" ]; then
+  verdict=$RUNS/e0/smoke_${budget}g_r1/verdict.json
+  if ! grep -q '"ok": true' "$verdict" ||
+    grep -q '"job_failed"' "$RUNS/e0/smoke_${budget}g_r1/events.jsonl"; then
+    say "the smoke run failed (see $verdict); stopping"
+    exit 1
+  fi
+fi
 
 burst=$(make_trace e0_burst_mixed mixed 100 1 10)
 run e0 capacity_mixed_${budget}g 1 "${BENCH[@]}" replay "$burst" --baseline P \

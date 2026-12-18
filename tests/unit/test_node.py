@@ -158,13 +158,14 @@ def test_a_run_that_stops_progressing_ends_with_an_error(tmp_path: Path) -> None
         node.serve(ScheduledJobs([Arrival(0, job("j0", pages=1, size=200))]))
 
 
-def test_an_unreadable_page_fails_its_job_and_the_run_goes_on(tmp_path: Path) -> None:
+@pytest.mark.parametrize("bad", ["j1-p0", "j1-p1"])  # the first page: its sibling too
+def test_an_unreadable_page_fails_its_job_and_the_run_goes_on(tmp_path: Path, bad: str) -> None:
     catalog = fakes.fake_catalog(tmp_path / "models.yaml")
     cat = load_catalog(catalog)
     worker = Worker(WorkerId("w0"), fakes.FakeRuntime(), cat.models, PPStructureV3())
 
     def read(page: Page) -> np.ndarray:
-        if page.page_id == "j1-p1":
+        if page.page_id == bad:
             raise ValueError("truncated file")
         return blank(page)
 

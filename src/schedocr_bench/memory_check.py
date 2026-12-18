@@ -17,6 +17,7 @@ import json
 import shutil
 import subprocess
 import threading
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -26,6 +27,9 @@ from typing import Any
 from schedocr.runtime.checks import BUDGET_TOLERANCE_BYTES, HEADROOM_BYTES
 
 SAMPLE_EVERY_S = 0.02
+# A watch that took fewer samples than this share of what its duration allows saw too little
+# of the run to bound its peak (the sampler stopped, or was starved).
+MIN_SAMPLED_SHARE = 0.25
 MEMORY_FILE = "memory.json"
 
 
@@ -38,6 +42,13 @@ class MemoryCheck:
     device_total_bytes: int
     reserved_peak_bytes: Mapping[str, int]  # per worker, from its allocator
     samples: int
+    watched_s: float  # how long the device was watched
+    sampler_error: str | None = None  # the sampler stopped on this error
+
+    @property
+    def sampled(self) -> bool:
+        expected = self.watched_s / SAMPLE_EVERY_S
+        return self.sampler_error is None and self.samples >= MIN_SAMPLED_SHARE * expected
 
     @property
     def within_budget(self) -> bool:
@@ -50,11 +61,12 @@ class MemoryCheck:
 
     @property
     def ok(self) -> bool:
-        return self.within_budget and self.headroom_kept
+        return self.sampled and self.within_budget and self.headroom_kept
 
     def as_dict(self) -> dict[str, Any]:
         return {
             **asdict(self),
+            "sampled": self.sampled,
             "within_budget": self.within_budget,
             "headroom_kept": self.headroom_kept,
             "ok": self.ok,
@@ -81,10 +93,13 @@ class DeviceWatch:
         self.baseline_bytes = 0
         self.peak_bytes = 0
         self.samples = 0
+        self.error: str | None = None
+        self._started = self._watched_s = 0.0
 
     def __enter__(self) -> DeviceWatch:
         _smi(self._out / "nvidia-smi.before.txt")
         self.baseline_bytes = self.peak_bytes = self._read()
+        self._started = time.monotonic()
         self._thread.start()
         return self
 
@@ -96,12 +111,16 @@ class DeviceWatch:
     ) -> None:
         self._stop.set()
         self._thread.join()
+        self._watched_s = time.monotonic() - self._started
         _smi(self._out / "nvidia-smi.after.txt")
 
     def _sample(self) -> None:
-        while not self._stop.wait(self._every_s):
-            self.peak_bytes = max(self.peak_bytes, self._read())
-            self.samples += 1
+        try:
+            while not self._stop.wait(self._every_s):
+                self.peak_bytes = max(self.peak_bytes, self._read())
+                self.samples += 1
+        except Exception as e:  # the check then fails: the peak is unknown from here on
+            self.error = repr(e)
 
     def check(
         self, workers: int, budget_bytes: int, reserved_peak_bytes: Mapping[str, int]
@@ -114,6 +133,8 @@ class DeviceWatch:
             self.total_bytes,
             dict(reserved_peak_bytes),
             self.samples,
+            self._watched_s,
+            self.error,
         )
         (self._out / MEMORY_FILE).write_text(
             json.dumps(result.as_dict(), indent=2), encoding="utf-8"

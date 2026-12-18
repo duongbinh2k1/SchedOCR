@@ -73,7 +73,7 @@ def compute(events: Iterable[Mapping[str, Any]]) -> RunMetrics:
         match ev:
             case Ev.JOB_ARRIVED:
                 arrived[e["job"]] = e
-                at = e.get("arrival_ns", ts)  # older logs: the event's time
+                at = e["arrival_ns"]
                 first = at if first is None else min(first, at)
             case Ev.JOB_DONE:
                 done[e["job"]] = e

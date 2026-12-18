@@ -13,6 +13,7 @@ from schedocr.core.commands import (
     RunOom,
     WorkerDied,
 )
+from schedocr.core.errors import ConfigError
 from schedocr.core.events import Ev, Event
 from schedocr.core.ids import WorkerId
 from schedocr.core.kinds import ModelKey, TaskKind
@@ -85,14 +86,11 @@ def test_a_budget_that_fits_no_model_is_refused() -> None:
         planner(budget=100)
 
 
-def test_a_model_that_cannot_fit_under_b0_fails_its_job_instead_of_stalling() -> None:
-    p = planner("B0", budget=50 + 250)
-    p.submit(job("a"), 0)
-    pages: list[PageOutputs] = []
-    drive(p, on_ready=pages.extend)
-    events = p.take_events()
-    assert [e.fields["job"] for e in events if e.ev is Ev.JOB_FAILED] == ["a"]
-    assert pages == []
+def test_b0_refuses_a_budget_that_cannot_hold_every_model() -> None:
+    # all-resident is defined only for budgets that hold every model at once
+    with pytest.raises(ConfigError, match="residency 'all'"):
+        planner("B0", budget=50 + 450)
+    planner("B1", budget=50 + 450)  # one model at a time: fine
 
 
 def test_an_oom_batch_is_requeued_and_a_single_input_oom_fails_the_job() -> None:

@@ -20,7 +20,7 @@ from schedocr.core.contracts import Image
 from schedocr.core.events import Ev, Event
 from schedocr.core.ids import JobId, PageId, WorkerId
 from schedocr.core.jobs import Job, Page
-from schedocr.core.units import Clock
+from schedocr.core.units import NS_PER_S, Clock
 from schedocr.node.assembly import Assembled, Assembly
 from schedocr.node.pool import WorkerPool
 from schedocr.node.render import PageImages
@@ -36,7 +36,8 @@ IDLE_WAIT_MS = 50
 ASSEMBLY_POLL_MS = 5
 MAX_ASSEMBLY_ATTEMPTS = 3
 # A worker that dies is replaced at most this many times (02-architecture §2.5).
-MAX_RESTARTS = 3
+MAX_RESTARTS = 3  # per worker, within any RESTART_WINDOW_NS
+RESTART_WINDOW_NS = 3600 * NS_PER_S
 # Work pending and nothing happening this long: the run stops with an error, not a hang.
 STALL_NS = 300_000_000_000
 # The same while a worker runs a command: one batch may take minutes, a hung one never ends.
@@ -98,7 +99,7 @@ class Node:
         self._attempts: dict[PageId, int] = {}
         self._assembling: list[_Assembling] = []
         self._start = 0
-        self._restarts: dict[WorkerId, int] = {}
+        self._restarts: dict[WorkerId, list[int]] = {}  # when each worker was restarted
         self._progress_ns = 0  # when something last happened
 
     def serve(
@@ -140,9 +141,11 @@ class Node:
 
     def _restart(self, worker: WorkerId) -> None:
         self._shipping.lost(worker)
-        if self._restarts.get(worker, 0) >= MAX_RESTARTS:
-            return
-        self._restarts[worker] = self._restarts.get(worker, 0) + 1
+        now = self._now()
+        recent = [t for t in self._restarts.get(worker, []) if now - t < RESTART_WINDOW_NS]
+        if len(recent) >= MAX_RESTARTS:
+            return  # it keeps dying: left down (a server stays up on its other workers)
+        self._restarts[worker] = [*recent, now]
         if self._pool.restart(worker):
             self._planner.worker_restarted(worker, self._now())
 
@@ -163,6 +166,8 @@ class Node:
         put = {}
         if isinstance(command, Run):
             for page_id in self._shipping.missing(worker, (t.page_id for t in command.tasks)):
+                if page_id not in self._pages:
+                    continue  # its job failed earlier in this pass
                 image = self._image(self._pages[page_id])
                 if image is not None:
                     put[page_id] = image

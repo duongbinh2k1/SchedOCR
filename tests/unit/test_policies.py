@@ -13,6 +13,7 @@ from schedocr.planner.policies import (
     MAX_INPUT_OOMS,
     BasicOom,
     Edf,
+    FixedBatch,
     Lookahead,
     MemoryAwareBatch,
     RecoverOom,
@@ -26,7 +27,7 @@ PROFILES = ProfileSet("t", 0, [profile(R, "m", max_batch=4), profile(F, "m", max
 
 
 def task(i: int, width: int = 10, height: int = 10, deadline: int = 0) -> Task:
-    return Task(TaskId(i), R, PageId("p"), JobId("j"), deadline, width, height)
+    return Task(TaskId(i), R, PageId("p"), JobId("j"), width, height)
 
 
 def test_edf_orders_by_deadline_then_arrival() -> None:
@@ -131,3 +132,13 @@ def test_recover_oom_forgets_finished_tasks() -> None:
     assert oom.floor(TaskId(1)) == 100
     oom.forget([TaskId(1)])
     assert oom.floor(TaskId(1)) == 0 and not oom.failures
+
+
+def test_fixed_batches_leave_out_a_mate_with_a_floor_above_the_room() -> None:
+    p = profile()
+    profiles = ProfileSet("g", 0, [p])
+    oom = RecoverOom(profiles)
+    tasks = [Task(TaskId(i), TaskKind.TEXT_REC, PageId("p"), JobId("j"), 10, 10) for i in range(3)]
+    oom.input_failed(TaskId(1), room=500, empty_room=900)  # task 1: floor 500
+    assert [t.task_id for t in FixedBatch(profiles).select(p.model, tasks, 300, oom)] == [0, 2]
+    assert [t.task_id for t in FixedBatch(profiles).select(p.model, tasks, 600, oom)] == [0, 1, 2]

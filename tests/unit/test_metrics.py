@@ -13,7 +13,8 @@ S = 1_000_000_000
 
 
 def arrived(job: str, pages: int, at: float) -> dict[str, object]:
-    return {"ev": "job_arrived", "ts_ns": int(at * S), "job": job, "pages": pages}
+    return {"ev": "job_arrived", "ts_ns": int(at * S), "job": job, "pages": pages,
+            "arrival_ns": int(at * S)}  # fmt: skip
 
 
 def done(job: str, at: float, latency: float, on_time: bool) -> dict[str, object]:
