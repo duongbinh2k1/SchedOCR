@@ -80,11 +80,6 @@ class ReadyQueues:
             raise ValueError("taking tasks that are not queued")
         self._queues[kind] = kept
 
-    def pop(self, kind: TaskKind, n: int) -> list[Task]:
-        tasks = self.peek(kind, n)
-        self.take(kind, tasks)
-        return tasks
-
     def remove_job(self, job_id: JobId) -> list[Task]:
         """Drop every queued task of a job (it failed); returns them."""
         removed: list[Task] = []
@@ -95,9 +90,6 @@ class ReadyQueues:
 
     def kinds(self) -> Iterator[TaskKind]:
         return (k for k, queue in self._queues.items() if queue)
-
-    def __len__(self) -> int:
-        return sum(len(q) for q in self._queues.values())
 
     def count(self, kind: TaskKind) -> int:
         return len(self._queues.get(kind, ()))

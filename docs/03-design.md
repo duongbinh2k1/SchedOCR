@@ -1,7 +1,5 @@
 # 3. Design
 
-Sections marked **[new]** are outlines, to be designed in detail when implemented.
-
 ## 3.1. Planner interface (sans-I/O)
 
 ```python
@@ -14,11 +12,14 @@ class Planner:
     def extend_page(self, page_id, requests: Sequence[TaskRequest], now_ns) -> None   # assembly needs more
     def complete_page(self, page_id, now_ns) -> None             # assembled: the page is done
     def fail_job(self, job_id, reason, now_ns) -> None
+    def worker_restarted(self, worker_id, now_ns) -> None       # it takes back its kinds
     def take_events(self) -> list[Event]                        # for the event log
+    idle, running, can_progress                                 # properties for the node loop
+    def describe(self) -> dict                                  # state dump (stall detection)
 ```
 
 - Inputs are events with explicit timestamps; the planner never reads a clock, so tests drive it with a fake clock.
-- Policies are strategies composed per run (`planner/policies.py`): `Ordering.key(task, job, page)` / `choose(heads, switch_ns)`, `Batching.window(model, cap)` / `select(model, candidates, room, oom)`, `Residency.preload(worker, models)` / `victim(worker, keep, next_use)`, and `OomHandling` (caps, input floors, activation scale). A switch value names one implementation; baselines name a combination (`B0` = fifo + fixed + all + basic, `B1` = fifo + fixed + lru + basic, `P` = edf + memory + lookahead + recover). New policies are new classes in the tables, not branches in the planner.
+- Policies are strategies composed per run (`planner/policies.py`): `Ordering.key(task, job, page)` / `choose(heads, switch_ns)`, `Batching.window(model, cap)` / `select(model, candidates, room, oom)`, `Residency.preload(worker, models)` / `victim(worker, keep, next_use)`, `OomHandling` (caps, input floors, activation scale) and `Placement.initial(view)` (§3.10). A switch value names one implementation; baselines name a combination (`B0` = fifo + fixed + all + basic, `B1` = fifo + fixed + lru + basic, `P` = edf + memory + lookahead + recover; all with `placement=shared`). New policies are new classes in the tables, not branches in the planner.
 - `step` lets the ordering choose, for each idle worker, among the kinds with work that it may run; if the model is not resident it loads it (or evicts the residency policy's victim first). Batching then selects the batch from a window at the front of the kind's queue; if the head alone is not expected to fit the free memory, the residency policy's victim is evicted first, and with nothing left to evict the head runs alone anyway (OOM handling decides what a failure means). If the model can never fit (nothing may be evicted), the head's job fails with the reason instead of the planner stalling.
 - Commands: `Load(worker, model)`, `Evict(worker, model)`, `Run(worker, model, tasks)`. A worker runs one command at a time.
 - Results: `Loaded(weights_bytes, timing)`, `Evicted(timing)`, `RunDone(outputs, timing, peak_bytes, reserved_peak_bytes)`, `RunOom(tasks)`, `WorkerDied(reason)`. `RunOom` carries no memory figure: the planner knows what it expected to be free from its own accounting.
@@ -92,9 +93,10 @@ Rejecting jobs predicted late on arrival was built and measured under overload, 
 
 With `N ≥ 2` workers on one GPU, each worker gets its own budget (`--budget-gib` is per worker; `2×4` is two workers of 4 GiB) and a set of kinds, decided at start (the `placement` switch):
 
-- `shared`: every worker runs every kind whose model fits its budget. Each worker loads its own copy of the models it uses.
+- Every budget must hold each model alone (the planner refuses to start otherwise), so every worker can run every kind.
+- `shared`: every worker runs every kind. Each worker loads its own copy of the models it uses.
 - `fixed`: the kinds whose adapters declare `autoregressive` (formula, table) on the first worker, everything else on the others, so layout and text detection never wait behind long decoder batches.
-- When a worker dies, each kind only it ran goes to the live worker with the fewest kinds whose budget fits the model. Every change is a `placement` event (the initial placement too); a worker evicts the models of kinds it no longer runs before anything else.
+- When a worker dies, each kind only it ran goes to the live worker with the fewest kinds; a restarted worker takes its kinds back. Every change is a `placement` event (the initial placement too); a worker evicts the models of kinds it no longer runs before anything else.
 - No placement from measured load: an automatic placement was built and tried in E3 and did not beat `shared`; it was removed (D-19).
 - Implementation: `planner/placement.py`.
 
@@ -164,6 +166,7 @@ class Runtime(Protocol):               # built as factory(device_index=..., mode
 class Workflow(Protocol):
     name: str
     kinds: frozenset[TaskKind]
+    head_kinds: frozenset[TaskKind]                         # every page runs these first
     def start(self, job: Job, page: Page, new_id: NewTaskId) -> list[Task]                 # root tasks
     def children(self, task: Task, output: TaskOutput, new_id: NewTaskId) -> list[Task]    # regions → crops
     def input_image(self, task: Task, page: Image) -> Image                                # in the worker
@@ -181,7 +184,7 @@ PP-StructureV3's assembler (`workflow/ppstructure/assemble.py`) reuses PaddleX 3
 
 **Registry and config.** Adapters, runtimes and workflows register under a name; `configs/models.yaml` maps each kind to an adapter name, a runtime and options. Discovery is a plain registry: `plugins.load_builtin()` imports the built-in plugin modules once per entry point (importing them loads no framework; adapters import theirs on `load`). Loading plugins from installed packages (entry points) can be added there alone.
 
-**Admission of a new model.** A model can be used only when:
+**Accepting a new model.** A model can be used only when:
 
 1. its adapter passes the **contract checks** (`models/contract.py`, run by `tests/contract/`): outputs match the kind's contract; an over-budget batch raises `OutOfMemory` and the model still works afterwards; a second load/unload cycle leaves no more memory behind than the first (the first load also creates the process's CUDA context and handles, ~190 MiB); peak memory stays within the configured budget;
 2. a **profile** exists for it on the target GPU, produced by the profiling tool (the same tool for every adapter). Without a profile the planner refuses the model rather than guess its costs.
@@ -198,14 +201,17 @@ PP-StructureV3's assembler (`workflow/ppstructure/assemble.py`) reuses PaddleX 3
 
 | Event | Fields |
 |---|---|
+| `run_start` / `run_end` | (the run's clock starts and stops) |
 | `job_arrived` | job, pages, deadline |
 | `load` / `evict` | worker, model, time (load also bytes) |
-| `batch_start` / `batch_done` | worker, model, size, free bytes (start); timing, peak bytes, reserved peak bytes, max output (done) |
+| `batch_start` / `batch_done` | worker, model, size, free bytes (start); wall, compute and input time, peak bytes, reserved peak bytes, max output (done) |
 | `oom` | worker, model, size, free bytes |
 | `placement` | kinds per worker |
 | `assembly` | page, attempt, assembly time, tasks requested |
 | `page_done` | page, job, latency |
 | `job_done` / `job_failed` | job, latency, on time, reason |
+| `worker_died` / `worker_restarted` | worker, reason (died) |
+| `stalled` | the planner's state when nothing progressed (the run then stops) |
 
 ## 3.14. Configuration
 

@@ -11,21 +11,18 @@ L, D, R, T, F = (TaskKind.LAYOUT, TaskKind.TEXT_DET, TaskKind.TEXT_REC, TaskKind
 ALL = frozenset(TaskKind)
 
 
-def view(n: int, fits: frozenset[TaskKind] = ALL) -> PlacementView:
+def view(n: int) -> PlacementView:
     workers = frozenset(WorkerId(f"w{i}") for i in range(n))
     return PlacementView(
         workers=workers,
         kinds=ALL,
         head_kinds=frozenset({L, D}),
         autoregressive=frozenset({F, T}),
-        fits=dict.fromkeys(workers, fits),
     )
 
 
-def test_shared_gives_every_worker_every_kind_that_fits() -> None:
+def test_shared_gives_every_worker_every_kind() -> None:
     assert Shared().initial(view(2)) == {WorkerId("w0"): ALL, WorkerId("w1"): ALL}
-    small = frozenset({L, D, R})
-    assert Shared().initial(view(1, small)) == {WorkerId("w0"): small}
 
 
 def test_fixed_split_gives_the_decoders_one_worker() -> None:

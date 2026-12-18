@@ -1,6 +1,6 @@
 # SchedOCR – notes for AI assistants
 
-M2 internship project: a deadline-aware scheduler and VRAM manager for a multi-model document-parsing pipeline (PaddleOCR PP-StructureV3), first on one GPU, then across several GPUs. The aim is a working system measured correctly, not a publication.
+M2 internship project: a deadline-aware scheduler and VRAM manager for a multi-model document-parsing pipeline (PaddleOCR PP-StructureV3) on one GPU (several GPUs dropped, D-20). The aim is a working system measured correctly, not a publication.
 
 Keep to the scope in `docs/01-scope.md`; do not add what §1.5 there rules out (simulator, model tiers); policies are switches of one planner, not separate systems (D-01).
 
@@ -8,7 +8,7 @@ Keep to the scope in `docs/01-scope.md`; do not add what §1.5 there rules out (
 
 - `docs/README.md` – index and glossary.
 - `docs/01-scope.md` – topic, research questions, contributions, what is out of scope.
-- `docs/02-architecture.md` – processes, data flow, VRAM budgets, the multi-GPU phase.
+- `docs/02-architecture.md` – processes, data flow, VRAM budgets, failure handling, code layout.
 - `docs/03-design.md` – planner algorithms, worker protocol, events.
 - `docs/04-experiments.md` – hypotheses, baselines, workloads, metrics, protocol.
 - `docs/05-plan.md` – roadmap and checklist.

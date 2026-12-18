@@ -3,7 +3,7 @@
 | File | Contents | Read when |
 |---|---|---|
 | [01-scope.md](01-scope.md) | Problem, research questions, contributions, out of scope | You want to know *why* |
-| [02-architecture.md](02-architecture.md) | Processes, data flow, VRAM budgets, multi-GPU phase | Before reading code |
+| [02-architecture.md](02-architecture.md) | Processes, data flow, VRAM budgets, failure handling, code layout | Before reading code |
 | [03-design.md](03-design.md) | Planner algorithms, worker protocol, events | Writing or changing a module |
 | [04-experiments.md](04-experiments.md) | Hypotheses, baselines, workloads, metrics, protocol | Before running an experiment |
 | [05-plan.md](05-plan.md) | Roadmap, milestones, checklist | Start of each week |

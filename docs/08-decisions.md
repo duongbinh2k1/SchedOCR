@@ -2,7 +2,7 @@
 
 Each entry: context, decision, consequences. Newest last.
 
-### D-01 · 2026-12-15 · Scope
+### D-01 · 2026-12-15 · Scope (partly superseded by D-15, D-19, D-20, D-21)
 
 - **Decision:** one planner whose baselines are switch combinations, no simulator (every number from real runs), no model tiers. Single-node core (C1, C2), several workers on one GPU (C3; automatic placement dropped, D-19), admission control with load sweep (C4), evaluation against own baselines (C7); phase 2 state-aware dispatcher across rented GPUs (C5); model-agnostic design (C6, D-09). Output-length batching and an industrial baseline were in this scope until D-15.
 - **Consequences:** see `01-scope.md`; anything else needs a new entry first.

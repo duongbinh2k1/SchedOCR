@@ -40,7 +40,7 @@
 | Throughput | Pages/s finished |
 | Latency | Page p50/p95/p99; short-job (≤ 2 pages) p95; long-job seconds per page |
 | Memory | Device peak sampled every 20 ms through the run vs. workers × budget, allocator high-water mark per worker (`memory.json`); OOM count; failed jobs |
-| Model churn | Loads and evictions per run |
+| Model churn | Loads and evictions per run (`report` shows loads; every metric is in `metrics.json`) |
 
 ## 4.6. Experiment list
 

@@ -240,7 +240,7 @@ def _run_config(
     device: int,
     overwrite: bool,
 ) -> RunConfig:
-    """A node's run configuration: a baseline's policy switches, with ``--set`` overrides."""
+    """A run's configuration: a baseline's policy switches, with ``--set`` overrides."""
     from schedocr.bench.replay import RunConfig
     from schedocr.planner.policies import BASELINES, SWITCHES
 
