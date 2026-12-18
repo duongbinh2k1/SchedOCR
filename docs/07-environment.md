@@ -17,7 +17,7 @@ schedocr replay results/traces/mixed_l025.jsonl --out results/runs/mixed_p_4g --
 schedocr report results/runs/mixed_b1_4g results/runs/mixed_p_4g
 ```
 
-A trace is JSON lines (a `meta` header, then one job per line with its arrival time and pages, paths relative to `--pages-root`). `--each-page-once [--limit N]` makes a trace of one-page jobs (the smoke run). A result directory holds one run: `config.json` (resolved configuration and trace header), `events.jsonl`, `pages/*.md` (named after the source image) and `documents.jsonl` (blocks per page); `replay` refuses a directory that already holds a run unless `--overwrite`. `--baseline` sets every policy switch (`B0`, `B1`, `P`, `P+admission`); `--set switch=value` overrides one (e.g. `--set order=fifo` for an ablation, `--set placement=fixed`). `report` computes the metrics of 04-experiments §4.5 from the event log and writes `metrics.json`.
+A trace is JSON lines (a `meta` header, then one job per line with its arrival time and pages, paths relative to `--pages-root`). `--each-page-once [--limit N]` makes a trace of one-page jobs (the smoke run). A result directory holds one run: `config.json` (resolved configuration and trace header), `events.jsonl`, `pages/*.md` (named after the source image) and `documents.jsonl` (blocks per page); `replay` refuses a directory that already holds a run unless `--overwrite`. `--baseline` sets every policy switch (`B0`, `B1`, `P`); `--set switch=value` overrides one (e.g. `--set order=fifo` for an ablation, `--set placement=fixed`). `report` computes the metrics of 04-experiments §4.5 from the event log and writes `metrics.json`.
 
 ## 7.2. WSL2 limits
 

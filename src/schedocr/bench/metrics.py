@@ -1,6 +1,6 @@
 """Run metrics from an event log (04-experiments §4.5).
 
-Every job that arrived counts in the on-time rate: rejected and failed jobs are late.
+Every job that arrived counts in the on-time rate: failed jobs are late.
 Rates are over the run's span: from the first arrival to the last job finishing.
 """
 
@@ -27,7 +27,6 @@ class RunMetrics:
     pages: int
     jobs_done: int
     jobs_failed: int
-    jobs_rejected: int
     on_time_rate: float
     short_on_time_rate: float  # jobs of <= SHORT_JOB_PAGES pages
     long_on_time_rate: float  # longer jobs
@@ -63,7 +62,6 @@ def compute(events: Iterable[Mapping[str, Any]]) -> RunMetrics:
     arrived: dict[str, Mapping[str, Any]] = {}
     done: dict[str, Mapping[str, Any]] = {}
     failed: set[str] = set()
-    rejected: set[str] = set()
     page_latency: list[float] = []
     counts: Counter[str] = Counter()
     peaks: dict[str, int] = {}
@@ -82,8 +80,6 @@ def compute(events: Iterable[Mapping[str, Any]]) -> RunMetrics:
             case Ev.JOB_FAILED:
                 failed.add(e["job"])
                 last = ts if last is None else max(last, ts)
-            case Ev.JOB_REJECTED:
-                rejected.add(e["job"])
             case Ev.PAGE_DONE:
                 page_latency.append(e["latency_ns"] / NS_PER_S)
             case Ev.BATCH_DONE:
@@ -111,7 +107,6 @@ def compute(events: Iterable[Mapping[str, Any]]) -> RunMetrics:
         pages=pages,
         jobs_done=len(done),
         jobs_failed=len(failed),
-        jobs_rejected=len(rejected),
         on_time_rate=on_time_rate(list(arrived)),
         short_on_time_rate=on_time_rate([j for j in arrived if is_short(j)]),
         long_on_time_rate=on_time_rate([j for j in arrived if not is_short(j)]),

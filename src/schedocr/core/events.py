@@ -15,8 +15,6 @@ class Ev(StrEnum):
     RUN_START = "run_start"
     RUN_END = "run_end"
     JOB_ARRIVED = "job_arrived"
-    JOB_ADMITTED = "job_admitted"
-    JOB_REJECTED = "job_rejected"
     LOAD = "load"
     EVICT = "evict"
     BATCH_START = "batch_start"

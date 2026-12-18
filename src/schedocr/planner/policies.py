@@ -13,7 +13,6 @@ from schedocr.core.ids import TaskId
 from schedocr.core.jobs import Job, Page, Task
 from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ModelProfile, ProfileSet
-from schedocr.planner.admission import ADMISSIONS, Admission
 from schedocr.planner.placement import PLACEMENTS, Placement
 from schedocr.planner.state import OrderKey, WorkerState
 
@@ -329,7 +328,6 @@ class Policies:
     residency: Residency
     oom: OomHandling
     placement: Placement
-    admission: Admission
 
 
 ORDERINGS: dict[str, Callable[[ProfileSet], Ordering]] = {
@@ -349,7 +347,7 @@ OOMS: dict[str, Callable[[ProfileSet], OomHandling]] = {
     "basic": lambda _: BasicOom(),
     "recover": RecoverOom,
 }
-SWITCHES = ("order", "batch", "residency", "oom", "placement", "admission")
+SWITCHES = ("order", "batch", "residency", "oom", "placement")
 # Named combinations (04-experiments §4.3).
 _SIMPLE = {
     "order": "fifo",
@@ -357,7 +355,6 @@ _SIMPLE = {
     "residency": "lru",
     "oom": "basic",
     "placement": "shared",
-    "admission": "off",
 }
 _FULL = {
     "order": "edf",
@@ -365,13 +362,11 @@ _FULL = {
     "residency": "lookahead",
     "oom": "recover",
     "placement": "shared",
-    "admission": "off",
 }
 BASELINES: dict[str, dict[str, str]] = {
     "B0": {**_SIMPLE, "residency": "all"},
     "B1": _SIMPLE,
     "P": _FULL,
-    "P+admission": {**_FULL, "admission": "late"},
 }
 
 
@@ -383,7 +378,6 @@ def make_policies(
     residency: str,
     oom: str,
     placement: str,
-    admission: str,
 ) -> Policies:
     """Fresh policies for one run (some learn while it runs)."""
     return Policies(
@@ -392,7 +386,6 @@ def make_policies(
         _pick(RESIDENCIES, residency, "residency")(profiles),
         _pick(OOMS, oom, "oom")(profiles),
         _pick(PLACEMENTS, placement, "placement")(),
-        _pick(ADMISSIONS, admission, "admission")(),
     )
 
 
