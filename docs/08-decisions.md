@@ -100,6 +100,12 @@ Each entry: context, decision, consequences. Newest last.
 - **Decision:** the generator scales the drawn arrival times so that a trace offers exactly the requested load (gaps stay exponential; the factor is in the trace header, `time_scale`). E1, E2, E3 (20 jobs) and E4 are rerun on new traces.
 - **Consequences:** every E1–E4 run before this decision is discarded; E1 and E2 cost about 12 h more.
 
+### D-18 · 2026-12-18 · Placement: declared long-batch kinds stay long-batch
+
+- **Context:** in E3 with automatic placement, the kinds of the workers changed 16 times in a run of 450 s. Formula batches mostly take 0.3–0.5 s with some of several seconds, so formula's average batch crossed the 0.6 s threshold again and again: formula was given to the layout worker, then taken back at once (the isolation repair is not rate-limited), each time loading and evicting its 1.7 GB model. Separately, a head kind heavier than a fair share could take every worker, so formula had to share one with it.
+- **Decision:** a kind whose adapter declares `autoregressive` is long-batch for the whole run; a head kind never takes the last worker free of head kinds while there are long-batch kinds.
+- **Consequences:** single-worker runs and `shared` / `fixed` are unchanged; the E3 `auto` cells are rerun.
+
 ## Open
 
 - Job intake: in-process replay for single-node experiments; HTTP added with the dispatcher in phase 2.

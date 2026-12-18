@@ -52,6 +52,14 @@ def test_the_target_keeps_long_batches_away_from_head_kinds() -> None:
     assert all(any(k in kinds for kinds in a.values()) for k in ALL)  # every kind placed
 
 
+def test_a_heavy_head_kind_leaves_a_worker_to_the_long_batches() -> None:
+    # layout alone is more than a fair share; it must not take both workers, or formula
+    # would have to share one with it
+    a = target(view({L: 30 * S, F: 10 * S, D: 1 * S}))
+    formula_worker = next(w for w, k in a.items() if F in k)
+    assert not a[formula_worker] & {L, D}
+
+
 def test_a_kind_heavier_than_a_fair_share_gets_two_workers() -> None:
     a = target(view({R: 40 * S, L: 1 * S, D: 1 * S}, long_batch=frozenset()))
     assert R in a[W0] and R in a[W1]

@@ -388,10 +388,11 @@ class Planner:
         autoregressive = frozenset(
             k for k in kinds if self._profiles[self._use[k]].spec.autoregressive
         )
-        long_batch = frozenset(
-            k
-            for k in kinds
-            if (stats.batch_ns[k] > LONG_BATCH_NS if k in measured else k in autoregressive)
+        # declared autoregressive kinds stay long-batch whatever their measured average:
+        # formula batches mostly take 0.3-0.5 s with some of several seconds, so an average
+        # hovers around the threshold and placement would flip with it
+        long_batch = autoregressive | frozenset(
+            k for k in measured if stats.batch_ns[k] > LONG_BATCH_NS
         )
         return PlacementView(
             now_ns=now_ns,
