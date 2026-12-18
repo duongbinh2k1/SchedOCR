@@ -4,8 +4,10 @@
 
 - Same models, precision, GPU, trace, seed and budget across every system in a comparison.
 - One run per configuration by default. A comparison whose gap is close to run-to-run noise is repeated (`REPEATS=n`) and reported as mean and min–max.
-- `make check-budget` passes before every budget experiment; each run checks after the fact that its workers stayed within their budgets (+64 MiB each; on WSL2 the device reading is device-wide, so the check is on the sum) and the whole GPU stayed below capacity − 512 MiB (`bench/memory_check.py`, written to `memory.json`). A run that fails a check is discarded, not reported: `schedocr report` leaves it out and names it. Workers and assembly processes are warmed up before the clock starts.
-- Every result directory holds: the event log, the resolved config with the git commit and the command line, a copy of the profile used (`profile.yaml`), and `nvidia-smi` before and after.
+- Every run goes through the product as a user would: the bench starts a fresh `schedocr serve` with the run's configuration, waits until it is ready (workers and assembly warmed up), and an open-loop client sends each trace job at its time over HTTP, whatever the server is doing. A job's arrival is stamped by the server when its request comes in, so upload time counts against its deadline.
+- `make check-budget` passes for every budget before an experiment uses it; each run checks after the fact that its workers stayed within their budgets (+64 MiB each; on WSL2 the device reading is device-wide, so the check is on the sum) and the whole GPU stayed below capacity − 512 MiB (`schedocr_bench/memory_check.py`, `memory.json`).
+- A run is reported only if it ended, passed its memory check, and its client offered the trace's load (every job accepted; send lag p99 ≤ 50 ms, `client.json`). `verdict.json` records this; `schedocr-bench report` leaves the others out and names them with the reason.
+- Every result directory holds: the event log, the resolved config with the git commit (dirty if any file differs or is new) and the command line, a copy of the profile used (`profile.yaml`), the client's log, the server's log, and `nvidia-smi` before and after. Runs can be logged to MLflow afterwards (`make mlflow-log`).
 - A negative result is a result: report it with the same care.
 
 ## 4.2. Hypotheses

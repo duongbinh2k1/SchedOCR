@@ -15,6 +15,10 @@ dependencies = [
 [project.optional-dependencies]
 # The Paddle runtime is installed by `make setup-paddle` (see docs/07-environment.md).
 render = ["pymupdf>=1.24", "opencv-python-headless>=4.9", "pillow>=10"]
+# `schedocr serve`: the HTTP API and its Prometheus metrics
+serve = ["starlette>=0.40", "uvicorn>=0.30", "python-multipart>=0.0.9", "prometheus-client>=0.20"]
+# `schedocr-bench`: the load client (MLflow is a separate tool, see docs/07-environment.md)
+bench = ["httpx>=0.27"]
 dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.10", "pre-commit>=3.7", "types-PyYAML"]
 
 [project.scripts]

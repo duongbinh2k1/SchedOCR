@@ -7,7 +7,10 @@ import time
 from pathlib import Path
 
 from schedocr.core.units import GIB, MIB
-from schedocr_bench.memory_check import DeviceWatch, memory_ok
+from schedocr_bench.memory_check import DeviceWatch
+from schedocr_bench.verdict import problems
+
+FAILED = "failed the memory check (memory.json)"
 
 
 def watch(tmp_path: Path, readings: list[int]) -> DeviceWatch:
@@ -27,7 +30,7 @@ def test_the_peak_is_seen_between_batches_and_the_run_passes(tmp_path: Path) -> 
     run_through(w, 5)
     check = w.check(2, 3 * GIB, {"w0": 2 * GIB, "w1": 2 * GIB})
     assert check.baseline_bytes == 1 * GIB and check.device_peak_bytes == 7 * GIB
-    assert check.ok and memory_ok(tmp_path) is True
+    assert check.ok and FAILED not in problems(tmp_path)
 
 
 def test_a_run_over_its_workers_budgets_fails(tmp_path: Path) -> None:
@@ -35,7 +38,7 @@ def test_a_run_over_its_workers_budgets_fails(tmp_path: Path) -> None:
     w = watch(tmp_path, [1 * GIB, over, 2 * GIB])
     run_through(w, 3)
     check = w.check(2, 3 * GIB, {})
-    assert not check.within_budget and memory_ok(tmp_path) is False
+    assert not check.within_budget and FAILED in problems(tmp_path)
 
 
 def test_a_run_too_close_to_the_whole_gpu_fails(tmp_path: Path) -> None:
@@ -45,5 +48,7 @@ def test_a_run_too_close_to_the_whole_gpu_fails(tmp_path: Path) -> None:
     assert check.within_budget and not check.headroom_kept and not check.ok
 
 
-def test_a_run_without_a_check_is_neither(tmp_path: Path) -> None:
-    assert memory_ok(tmp_path) is None
+def test_a_gpu_run_without_a_check_is_not_reported(tmp_path: Path) -> None:
+    assert "no memory check" in problems(tmp_path)
+    (tmp_path / "config.json").write_text('{"watch_memory": false}')
+    assert "no memory check" not in problems(tmp_path)

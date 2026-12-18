@@ -72,16 +72,21 @@ def replay(
     assembly_processes: int = 2,
     device: int = 0,
     overwrite: Annotated[bool, typer.Option(help="Replace results already in --out.")] = False,
+    in_process: Annotated[
+        bool, typer.Option(help="Feed the node loop directly instead of a server over HTTP.")
+    ] = False,
 ) -> None:
-    """Replay a trace through the planner, GPU workers and assembly."""
+    """Replay a trace against a fresh server (planner, GPU workers, assembly)."""
     import logging
 
     from schedocr.core.events import Ev
     from schedocr.eventlog import read_events
-    from schedocr_bench.replay import replay as run_replay
+    from schedocr_bench.replay import replay as over_http
+    from schedocr_bench.replay import replay_in_process
     from schedocr_bench.trace import read_trace
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # a line per request otherwise
     cfg = _run_config(
         out=out,
         pages_root=pages_root,
@@ -95,7 +100,7 @@ def replay(
         device=device,
         overwrite=overwrite,
     )
-    run_replay(read_trace(trace_file), cfg)
+    problems = (replay_in_process if in_process else over_http)(read_trace(trace_file), cfg)
     events = out / "events.jsonl"
     done = list(read_events(events, Ev.JOB_DONE))
     failed = list(read_events(events, Ev.JOB_FAILED))
@@ -105,6 +110,8 @@ def replay(
         f"{len(done)} jobs done ({on_time} on time), {len(failed)} failed, "
         f"{end['ts_ns'] / 1e9:.1f} s; results in {out}"
     )
+    if problems:
+        typer.echo(f"not reported: {'; '.join(problems)}")
 
 
 def _run_config(
@@ -159,8 +166,8 @@ def report(
 ) -> None:
     """Metrics of runs (on-time rate, goodput, latency, memory); writes metrics.json."""
     from schedocr.core.units import MIB
-    from schedocr_bench.memory_check import memory_ok
     from schedocr_bench.metrics import run_metrics
+    from schedocr_bench.verdict import problems
 
     typer.echo(
         f"{'run':32} {'jobs':>4} {'fail':>4} {'on time':>7} {'short':>5} {'long':>5} "
@@ -170,8 +177,9 @@ def report(
     )
     discarded = []
     for run in runs:
-        if memory_ok(run) is False:  # 04-experiments §4.1: discarded, not reported
-            discarded.append(run.name)
+        found = problems(run)
+        if found:  # 04-experiments §4.1: discarded, not reported
+            discarded.append(f"{run.name} ({'; '.join(found)})")
             continue
         m = run_metrics(run)
         peak = max(m.reserved_peak_bytes.values(), default=0) // MIB
@@ -181,8 +189,21 @@ def report(
             f"{m.goodput_pages_s:6.3f} {m.throughput_pages_s:7.3f} {m.page_p50_s:6.1f} "
             f"{m.page_p95_s:6.1f} {m.short_job_p95_s:7.1f} {m.ooms:4d} {m.loads:5d} {peak:8d}"
         )
-    if discarded:
-        typer.echo(f"discarded (failed the memory check, see memory.json): {', '.join(discarded)}")
+    for line in discarded:
+        typer.echo(f"discarded: {line}")
+
+
+@app.command("log-mlflow")
+def log_mlflow(
+    runs: Annotated[list[Path], typer.Argument(help="Result directories.")],
+    tracking_uri: str = "sqlite:///results/mlflow.db",
+    artifacts: Path = Path("results/mlartifacts"),
+) -> None:
+    """Log finished runs to MLflow (run it where MLflow is installed: make mlflow-log)."""
+    from schedocr_bench.tracking import log_runs
+
+    logged = log_runs(runs, tracking_uri, artifacts)
+    typer.echo(f"logged {len(logged)} new runs to {tracking_uri}")
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
-.PHONY: setup setup-paddle lint format typecheck test test-gpu env-check check-budget
+.PHONY: setup setup-paddle lint format typecheck test test-gpu env-check check-budget \
+	monitoring mlflow-log mlflow-ui
 
 PY ?= .venv/bin/python
 # Paddle looks for libcuda.so; under WSL2 it lives here (harmless elsewhere).
@@ -11,7 +12,7 @@ PADDLE_WHEEL ?=
 
 setup:          ## venv with the package and dev tools
 	uv venv --python 3.11 .venv
-	uv pip install --python $(PY) -e ".[render,bench,dev]"
+	uv pip install --python $(PY) -e ".[render,serve,bench,dev]"
 	$(PY) -m pre_commit install
 
 setup-paddle:   ## Paddle GPU (CUDA 12.9 build) and PaddleOCR
@@ -42,3 +43,15 @@ env-check:      ## the GPU is free of other work
 BUDGET_GIB ?= 4
 check-budget: env-check  ## Paddle's allocator stops within a worker budget
 	$(PY) -m schedocr.cli check-budget --budget-gib $(BUDGET_GIB)
+
+monitoring:     ## Prometheus (:9090) and Grafana (:3000) for `schedocr serve` on :8000
+	docker compose -f deploy/docker-compose.yml up -d
+
+# MLflow in its own environment: it would change packages Paddle depends on.
+MLFLOW = uv run --isolated --no-project --with "mlflow>=3" --with-editable .
+
+mlflow-log:     ## log every finished run under results/runs to MLflow
+	$(MLFLOW) python -m schedocr_bench.cli log-mlflow results/runs/*/*/
+
+mlflow-ui:      ## browse the logged runs on :5000
+	$(MLFLOW) mlflow ui --backend-store-uri sqlite:///results/mlflow.db --port 5000

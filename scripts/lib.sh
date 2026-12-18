@@ -4,17 +4,18 @@
 #   - its traces are made here, from a fixed seed, so a first run and a rerun see the same input;
 #   - each configuration runs once; REPEATS=n runs it n times, repeat by repeat, so slow drift
 #     of the machine spreads over all configurations instead of falling on the last ones;
-#   - results go to results/runs/<experiment>/<configuration>_r<k>; a run whose metrics.json
-#     exists is not run again, and a run left half done is cleared and run again, so an
-#     interrupted script can simply be restarted;
-#   - at the end, `schedocr-bench report` over the experiment's runs goes to results/<experiment>.txt
-#     (runs that fail the memory check are left out there and named).
+#   - each run starts its own server (`schedocr serve`) and replays the trace against it over
+#     HTTP; results go to results/runs/<experiment>/<configuration>_r<k>;
+#   - a run that has a verdict.json ended (reported or not) and is not run again; a run left
+#     half done is cleared and run again, so an interrupted script can simply be restarted;
+#   - at the end, `schedocr-bench report` over the experiment's runs goes to
+#     results/<experiment>.txt (runs that are not reported are named there, with the reason).
 # DRY=1 prints the commands instead of running them.
 
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-export LD_LIBRARY_PATH=/usr/lib/wsl/lib
+export LD_LIBRARY_PATH=/usr/lib/wsl/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 BENCH=(.venv/bin/python -m schedocr_bench.cli)
 REPEATS=${REPEATS:-1}
 DRY=${DRY:-}
@@ -49,7 +50,7 @@ make_trace() {
 run() {
   local out=$RUNS/$1/$2_r$3
   shift 3
-  if [ -f "$out/metrics.json" ]; then
+  if [ -f "$out/verdict.json" ]; then
     say "$out: done already"
     return
   fi

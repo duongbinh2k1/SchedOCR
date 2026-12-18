@@ -101,9 +101,12 @@ class Node:
         self._restarts: dict[WorkerId, int] = {}
         self._progress_ns = 0  # when something last happened
 
-    def serve(self, source: JobSource) -> None:
-        """Until the source is finished and every job it gave has ended (or failed)."""
-        self._start = self._clock()
+    def serve(self, source: JobSource, start_ns: int | None = None) -> None:
+        """Until the source is finished and every job it gave has ended (or failed).
+
+        Times are from ``start_ns`` on the node's clock (default: now); a source that stamps
+        jobs itself must use the same origin."""
+        self._start = self._clock() if start_ns is None else start_ns
         self._record(Event(Ev.RUN_START, 0))
         while not source.finished or not self._planner.idle:
             now = self._now()

@@ -200,7 +200,7 @@ PP-StructureV3's assembler (`workflow/ppstructure/assemble.py`) reuses PaddleX 3
 | Event | Fields |
 |---|---|
 | `run_start` / `run_end` | (the run's clock starts and stops) |
-| `job_arrived` | job, pages, deadline |
+| `job_arrived` | job, pages, arrival (when it was accepted), deadline |
 | `load` / `evict` | worker, model, time (load also bytes) |
 | `batch_start` / `batch_done` | worker, model, size, free bytes (start); wall, compute and input time, peak bytes, reserved peak bytes, max output (done) |
 | `oom` | worker, model, size, free bytes |

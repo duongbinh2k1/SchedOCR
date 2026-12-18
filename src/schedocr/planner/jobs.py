@@ -48,6 +48,7 @@ class JobBook:
             now_ns,
             job=job.job_id,
             pages=len(job.pages),
+            arrival_ns=job.arrival_ns,  # when it was accepted; the event is when it is planned
             deadline_ns=job.deadline_ns,
         )
         self._jobs[job.job_id] = JobState(job, {p.page_id for p in job.pages})
