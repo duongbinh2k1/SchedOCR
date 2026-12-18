@@ -3,11 +3,12 @@
 ## 2.1. Overview (one node)
 
 ```
- clients / trace replay
-        │  submit(job: pages, deadline)
+ HTTP clients (users, or the bench replaying a trace)
+        │  POST /jobs (files) → job id;  GET /jobs/{id}/result → documents
         ▼
 ┌──────────────────────────── node process ────────────────────────────┐
-│  Intake ──► Render pool (CPU) ──► page images                        │
+│  HTTP server ──► job queue ──► node loop        /metrics ◄── sinks   │
+│  Render pool (CPU) ──► page images                                   │
 │                                   │                                  │
 │                         ┌─────────▼──────────┐                       │
 │                         │      Planner       │  pure logic:          │
@@ -39,14 +40,16 @@ The node is **centralized**: one planner owns every decision for one GPU (RQ1, R
 
 | Component | Process | Responsibility |
 |---|---|---|
-| Job source | node | Gives the loop the jobs due now (`node/sources.py`): a schedule known in advance (`parse`, trace replay); whoever creates a job stamps its arrival and deadline (`Slo`) |
+| HTTP server | node, main thread | `schedocr serve` (`server/`): accepts a job's files, stamps its arrival when the request comes in and its deadline (`Slo`), measures its pages from the file headers, queues it; answers status and results; `/ready`, `/info`, `/metrics` |
+| Job source | node | Gives the loop the jobs due now (`node/sources.py`): the server's queue, or a schedule known in advance (`parse`) |
+| Sinks | node | Where events and finished pages go (`node/sinks.py`): the event log, the document writer, the server's job store, the Prometheus metrics |
 | Render pool | CPU threads | Page sizes from the document header at intake (PDF via PyMuPDF, images via Pillow); decoding started when a job is submitted, off the loop; an image is held only while its page is in flight |
 | Planner | node (library) | All scheduling decisions. No I/O, no clock, no Paddle: driven by events, returns commands |
-| Node loop | node | The only place with I/O: feeds events (arrivals, results, timer ticks) to the planner, sends its commands to workers through a `WorkerPool` (worker processes over ZeroMQ, or in-process workers for tests), hands finished pages to assembly, writes the event log |
+| Node loop | node, own thread | Feeds events (arrivals, results, timer ticks) to the planner, sends its commands to workers through a `WorkerPool` (worker processes over ZeroMQ, or in-process workers for tests), hands finished pages to assembly, every event and document to the sinks. `node/build.py` starts a node (planner, workers, assembly) from a `NodeConfig` and warms it up |
 | Worker transport | node ↔ workers | ZeroMQ request/reply per worker; images are sent once per page and referenced by id afterwards |
 | GPU worker | one process per budget | Hosts one runtime and the model adapters; loads, evicts and runs models; one command at a time; reports run time, peak memory, output tokens and OOM per batch |
 | Assembly pool | CPU processes | Assembles a page whose tasks are done into Markdown and blocks (the workflow's assembler), off the GPU loop; may ask the planner for more tasks on the page |
-| Bench | separate package and CLI (`schedocr_bench`, `schedocr-bench`) | Trace generation, replay, the post-run memory check, metric extraction from the event log; the product never imports it |
+| Bench | separate package and CLI (`schedocr_bench`, `schedocr-bench`) | Research only, a client of the product: trace generation; a run starts one `schedocr serve` and replays a trace against it over HTTP (open loop); the memory check, metrics from the event log, reports, MLflow logging. The product never imports it |
 
 ## 2.3. Page workflow
 

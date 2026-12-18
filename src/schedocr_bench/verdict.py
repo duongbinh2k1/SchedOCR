@@ -1,0 +1,49 @@
+"""Whether a run is reported (04-experiments §4.1): it ended, its memory check passed, and
+its client offered the trace's load. ``verdict.json`` records the answer when a run ends;
+``report`` leaves out the runs that fail and names them."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from pathlib import Path
+
+from schedocr.core.events import Ev
+from schedocr.eventlog import read_events
+from schedocr_bench.client import CLIENT_FILE
+from schedocr_bench.memory_check import MEMORY_FILE
+
+VERDICT_FILE = "verdict.json"
+
+
+def problems(run: Path) -> list[str]:
+    """Why the run is not reported; empty if it is."""
+    found = []
+    events = run / "events.jsonl"
+    if not events.exists() or not any(True for _ in read_events(events, Ev.RUN_END)):
+        found.append("the run did not end")
+    config = _json(run / "config.json") or {}
+    watched = config.get("watch_memory", config.get("runtime") != "fake")
+    memory = _json(run / MEMORY_FILE)
+    if watched and memory is None:
+        found.append("no memory check")
+    elif memory is not None and not memory["ok"]:
+        found.append("failed the memory check (memory.json)")
+    client = _json(run / CLIENT_FILE)
+    if client is not None and not client["ok"]:
+        found.append(
+            f"the client did not offer the trace's load: {client['accepted']} of "
+            f"{client['jobs']} jobs accepted, send lag p99 {client['send_lag_p99_ms']:.0f} ms"
+        )
+    return found
+
+
+def write_verdict(run: Path, more: Sequence[str] = ()) -> list[str]:
+    found = [*more, *problems(run)]
+    verdict = {"ok": not found, "problems": found}
+    (run / VERDICT_FILE).write_text(json.dumps(verdict, indent=2), encoding="utf-8")
+    return found
+
+
+def _json(path: Path) -> dict | None:  # type: ignore[type-arg]
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None

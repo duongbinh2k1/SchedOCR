@@ -145,6 +145,7 @@ def parse(
     profile: Path = DEFAULT_PROFILE,
     events: Annotated[bool, typer.Option(help="Also write the event log.")] = False,
     device: int = 0,
+    model_dir: Path = Path("models"),
 ) -> None:
     """Parse documents into Markdown with the scheduler's default policies."""
     import logging
@@ -176,6 +177,7 @@ def parse(
         budget_bytes=gib_to_bytes(budget_gib),
         workers=workers,
         device_index=device,
+        model_dir=model_dir,
     )
     out.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
@@ -185,6 +187,67 @@ def parse(
             sinks.append(LogSink(stack.enter_context(EventLog(out / "events.jsonl", "parse"))))
         node.serve(ScheduledJobs(arrivals), sinks)
     typer.echo(f"{len(refs)} pages of {len(files)} documents in {out}")
+
+
+def _switches(policy: str, overrides: list[str] | None) -> dict[str, str]:
+    """A policy preset's switches, with ``--set switch=value`` overrides."""
+    from schedocr.planner.policies import BASELINES, SWITCHES
+
+    if policy not in BASELINES:
+        raise typer.BadParameter(f"unknown policy {policy} (known: {', '.join(BASELINES)})")
+    switches = dict(BASELINES[policy])
+    for item in overrides or []:
+        switch, _, value = item.partition("=")
+        if switch not in SWITCHES or not value:
+            raise typer.BadParameter(f"--set {item}: expected one of {', '.join(SWITCHES)}=value")
+        switches[switch] = value
+    return switches
+
+
+@app.command()
+def serve(
+    host: str = "127.0.0.1",
+    port: int = 8000,
+    budget_gib: Annotated[float, typer.Option(help="VRAM budget per worker.")] = 4.0,
+    workers: int = 1,
+    policy: Annotated[str, typer.Option(help="Policy preset: P (default), B1 or B0.")] = "P",
+    set_: Annotated[
+        list[str] | None,
+        typer.Option("--set", help="Override one policy switch: switch=value."),
+    ] = None,
+    catalog: Path = DEFAULT_CATALOG,
+    profile: Path = DEFAULT_PROFILE,
+    out: Annotated[Path | None, typer.Option(help="Also write documents here.")] = None,
+    events: Annotated[Path | None, typer.Option(help="Also write the event log here.")] = None,
+    spool: Annotated[Path | None, typer.Option(help="Uploaded files (default: temp).")] = None,
+    run_id: str = "serve",
+    assembly_processes: int = 2,
+    device: int = 0,
+    model_dir: Path = Path("models"),
+    runtime: Annotated[str, typer.Option(hidden=True)] = "paddle",
+    plugin: Annotated[list[str] | None, typer.Option(hidden=True)] = None,
+) -> None:
+    """Serve parsing jobs over HTTP until interrupted (see server/app.py for the API)."""
+    import logging
+
+    from schedocr.node.build import NodeConfig
+    from schedocr.server.run import ServeConfig
+    from schedocr.server.run import serve as run_server
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    node = NodeConfig(
+        catalog=catalog,
+        profile=profile,
+        budget_bytes=gib_to_bytes(budget_gib),
+        workers=workers,
+        switches=_switches(policy, set_),
+        assembly_processes=assembly_processes,
+        device_index=device,
+        model_dir=model_dir,
+        runtime=runtime,
+        plugins=tuple(plugin or ()),
+    )
+    run_server(ServeConfig(node, host, port, spool=spool, out=out, events=events, run_id=run_id))
 
 
 if __name__ == "__main__":

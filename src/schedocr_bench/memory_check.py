@@ -128,14 +128,6 @@ def nvml_watch(out: Path, device_index: int = 0) -> DeviceWatch:
     return DeviceWatch(out, nvml_used(device_index), gpu_state(device_index).total_bytes)
 
 
-def memory_ok(run: Path) -> bool | None:
-    """The run's memory check; None where it has none (a run without a GPU)."""
-    path = run / MEMORY_FILE
-    if not path.exists():
-        return None
-    return bool(json.loads(path.read_text(encoding="utf-8"))["ok"])
-
-
 def _smi(path: Path) -> None:
     if shutil.which("nvidia-smi") is None:
         return

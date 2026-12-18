@@ -89,8 +89,12 @@ class RunningNode:
     def use(self) -> Mapping[TaskKind, ModelKey]:
         return self.catalog.use
 
-    def serve(self, source: JobSource, sinks: Sequence[NodeSink]) -> None:
-        Node(self._planner, self._pool, self._images, self._assembly, sinks).serve(source)
+    def serve(
+        self, source: JobSource, sinks: Sequence[NodeSink], start_ns: int | None = None
+    ) -> None:
+        """Until the source is finished; ``start_ns`` on ``time.monotonic_ns`` (default: now)."""
+        node = Node(self._planner, self._pool, self._images, self._assembly, sinks)
+        node.serve(source, start_ns)
 
 
 @contextmanager

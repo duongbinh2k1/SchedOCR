@@ -1,0 +1,176 @@
+"""The server's two sides of a job: ``QueuedJobs`` hands accepted jobs to the node loop,
+``JobStore`` follows them through the node's events and keeps their documents.
+
+Both are shared between the HTTP thread and the node thread, behind a lock each.
+"""
+
+from __future__ import annotations
+
+import threading
+from collections import deque
+from dataclasses import asdict, dataclass, field
+from enum import StrEnum
+from typing import Any
+
+from schedocr.core.events import Ev, Event
+from schedocr.core.jobs import Job
+from schedocr.core.units import NS_PER_S
+from schedocr.workflow.base import PageDocument, PageOutputs
+
+# How often the node loop looks for new jobs while it has nothing else to do: the most a job
+# waits between being accepted and reaching the planner.
+QUEUE_POLL_MS = 5
+
+
+class QueuedJobs:
+    """A job source fed by the HTTP side; finished once closed and drained."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._jobs: deque[Job] = deque()
+        self._closed = False
+
+    def put(self, job: Job) -> None:
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("the server is shutting down")
+            self._jobs.append(job)
+
+    def close(self) -> None:
+        """No more jobs: the node finishes those it has, then stops."""
+        with self._lock:
+            self._closed = True
+
+    @property
+    def finished(self) -> bool:
+        with self._lock:
+            return self._closed and not self._jobs
+
+    def poll(self, now_ns: int) -> list[Job]:
+        with self._lock:
+            jobs = list(self._jobs)
+            self._jobs.clear()
+        return jobs
+
+    def wait_ms(self, now_ns: int) -> int:
+        return QUEUE_POLL_MS
+
+
+class State(StrEnum):
+    QUEUED = "queued"  # accepted, not yet with the planner
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
+
+
+@dataclass(slots=True)
+class JobRecord:
+    job: str
+    pages: int
+    arrival_ns: int
+    deadline_ns: int
+    state: State = State.QUEUED
+    pages_done: int = 0
+    latency_ns: int | None = None
+    on_time: bool | None = None
+    reason: str | None = None
+    documents: dict[int, PageDocument] = field(default_factory=dict)
+
+    @property
+    def ended(self) -> bool:
+        return self.state in (State.DONE, State.FAILED)
+
+    def status(self) -> dict[str, Any]:
+        return {
+            "job": self.job,
+            "state": str(self.state),
+            "pages": self.pages,
+            "pages_done": self.pages_done,
+            "deadline_s": self.deadline_ns / NS_PER_S,  # since the server started
+            "latency_s": None if self.latency_ns is None else self.latency_ns / NS_PER_S,
+            "on_time": self.on_time,
+            "reason": self.reason,
+        }
+
+    def result(self) -> dict[str, Any]:
+        return {
+            "job": self.job,
+            "pages": [
+                {"index": i, "markdown": d.markdown, "blocks": [asdict(b) for b in d.blocks]}
+                for i, d in sorted(self.documents.items())
+            ],
+        }
+
+
+class JobStore:
+    """A node sink: every accepted job's state and, once done, its documents."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._jobs: dict[str, JobRecord] = {}
+
+    def add(self, job: Job) -> bool:
+        """Record an accepted job; False if its id is taken."""
+        with self._lock:
+            if job.job_id in self._jobs:
+                return False
+            self._jobs[job.job_id] = JobRecord(
+                job.job_id, len(job.pages), job.arrival_ns, job.deadline_ns
+            )
+            return True
+
+    def taken(self, job_id: str) -> bool:
+        with self._lock:
+            return job_id in self._jobs
+
+    def get(self, job_id: str) -> JobRecord | None:
+        with self._lock:
+            return self._jobs.get(job_id)
+
+    def forget(self, job_id: str) -> bool:
+        """Drop an ended job and its documents; False if it is unknown or still running."""
+        with self._lock:
+            record = self._jobs.get(job_id)
+            if record is None or not record.ended:
+                return False
+            del self._jobs[job_id]
+            return True
+
+    def counts(self) -> dict[str, int]:
+        with self._lock:
+            counts = {str(s): 0 for s in State}
+            for record in self._jobs.values():
+                counts[str(record.state)] += 1
+            return counts
+
+    # --- node sink -------------------------------------------------------------------------
+
+    def on_event(self, event: Event) -> None:
+        if event.ev not in (Ev.JOB_ARRIVED, Ev.PAGE_DONE, Ev.JOB_DONE, Ev.JOB_FAILED):
+            return
+        job_id = str(event.fields["job"])
+        with self._lock:
+            record = self._jobs.get(job_id)
+            if record is None:
+                return
+            match event.ev:
+                case Ev.JOB_ARRIVED:
+                    record.state = State.RUNNING
+                case Ev.PAGE_DONE:
+                    record.pages_done += 1
+                case Ev.JOB_DONE:
+                    record.state = State.DONE
+                    record.latency_ns = int(event.fields["latency_ns"])
+                    record.on_time = bool(event.fields["on_time"])
+                case Ev.JOB_FAILED:
+                    record.state = State.FAILED
+                    record.latency_ns = int(event.fields["latency_ns"])
+                    record.on_time = False
+                    record.reason = str(event.fields["reason"])
+                    record.documents.clear()
+
+    def on_page(self, page: PageOutputs, doc: PageDocument) -> None:
+        with self._lock:
+            record = self._jobs.get(page.page.job_id)
+            if record is not None:
+                record.documents[page.page.index] = doc
