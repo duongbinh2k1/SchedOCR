@@ -30,10 +30,6 @@ class Ev(StrEnum):
     WORKER_DIED = "worker_died"
     WORKER_RESTARTED = "worker_restarted"
     STALLED = "stalled"
-    # dispatcher (phase 2)
-    JOB_ROUTED = "job_routed"
-    NODE_UP = "node_up"
-    NODE_DOWN = "node_down"
 
 
 @dataclass(frozen=True, slots=True)

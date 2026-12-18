@@ -4,7 +4,7 @@
 
 - Same models, precision, GPU, trace, seed and budget across every system in a comparison.
 - One run per configuration by default. A comparison whose gap is close to run-to-run noise is repeated (`REPEATS=n`) and reported as mean and min–max.
-- `make check-budget` passes before every budget experiment; each run checks after the fact that its workers stayed within their budgets (+64 MiB each; on WSL2 the device reading is device-wide, so the check is on the sum) and the whole GPU stayed below capacity − 512 MiB (`bench/memory_check.py`, written to `memory.json`). A run that fails a check is discarded, not reported: `schedocr report` leaves it out and names it. Nodes of a dispatcher run that share a device (emulated on one machine) each see all of them, so they are checked together, on their sum. Workers and assembly processes are warmed up before the clock starts.
+- `make check-budget` passes before every budget experiment; each run checks after the fact that its workers stayed within their budgets (+64 MiB each; on WSL2 the device reading is device-wide, so the check is on the sum) and the whole GPU stayed below capacity − 512 MiB (`bench/memory_check.py`, written to `memory.json`). A run that fails a check is discarded, not reported: `schedocr report` leaves it out and names it. Workers and assembly processes are warmed up before the clock starts.
 - Every result directory holds: the event log, the resolved config with the git commit and the command line, a copy of the profile used (`profile.yaml`), and `nvidia-smi` before and after.
 - A negative result is a result: report it with the same care.
 
@@ -15,7 +15,6 @@
 | H1 | Under a fixed budget, the full single-worker planner (EDF + memory-aware batching + lookahead residency + OOM recovery) has a higher on-time rate than all-resident serving (B0) and fixed-batch LRU (B1), with zero failed jobs down to 4 GiB | Differences are within run-to-run noise, or it fails jobs that a baseline completes |
 | H2 | With the same total VRAM, two 4 GiB workers sharing every kind beat one 8 GiB worker above one worker's capacity, in on-time rate and throughput | One worker is as good, within noise |
 | H3 | Under overload, deadline-aware admission keeps goodput near capacity while the baselines' goodput falls | Goodput gain disappears once rejected jobs are counted |
-| H4 (phase 2) | State-aware routing beats round-robin and least-loaded with 2 and 3 nodes, on mixed workloads | No difference beyond noise |
 
 ## 4.3. Systems compared
 
@@ -26,7 +25,6 @@
 | P | Full planner, one worker (EDF, memory-aware, lookahead, OOM recovery) |
 | P + admission | P with admission control (C4) |
 | P×n shared / fixed | n workers; every kind on all / the autoregressive kinds (formula, table) on one worker, the rest on the others |
-| Dispatch RR / LL / state | Phase 2 routing: round-robin / least-loaded / state-aware |
 
 ## 4.4. Workloads
 
@@ -56,11 +54,10 @@
 | E2 | RQ1 | P | Ablation at 4 GiB: remove EDF / memory-aware batching / lookahead / OOM recovery one at a time; mixed trace at 0.8× capacity; three repeats |
 | E3 | RQ2 | P×1; P×n shared, fixed | Mixed trace at 1.5× one worker's capacity, so one worker cannot keep up: 8 GiB as 1×8 and 2×4 (shared, fixed); then 3×4 fixed |
 | E4 | RQ3 | B1, P, P + admission | Load sweep at 4 GiB: 0.5, 1, 2× capacity |
-| E5 | RQ4 | Dispatch RR, LL, state | 1, 2, 3 nodes and a node killed mid-run. On one GPU the nodes are emulated (separate processes over TCP, one 4 GiB worker each, sharing the GPU), so every node count gets the same load and only routing varies; scaling needs rented GPUs |
 
 ## 4.7. Running them
 
-One script per experiment, `scripts/e0.sh` … `scripts/e5.sh`, all built on `scripts/lib.sh`:
+One script per experiment, `scripts/e0.sh` … `scripts/e4.sh`, all built on `scripts/lib.sh`:
 
 - run E0 first; it prints the capacity that the others take as an argument;
 - traces are made by the script from a fixed seed, so a rerun sees the same input;
@@ -68,4 +65,4 @@ One script per experiment, `scripts/e0.sh` … `scripts/e5.sh`, all built on `sc
 - results go to `results/runs/<experiment>/<configuration>_r<k>`, the summary to `results/<experiment>.txt`; a finished run is not run again and a half-done one is cleared, so a stopped script is simply restarted;
 - `DRY=1` prints the commands without running anything.
 
-Order: E0 first, then E1 … E5 in any order.
+Order: E0 first, then E1 … E4 in any order.

@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import math
 from pathlib import Path
 
 import pytest
 
-from schedocr.bench.metrics import compute, percentile, run_metrics
+from schedocr.bench.metrics import compute, percentile
 
 S = 1_000_000_000
 
@@ -36,8 +35,6 @@ def test_on_time_rates_count_every_arrived_job() -> None:
     assert m.on_time_rate == pytest.approx(2 / 5)
     assert m.short_on_time_rate == pytest.approx(1 / 3)
     assert m.long_on_time_rate == pytest.approx(1 / 2)
-    # no page events (a dispatcher's log): throughput from finished jobs' pages
-    assert m.throughput_pages_s == pytest.approx(13 / 40)
     assert m.goodput_pages_s == pytest.approx(11 / 40)
 
 
@@ -61,22 +58,3 @@ def test_an_overwrite_leaves_nothing_of_the_run_before(tmp_path: Path) -> None:
         (tmp_path / name).write_text("old")
     prepare_out(tmp_path, overwrite=True)
     assert not [f for f in tmp_path.iterdir() if f.is_file()]
-
-
-def write_log(path: Path, events: list[dict[str, object]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("".join(json.dumps(e) + "\n" for e in events))
-
-
-def test_a_dispatcher_run_takes_pages_and_batches_from_its_nodes(tmp_path: Path) -> None:
-    write_log(tmp_path / "events.jsonl", [arrived("a", 2, 0), done("a", 10, 10, True)])
-    batch = {"ev": "batch_done", "ts_ns": 2 * S, "worker": "w0", "peak_bytes": 5,
-             "reserved_peak_bytes": 7}  # fmt: skip
-    for node, latency in (("n1", 4), ("n2", 8)):
-        page = {"ev": "page_done", "ts_ns": latency * S, "latency_ns": latency * S}
-        job = {"ev": "job_done", "ts_ns": 9 * S, "job": "a", "latency_ns": 9 * S, "on_time": True}
-        write_log(tmp_path / node / "events.jsonl", [batch, page, job])
-    m = run_metrics(tmp_path)
-    assert m.jobs == 1 and m.jobs_done == 1  # jobs from the dispatcher only
-    assert (m.page_p50_s, m.page_p95_s) == (4, 8)
-    assert m.batches == 2 and m.reserved_peak_bytes == {"n1/w0": 7, "n2/w0": 7}

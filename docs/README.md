@@ -30,8 +30,7 @@
 | Budget | The VRAM a worker may use: CUDA context + 64 MiB of growth outside the allocator + the runtime's memory limit (Paddle: allocator limit; D-14) |
 | Worker | A process that owns one VRAM budget on one GPU and runs model batches |
 | Placement | Which task kinds each worker runs |
-| Node | One machine with one GPU, its planner and its workers (multi-GPU phase) |
-| Dispatcher | The component that routes jobs to nodes (multi-GPU phase) |
+| Node | One GPU with its planner and its workers |
 | SLO | Per-job deadline: arrival + 10 s + 5 s × pages |
 | On-time rate | Fraction of jobs finished before their deadline |
 | Goodput | Pages per second that belong to jobs finished on time |

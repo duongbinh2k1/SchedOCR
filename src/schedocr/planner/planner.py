@@ -30,7 +30,6 @@ from schedocr.core.ids import JobId, PageId, TaskId, WorkerId
 from schedocr.core.jobs import Job, Task
 from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ProfileSet
-from schedocr.core.report import JobReport, NodeReport, WorkerReport
 from schedocr.planner.admission import AdmissionView
 from schedocr.planner.placement import PlacementView
 from schedocr.planner.policies import Policies
@@ -345,27 +344,6 @@ class Planner:
             Ev.PLACEMENT,
             now_ns,
             workers={w: sorted(self._workers[w].kinds) for w in sorted(self._workers)},
-        )
-
-    def report(self, node: str, now_ns: int) -> NodeReport:
-        """The node's state for the dispatcher (02-architecture §2.6)."""
-        workers = tuple(
-            WorkerReport(worker=str(w.worker_id), alive=w.alive) for w in self._workers.values()
-        )
-        jobs = tuple(
-            JobReport(str(s.job.job_id), s.job.deadline_ns, len(s.pages_left))
-            for s in self._jobs.values()
-        )
-        resident = {m for w in self._workers.values() if w.alive for m in w.resident}
-        heads = [self._use[k] for k in self._workflow.head_kinds]
-        cold = sum(self._profiles[m].load_ns for m in heads if m not in resident)
-        return NodeReport(
-            node=node,
-            ts_ns=now_ns,
-            workers=workers,
-            jobs=jobs,
-            page_gpu_ns=self._stats.page_ns,
-            cold_ns=cold,
         )
 
     def _placement_view(self) -> PlacementView:

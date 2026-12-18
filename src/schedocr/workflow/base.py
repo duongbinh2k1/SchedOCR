@@ -74,7 +74,7 @@ class Workflow(Protocol):
     name: str
     kinds: frozenset[TaskKind]  # every kind this workflow may create
     # kinds every page runs before anything else (the fixed placement keeps them off the
-    # autoregressive worker; a node reports whether their models are resident)
+    # autoregressive worker)
     head_kinds: frozenset[TaskKind]
 
     def start(self, job: Job, page: Page, new_id: NewTaskId) -> list[Task]:

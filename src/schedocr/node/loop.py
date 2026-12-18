@@ -21,7 +21,7 @@ from schedocr.core.ids import JobId, PageId, WorkerId
 from schedocr.core.jobs import Job, Page
 from schedocr.eventlog import EventLog
 from schedocr.node.assembly import Assembled, Assembly
-from schedocr.node.intake import Arrival, Intake, TraceIntake
+from schedocr.node.intake import Arrival, TraceIntake
 from schedocr.node.pool import WorkerPool
 from schedocr.node.render import PageImages
 from schedocr.planner.planner import Planner
@@ -41,7 +41,6 @@ MAX_RESTARTS = 3
 STALL_NS = 300_000_000_000
 # The same while a worker runs a command: one batch may take minutes, a hung one never ends.
 RUN_STALL_NS = 1_800_000_000_000
-JOB_ENDS = frozenset({Ev.JOB_DONE, Ev.JOB_FAILED, Ev.JOB_REJECTED})
 
 
 @dataclass(slots=True)
@@ -104,7 +103,7 @@ class Node:
         self._assembling: list[_Assembling] = []
         self._start = 0
         self._name = name
-        self._intake: Intake = TraceIntake(())
+        self._intake = TraceIntake(())
         self._restarts: dict[WorkerId, int] = {}
         self._progress_ns = 0  # when something last happened
 
@@ -112,14 +111,14 @@ class Node:
         """Until every job has arrived and finished (or failed)."""
         self.serve(TraceIntake(arrivals))
 
-    def serve(self, intake: Intake) -> None:
+    def serve(self, intake: TraceIntake) -> None:
         """Until the intake is finished and every job it gave has ended."""
         self._intake = intake
         self._start = self._clock()
         self._record(Event(Ev.RUN_START, 0, {"node": self._name}))
         while not intake.finished or not self._planner.idle:
             now = self._now()
-            for job in intake.poll(now, lambda: self._planner.report(self._name, self._now())):
+            for job in intake.poll(now):
                 self._submit(job, now)
                 self._progress_ns = now
             for command in self._planner.step(now):
@@ -177,8 +176,6 @@ class Node:
             self._record(event)
             if event.ev is Ev.JOB_FAILED:
                 self._forget_job_pages(JobId(event.fields["job"]))
-            if event.ev in JOB_ENDS:
-                self._intake.ended(JobId(event.fields["job"]), str(event.ev), event.ts_ns)
         for page in self._planner.take_ready():
             if page.page.page_id not in self._pages:
                 continue  # its job failed
