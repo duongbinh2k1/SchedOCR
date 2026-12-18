@@ -26,15 +26,9 @@ import httpx
 
 from schedocr.config.loader import load_profiles
 from schedocr.core.events import Ev
-from schedocr.core.ids import JobId, PageId
-from schedocr.core.jobs import Job, Page
 from schedocr.core.units import GIB
-from schedocr.eventlog import EventLog, read_events
-from schedocr.node.build import NodeConfig, start_node
-from schedocr.node.output import DocumentWriter
-from schedocr.node.render import PageRef, render
-from schedocr.node.sinks import LogSink
-from schedocr.node.sources import Arrival, ScheduledJobs
+from schedocr.eventlog import read_events
+from schedocr.node.build import NodeConfig
 from schedocr.runtime.budget import outside_allocator
 from schedocr_bench import client
 from schedocr_bench.memory_check import DeviceWatch, nvml_watch
@@ -101,21 +95,6 @@ def replay(trace: Trace, cfg: RunConfig) -> list[str]:
             client.write(played, arrivals, cfg.out)
     _check_memory(watch, cfg)
     return write_verdict(cfg.out, more)
-
-
-def replay_in_process(trace: Trace, cfg: RunConfig) -> list[str]:
-    """The same run with the trace fed to the node loop directly, without HTTP (kept to
-    check the server against it)."""
-    _start_run(trace, cfg)
-    arrivals, refs = trace_arrivals(trace, cfg.pages_root)
-    with ExitStack() as stack:
-        watch = _watch(stack, cfg)
-        node = stack.enter_context(start_node(cfg.node, lambda page: render(refs[page.page_id])))
-        events = stack.enter_context(EventLog(cfg.out / EVENTS, cfg.run_id))
-        writer = stack.enter_context(DocumentWriter(cfg.out, refs))
-        node.serve(ScheduledJobs(arrivals), [LogSink(events), writer])
-    _check_memory(watch, cfg)
-    return write_verdict(cfg.out)
 
 
 def _start_run(trace: Trace, cfg: RunConfig) -> None:
@@ -255,20 +234,6 @@ def prepare_out(out: Path, overwrite: bool) -> None:
         for md in (out / "pages").glob("*.md"):
             md.unlink()
     out.mkdir(parents=True, exist_ok=True)
-
-
-def trace_arrivals(trace: Trace, root: Path) -> tuple[list[Arrival], dict[PageId, PageRef]]:
-    arrivals = []
-    refs: dict[PageId, PageRef] = {}
-    for tj in trace.jobs:
-        job_id = JobId(tj.job)
-        pages = []
-        for i, tp in enumerate(tj.pages):
-            page = Page(PageId(f"{tj.job}-p{i}"), job_id, i, tp.width, tp.height)
-            refs[page.page_id] = PageRef(root / tp.path, tp.index)
-            pages.append(page)
-        arrivals.append(Arrival(tj.at_ns, Job.arrive(job_id, tuple(pages), tj.at_ns)))
-    return arrivals, refs
 
 
 def _jsonable(value: Any) -> Any:
