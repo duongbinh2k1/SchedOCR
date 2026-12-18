@@ -63,7 +63,8 @@ def test_a_trace_is_replayed_into_a_result_directory(
     assert run(trace, cfg) == []
 
     assert [e["job"] for e in read_events(out / "events.jsonl", Ev.JOB_DONE)] == ["j0", "j1"]
-    assert sorted(p.name for p in (out / "pages").iterdir()) == ["a.md", "b.md"]
+    written = sorted(str(p.relative_to(out / "pages")) for p in (out / "pages").rglob("*.md"))
+    assert written == ["j0/a.md", "j1/a.md", "j1/b.md"]
     docs = [json.loads(line) for line in (out / "documents.jsonl").read_text().splitlines()]
     assert sorted(d["page"] for d in docs) == ["j0-p0", "j1-p0", "j1-p1"]
     config = json.loads((out / "config.json").read_text())

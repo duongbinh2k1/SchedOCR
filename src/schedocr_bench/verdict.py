@@ -17,8 +17,10 @@ VERDICT_FILE = "verdict.json"
 
 
 def problems(run: Path) -> list[str]:
-    """Why the run is not reported; empty if it is."""
-    found = []
+    """Why the run is not reported; empty if it is. Problems recorded when the run ended
+    (e.g. the server's exit) come first; the rest are read from the run's files."""
+    recorded = (_json(run / VERDICT_FILE) or {}).get("recorded", [])
+    found = list(recorded)
     events = run / "events.jsonl"
     if not events.exists() or not any(True for _ in read_events(events, Ev.RUN_END)):
         found.append("the run did not end")
@@ -33,14 +35,17 @@ def problems(run: Path) -> list[str]:
     if client is not None and not client["ok"]:
         found.append(
             f"the client did not offer the trace's load: {client['accepted']} of "
-            f"{client['jobs']} jobs accepted, send lag p99 {client['send_lag_p99_ms']:.0f} ms"
+            f"{client['jobs']} jobs accepted, arrival lag p99 "
+            f"{client.get('arrival_lag_p99_ms', client.get('send_lag_p99_ms', 0)):.0f} ms"
         )
     return found
 
 
 def write_verdict(run: Path, more: Sequence[str] = ()) -> list[str]:
+    """``more``: problems only known while the run went (they are kept in the verdict)."""
+    (run / VERDICT_FILE).unlink(missing_ok=True)
     found = [*more, *problems(run)]
-    verdict = {"ok": not found, "problems": found}
+    verdict = {"ok": not found, "problems": found, "recorded": list(more)}
     (run / VERDICT_FILE).write_text(json.dumps(verdict, indent=2), encoding="utf-8")
     return found
 

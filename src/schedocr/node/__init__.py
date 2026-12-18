@@ -1,1 +1,2 @@
-"""The node: event loop, worker transport, intake, render and assembly pools."""
+"""The node: event loop, job sources and sinks, worker transport, render and assembly
+pools, and building a node from its configuration."""

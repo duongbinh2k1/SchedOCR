@@ -13,6 +13,7 @@ class Planner:
     def complete_page(self, page_id, now_ns) -> None             # assembled: the page is done
     def fail_job(self, job_id, reason, now_ns) -> None
     def worker_restarted(self, worker_id, now_ns) -> None       # it takes back its kinds
+    def command_dropped(self, worker_id) -> None                 # not sent: its jobs failed
     def take_events(self) -> list[Event]                        # for the event log
     idle, running, can_progress                                 # properties for the node loop
     def describe(self) -> dict                                  # state dump (stall detection)

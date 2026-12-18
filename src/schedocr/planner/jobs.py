@@ -12,6 +12,7 @@ from schedocr.core.errors import DuplicateJobError
 from schedocr.core.events import Ev
 from schedocr.core.ids import JobId, PageId, TaskId
 from schedocr.core.jobs import Job, Task
+from schedocr.core.kinds import TaskKind
 from schedocr.planner.policies import Ordering
 from schedocr.planner.state import Emit, JobState, OrderKey, PageState, ReadyQueues
 from schedocr.workflow.base import PageOutputs, TaskRequest, Workflow
@@ -35,7 +36,7 @@ class JobBook:
         self._page_of_task: dict[TaskId, PageId] = {}
         self._ready: list[PageOutputs] = []
         self._ids = itertools.count(1)
-        self.queues = ReadyQueues(self.order_key)
+        self._queues = ReadyQueues(self.order_key)
 
     # --- jobs ----------------------------------------------------------------------------
 
@@ -55,7 +56,7 @@ class JobBook:
         for page in job.pages:
             self._pages[page.page_id] = PageState(page)
         for page in job.pages:
-            self.enqueue(self._workflow.start(job, page, self.new_id))
+            self._enqueue(self._workflow.start(job, page, self._new_id))
 
     def fail(self, job_id: JobId, reason: str, now_ns: int) -> None:
         """Give up on a job: its queued tasks, ready pages and running results are dropped.
@@ -63,7 +64,7 @@ class JobBook:
         state = self._jobs.pop(job_id, None)
         if state is None:
             return
-        self.queues.remove_job(job_id)
+        self._queues.remove_job(job_id)
         self._ready = [p for p in self._ready if p.page.job_id != job_id]
         for page_id in state.pages_left:
             self._forget_page(page_id)
@@ -76,6 +77,7 @@ class JobBook:
         )
 
     def has_job(self, job_id: JobId) -> bool:
+        """The job is in flight (not done, not failed)."""
         return job_id in self._jobs
 
     @property
@@ -84,23 +86,23 @@ class JobBook:
 
     # --- tasks ---------------------------------------------------------------------------
 
-    def enqueue(self, tasks: Iterable[Task]) -> None:
+    def _enqueue(self, tasks: Iterable[Task]) -> None:
         """Queue new tasks of live pages."""
         for task in tasks:
             page = self._pages[task.page_id]
             page.tasks[task.task_id] = task
             page.outstanding += 1
             self._page_of_task[task.task_id] = task.page_id
-            self.queues.push(task)
+            self._queues.push(task)
 
     def requeue(self, tasks: Iterable[Task]) -> None:
         """Queue again tasks that did not finish; those of failed jobs are dropped."""
         for task in tasks:
             if self.live(task.task_id):
-                self.queues.push(task)
+                self._queues.push(task)
 
     def live(self, task_id: TaskId) -> bool:
-        """The task's job has not failed (nor finished)."""
+        """The task belongs to a page still in flight (its job has not failed)."""
         return task_id in self._page_of_task
 
     def task_done(self, task_id: TaskId, output: TaskOutput) -> tuple[Task, list[Task]] | None:
@@ -113,16 +115,38 @@ class JobBook:
         task = page.tasks[task_id]
         page.outputs[task_id] = output
         page.outstanding -= 1
-        children = self._workflow.children(task, output, self.new_id)
-        self.enqueue(children)
+        children = self._workflow.children(task, output, self._new_id)
+        self._enqueue(children)
         if page.outstanding == 0:
             self._ready.append(PageOutputs(page.page, dict(page.tasks), dict(page.outputs)))
         return task, children
 
+    # --- ready queues (the planner reads them and takes what it runs) -----------------------
+
+    def kinds_ready(self) -> list[TaskKind]:
+        """Kinds with queued tasks."""
+        return list(self._queues.kinds())
+
+    def head(self, kind: TaskKind) -> Task | None:
+        return self._queues.head(kind)
+
+    def head_key(self, kind: TaskKind) -> OrderKey | None:
+        return self._queues.head_key(kind)
+
+    def peek(self, kind: TaskKind, n: int) -> list[Task]:
+        return self._queues.peek(kind, n)
+
+    def take(self, kind: TaskKind, tasks: Sequence[Task]) -> None:
+        """Tasks leave their queue to run."""
+        self._queues.take(kind, tasks)
+
+    def queued(self, kind: TaskKind) -> int:
+        return self._queues.count(kind)
+
     def order_key(self, task: Task) -> OrderKey:
         return self._ordering.key(task, self._jobs[task.job_id].job, self._pages[task.page_id].page)
 
-    def new_id(self) -> TaskId:
+    def _new_id(self) -> TaskId:
         return TaskId(next(self._ids))
 
     # --- assembly ------------------------------------------------------------------------
@@ -145,7 +169,7 @@ class JobBook:
                 raise ValueError(f"{page_id}: bad task request {r}")
             tasks.append(
                 Task(
-                    self.new_id(),
+                    self._new_id(),
                     r.kind,
                     page_id,
                     job.job_id,
@@ -156,7 +180,7 @@ class JobBook:
                     attrs=dict(r.attrs),
                 )
             )
-        self.enqueue(tasks)
+        self._enqueue(tasks)
 
     def complete_page(self, page_id: PageId, now_ns: int) -> None:
         """The ready page is assembled: it is done, and its job when it was the last."""

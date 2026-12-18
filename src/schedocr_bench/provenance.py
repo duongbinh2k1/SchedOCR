@@ -18,9 +18,10 @@ def provenance() -> dict[str, Any]:
         )
         return done.stdout.strip() if done.returncode == 0 else ""
 
+    commit = git("rev-parse", "HEAD") or None
     return {
-        "commit": git("rev-parse", "HEAD") or None,
+        "commit": commit,
         # new files not yet committed count too: they may be code the run used
-        "dirty": bool(git("status", "--porcelain")),
+        "dirty": bool(git("status", "--porcelain")) if commit else None,  # None: no git
         "argv": sys.argv,
     }

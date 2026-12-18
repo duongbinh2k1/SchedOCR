@@ -1,22 +1,24 @@
 """``schedocr serve``: a node behind the HTTP API until SIGINT or SIGTERM.
 
-The node is started and warmed up first; then the node loop runs in its own thread and the
-HTTP server in the main thread. On a signal the server stops taking jobs, the node finishes
-those it has, and everything shuts down. If the node loop fails (a stall, no live worker)
-the server stops and the error is raised.
+The port is bound and the node started and warmed up first; then the node loop runs in its
+own thread and the HTTP server in the main thread. On a signal the server stops taking jobs,
+the node finishes those it has, and everything shuts down. If the node loop fails (a stall,
+no live worker) the server stops and the error is raised.
 """
 
 from __future__ import annotations
 
 import logging
 import signal
+import socket
 import tempfile
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
+from types import FrameType
 from typing import Any
 
 from schedocr import __version__
@@ -42,25 +44,26 @@ class ServeConfig:
     node: NodeConfig
     host: str = "127.0.0.1"
     port: int = 8000
-    slo: Slo = field(default_factory=lambda: DEFAULT_SLO)
+    slo: Slo = DEFAULT_SLO
     spool: Path | None = None  # uploaded files while their job runs (default: a temp dir)
-    out: Path | None = None  # also write pages/*.md and documents.jsonl here
+    out: Path | None = None  # also write pages/<job>/*.md and documents.jsonl here
     events: Path | None = None  # also write the event log here
     run_id: str = "serve"
+    keep_ended: int = 10_000  # ended jobs kept for their clients (oldest dropped first)
 
 
 def serve(cfg: ServeConfig) -> None:
     import uvicorn
 
-    server_class = _server_class()
-
     refs: dict[PageId, PageRef] = {}
     with ExitStack() as stack:
+        # bound first: a port in use fails at once, not after the workers have warmed up
+        sock = stack.enter_context(socket.create_server((cfg.host, cfg.port)))
         spool = cfg.spool or Path(stack.enter_context(tempfile.TemporaryDirectory("-spool")))
         spool.mkdir(parents=True, exist_ok=True)
         node = stack.enter_context(start_node(cfg.node, lambda page: render(refs[page.page_id])))
         queue = QueuedJobs()
-        store = JobStore()
+        store = JobStore(cfg.keep_ended)
         intake = Intake(spool, refs, queue, store, cfg.slo)
         sinks: list[NodeSink] = [store]
         if cfg.out is not None:
@@ -78,13 +81,11 @@ def serve(cfg: ServeConfig) -> None:
             intake,
             store,
             clock=lambda: time.monotonic_ns() - epoch,
-            ready=lambda: serving.is_set() and not failure,
-            info=_info(cfg, node),
+            ready=lambda: serving.is_set() and not queue.closed and not failure,
+            info={**_info(cfg, node), "clock_origin_ns": epoch},
             metrics=metrics.scrape,
         )
-        server = server_class(
-            uvicorn.Config(app, host=cfg.host, port=cfg.port, log_level="warning")
-        )
+        server = _server_class()(uvicorn.Config(app, log_level="warning"), queue.close)
 
         def loop() -> None:
             serving.set()
@@ -92,30 +93,47 @@ def serve(cfg: ServeConfig) -> None:
                 node.serve(queue, sinks, start_ns=epoch)
             except BaseException as e:
                 failure.append(e)
-                server.should_exit = True
             finally:
                 serving.clear()
+                server.should_exit = True  # HTTP stays up until the node has drained
 
         thread = threading.Thread(target=loop, name="schedocr-node", daemon=True)
         thread.start()
-        log.info("serving on http://%s:%d", cfg.host, cfg.port)
-        server.run()
-        queue.close()  # the node finishes the jobs it has, then its loop returns
-        log.info("stopping: finishing the jobs in flight")
-        thread.join()
+        log.info("serving on http://%s:%d", *sock.getsockname()[:2])
+        try:
+            server.run(sockets=[sock])
+        finally:
+            queue.close()  # the node finishes the jobs it has, then its loop returns
+            thread.join()
         if failure:
             raise failure[0]
 
 
-def _server_class() -> type:
+def _server_class() -> Any:
     import uvicorn
 
     class Server(uvicorn.Server):
-        """Stops on SIGINT or SIGTERM like uvicorn's, without re-raising the signal after:
-        the jobs in flight still have to finish (a second signal during that kills)."""
+        """On the first SIGINT or SIGTERM the node stops taking jobs and finishes those it
+        has, while the HTTP side keeps answering (status, results); the server exits once
+        the node is done. A second signal stops the HTTP side at once; after that, a signal
+        aborts (the workers exit with the server)."""
+
+        def __init__(self, config: uvicorn.Config, stop_taking_jobs: Callable[[], None]):
+            super().__init__(config)
+            self._stop_taking_jobs = stop_taking_jobs
+            self._signalled = False
+
+        def handle_exit(self, sig: int, frame: FrameType | None) -> None:
+            if self._signalled:
+                self.should_exit = True
+                return
+            self._signalled = True
+            log.info("stopping: finishing the jobs in flight")
+            self._stop_taking_jobs()
 
         @contextmanager
         def capture_signals(self) -> Iterator[None]:
+            # uvicorn's own re-raises the signal on exit, before the jobs have finished
             handlers = {s: signal.signal(s, self.handle_exit) for s in STOP_SIGNALS}
             try:
                 yield
@@ -130,7 +148,7 @@ def _info(cfg: ServeConfig, node: RunningNode) -> dict[str, Any]:
     return {
         "version": __version__,
         "workflow": node.catalog.workflow,
-        "models": {str(k): str(m) for k, m in node.use.items()},
+        "models": {str(k): str(m) for k, m in node.catalog.use.items()},
         "gpu": node.profiles.gpu,
         "workers": cfg.node.workers,
         "budget_bytes": cfg.node.budget_bytes,

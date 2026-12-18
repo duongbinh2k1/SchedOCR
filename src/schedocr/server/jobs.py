@@ -22,6 +22,10 @@ from schedocr.workflow.base import PageDocument, PageOutputs
 QUEUE_POLL_MS = 5
 
 
+class ShuttingDownError(RuntimeError):
+    pass
+
+
 class QueuedJobs:
     """A job source fed by the HTTP side; finished once closed and drained."""
 
@@ -33,8 +37,13 @@ class QueuedJobs:
     def put(self, job: Job) -> None:
         with self._lock:
             if self._closed:
-                raise RuntimeError("the server is shutting down")
+                raise ShuttingDownError("the server is shutting down")
             self._jobs.append(job)
+
+    @property
+    def closed(self) -> bool:
+        with self._lock:
+            return self._closed
 
     def close(self) -> None:
         """No more jobs: the node finishes those it has, then stops."""
@@ -80,13 +89,13 @@ class JobRecord:
     def ended(self) -> bool:
         return self.state in (State.DONE, State.FAILED)
 
-    def status(self) -> dict[str, Any]:
+    def status(self, now_ns: int) -> dict[str, Any]:
         return {
             "job": self.job,
             "state": str(self.state),
             "pages": self.pages,
             "pages_done": self.pages_done,
-            "deadline_s": self.deadline_ns / NS_PER_S,  # since the server started
+            "deadline_in_s": (self.deadline_ns - now_ns) / NS_PER_S,  # negative once passed
             "latency_s": None if self.latency_ns is None else self.latency_ns / NS_PER_S,
             "on_time": self.on_time,
             "reason": self.reason,
@@ -103,11 +112,15 @@ class JobRecord:
 
 
 class JobStore:
-    """A node sink: every accepted job's state and, once done, its documents."""
+    """A node sink: every accepted job's state and, once done, its documents. Ended jobs are
+    kept until a client forgets them, or until more than ``keep_ended`` have ended (the
+    oldest go first)."""
 
-    def __init__(self) -> None:
+    def __init__(self, keep_ended: int = 10_000) -> None:
         self._lock = threading.Lock()
         self._jobs: dict[str, JobRecord] = {}
+        self._ended: deque[str] = deque()
+        self._keep_ended = keep_ended
 
     def add(self, job: Job) -> bool:
         """Record an accepted job; False if its id is taken."""
@@ -119,19 +132,38 @@ class JobStore:
             )
             return True
 
+    def discard(self, job_id: str) -> None:
+        """Drop a job that was recorded but never queued."""
+        with self._lock:
+            self._jobs.pop(job_id, None)
+
     def taken(self, job_id: str) -> bool:
         with self._lock:
             return job_id in self._jobs
 
-    def get(self, job_id: str) -> JobRecord | None:
-        with self._lock:
-            return self._jobs.get(job_id)
-
-    def forget(self, job_id: str) -> bool:
-        """Drop an ended job and its documents; False if it is unknown or still running."""
+    def status(self, job_id: str, now_ns: int) -> dict[str, Any] | None:
+        """The job's state now; None if unknown."""
         with self._lock:
             record = self._jobs.get(job_id)
-            if record is None or not record.ended:
+            return None if record is None else record.status(now_ns)
+
+    def result(self, job_id: str, now_ns: int) -> tuple[State, dict[str, Any]] | None:
+        """The job's documents if it is done, else its status; None if unknown."""
+        with self._lock:
+            record = self._jobs.get(job_id)
+            if record is None:
+                return None
+            body = record.result() if record.state is State.DONE else record.status(now_ns)
+            return record.state, body
+
+    def forget(self, job_id: str) -> bool | None:
+        """Drop an ended job and its documents: True; False if it has not ended; None if
+        unknown."""
+        with self._lock:
+            record = self._jobs.get(job_id)
+            if record is None:
+                return None
+            if not record.ended:
                 return False
             del self._jobs[job_id]
             return True
@@ -168,6 +200,12 @@ class JobStore:
                     record.on_time = False
                     record.reason = str(event.fields["reason"])
                     record.documents.clear()
+            if record.ended:
+                self._ended.append(job_id)
+                while len(self._ended) > self._keep_ended:
+                    old = self._ended.popleft()
+                    if old in self._jobs and self._jobs[old].ended:
+                        del self._jobs[old]
 
     def on_page(self, page: PageOutputs, doc: PageDocument) -> None:
         with self._lock:

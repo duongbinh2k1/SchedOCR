@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
+
+if TYPE_CHECKING:
+    from schedocr.node.build import NodeConfig
 
 from schedocr import __version__
 from schedocr.core.units import MIB, gib_to_bytes
@@ -134,27 +137,73 @@ def profile(
 DEFAULT_CATALOG = Path("configs/models.yaml")
 DEFAULT_PROFILE = Path("configs/profiles/rtx5060ti_20261216.yaml")
 
+# Options shared by parse and serve: what node to start.
+Budget = Annotated[float, typer.Option(help="VRAM budget per worker, GiB.")]
+Workers = Annotated[int, typer.Option(help="GPU worker processes, each with the budget.")]
+Policy = Annotated[str, typer.Option(help="Policy preset: P (default), B1 or B0.")]
+Overrides = Annotated[
+    list[str] | None, typer.Option("--set", help="Override one policy switch: switch=value.")
+]
+
+
+def _node_config(
+    *,
+    catalog: Path,
+    profile: Path,
+    budget_gib: float,
+    workers: int,
+    policy: str,
+    overrides: list[str] | None,
+    assembly_processes: int,
+    device: int,
+    model_dir: Path,
+    runtime: str = "paddle",
+    plugins: list[str] | None = None,
+) -> NodeConfig:
+    from schedocr.node.build import NodeConfig
+    from schedocr.planner.policies import resolve_switches
+
+    try:
+        switches = resolve_switches(policy, overrides or ())
+    except ValueError as e:
+        raise typer.BadParameter(str(e)) from None
+    return NodeConfig(
+        catalog=catalog,
+        profile=profile,
+        budget_bytes=gib_to_bytes(budget_gib),
+        workers=workers,
+        switches=switches,
+        assembly_processes=assembly_processes,
+        device_index=device,
+        model_dir=model_dir,
+        runtime=runtime,
+        plugins=tuple(plugins or ()),
+    )
+
 
 @app.command()
 def parse(
     files: Annotated[list[Path], typer.Argument(help="PDFs and page images, one job each.")],
-    out: Annotated[Path, typer.Option(help="Where pages/*.md and documents.jsonl go.")],
-    budget_gib: Annotated[float, typer.Option(help="VRAM budget per worker.")] = 4.0,
-    workers: int = 1,
+    out: Annotated[Path, typer.Option(help="Where pages/<job>/*.md and documents.jsonl go.")],
+    budget_gib: Budget = 4.0,
+    workers: Workers = 1,
+    policy: Policy = "P",
+    set_: Overrides = None,
     catalog: Path = DEFAULT_CATALOG,
     profile: Path = DEFAULT_PROFILE,
     events: Annotated[bool, typer.Option(help="Also write the event log.")] = False,
+    assembly_processes: int = 2,
     device: int = 0,
     model_dir: Path = Path("models"),
 ) -> None:
-    """Parse documents into Markdown with the scheduler's default policies."""
+    """Parse documents into Markdown, then exit."""
     import logging
     from contextlib import ExitStack
 
     from schedocr.core.ids import JobId, PageId
     from schedocr.core.jobs import Job, Page
     from schedocr.eventlog import EventLog
-    from schedocr.node.build import NodeConfig, start_node
+    from schedocr.node.build import start_node
     from schedocr.node.output import DocumentWriter
     from schedocr.node.render import PageRef, describe, render
     from schedocr.node.sinks import LogSink, NodeSink
@@ -171,12 +220,15 @@ def parse(
             refs[page.page_id] = info.ref
             pages.append(page)
         arrivals.append(Arrival(0, Job.arrive(job_id, tuple(pages), 0)))
-    cfg = NodeConfig(
+    cfg = _node_config(
         catalog=catalog,
         profile=profile,
-        budget_bytes=gib_to_bytes(budget_gib),
+        budget_gib=budget_gib,
         workers=workers,
-        device_index=device,
+        policy=policy,
+        overrides=set_,
+        assembly_processes=assembly_processes,
+        device=device,
         model_dir=model_dir,
     )
     out.mkdir(parents=True, exist_ok=True)
@@ -189,32 +241,14 @@ def parse(
     typer.echo(f"{len(refs)} pages of {len(files)} documents in {out}")
 
 
-def _switches(policy: str, overrides: list[str] | None) -> dict[str, str]:
-    """A policy preset's switches, with ``--set switch=value`` overrides."""
-    from schedocr.planner.policies import BASELINES, SWITCHES
-
-    if policy not in BASELINES:
-        raise typer.BadParameter(f"unknown policy {policy} (known: {', '.join(BASELINES)})")
-    switches = dict(BASELINES[policy])
-    for item in overrides or []:
-        switch, _, value = item.partition("=")
-        if switch not in SWITCHES or not value:
-            raise typer.BadParameter(f"--set {item}: expected one of {', '.join(SWITCHES)}=value")
-        switches[switch] = value
-    return switches
-
-
 @app.command()
 def serve(
     host: str = "127.0.0.1",
     port: int = 8000,
-    budget_gib: Annotated[float, typer.Option(help="VRAM budget per worker.")] = 4.0,
-    workers: int = 1,
-    policy: Annotated[str, typer.Option(help="Policy preset: P (default), B1 or B0.")] = "P",
-    set_: Annotated[
-        list[str] | None,
-        typer.Option("--set", help="Override one policy switch: switch=value."),
-    ] = None,
+    budget_gib: Budget = 4.0,
+    workers: Workers = 1,
+    policy: Policy = "P",
+    set_: Overrides = None,
     catalog: Path = DEFAULT_CATALOG,
     profile: Path = DEFAULT_PROFILE,
     out: Annotated[Path | None, typer.Option(help="Also write documents here.")] = None,
@@ -226,26 +260,33 @@ def serve(
     model_dir: Path = Path("models"),
     runtime: Annotated[str, typer.Option(hidden=True)] = "paddle",
     plugin: Annotated[list[str] | None, typer.Option(hidden=True)] = None,
+    exit_with_parent: Annotated[
+        bool, typer.Option(help="Exit when the process that started this one is gone.")
+    ] = False,
 ) -> None:
     """Serve parsing jobs over HTTP until interrupted (see server/app.py for the API)."""
     import logging
 
-    from schedocr.node.build import NodeConfig
+    from schedocr.lifecycle import exit_with_parent as watch_parent
     from schedocr.server.run import ServeConfig
+
+    if exit_with_parent:
+        watch_parent()
     from schedocr.server.run import serve as run_server
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    node = NodeConfig(
+    node = _node_config(
         catalog=catalog,
         profile=profile,
-        budget_bytes=gib_to_bytes(budget_gib),
+        budget_gib=budget_gib,
         workers=workers,
-        switches=_switches(policy, set_),
+        policy=policy,
+        overrides=set_,
         assembly_processes=assembly_processes,
-        device_index=device,
+        device=device,
         model_dir=model_dir,
         runtime=runtime,
-        plugins=tuple(plugin or ()),
+        plugins=plugin,
     )
     run_server(ServeConfig(node, host, port, spool=spool, out=out, events=events, run_id=run_id))
 

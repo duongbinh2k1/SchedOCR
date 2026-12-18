@@ -1,6 +1,10 @@
-"""Accepting a job: its files go to a spool directory, their pages are measured from the file
-headers, and the job is stamped with the arrival time the request was received at and the
-deadline the SLO gives it."""
+"""Accepting a job: its files go to a spool folder of their own, their pages are measured
+from the file headers, and the job is stamped with the arrival time its request came in at
+and the deadline the SLO gives it. When the job ends (a node sink event), its folder and
+page references go.
+
+Spool folders are named by an internal serial number, never by the client's job id.
+"""
 
 from __future__ import annotations
 
@@ -8,8 +12,9 @@ import re
 import shutil
 import threading
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import BinaryIO
 
 from schedocr.core.events import Ev, Event
 from schedocr.core.ids import JobId, PageId
@@ -18,7 +23,9 @@ from schedocr.node.render import IMAGE_SUFFIXES, PageRef, describe
 from schedocr.server.jobs import JobStore, QueuedJobs
 from schedocr.workflow.base import PageDocument, PageOutputs
 
-JOB_ID = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+# A letter or digit first: no ".", "..", or hidden names.
+JOB_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+SUFFIXES = frozenset({".pdf", *IMAGE_SUFFIXES})
 
 
 class RejectedError(ValueError):
@@ -32,7 +39,13 @@ class RejectedError(ValueError):
 @dataclass(frozen=True, slots=True)
 class Upload:
     name: str  # the client's file name
-    data: bytes
+    file: BinaryIO
+
+
+@dataclass(slots=True)
+class _Spooled:
+    folder: Path
+    pages: list[PageId] = field(default_factory=list)
 
 
 class Intake:
@@ -45,59 +58,81 @@ class Intake:
         slo: Slo = DEFAULT_SLO,
     ) -> None:
         self._spool = spool
-        self._refs = refs  # read by the node's page reader and document writer
+        self._refs = refs  # read (by key) by the node's page reader and document writer
         self._queue = queue
         self._store = store
         self._slo = slo
         self._lock = threading.Lock()
-        self._next = 0
+        self._serial = 0
+        self._auto = 0
+        self._spooled: dict[str, _Spooled] = {}  # jobs whose files are on disk
 
-    def accept(self, uploads: Sequence[Upload], job_id: str | None, arrival_ns: int) -> Job:
+    def check_id(self, wanted: str | None) -> None:
+        """Refuse a bad or taken job id (before the request body is read)."""
+        if wanted is None:
+            return
+        if not JOB_ID.fullmatch(wanted):
+            raise RejectedError(
+                400, f"a job id is 1-64 of A-Z a-z 0-9 _ . -, from a letter or digit: {wanted!r}"
+            )
+        if self._store.taken(wanted):
+            raise RejectedError(409, f"job {wanted} exists")
+
+    def accept(self, uploads: Sequence[Upload], wanted: str | None, arrival_ns: int) -> Job:
         """A job of the uploaded files' pages, in order, arrived at ``arrival_ns``."""
+        self.check_id(wanted)
         if not uploads:
             raise RejectedError(400, "a job needs at least one file")
-        job_id = self._job_id(job_id)
-        folder = self._spool / job_id
+        with self._lock:
+            job_id = wanted if wanted is not None else self._new_id()
+            if job_id in self._spooled:  # being accepted, or an ended job not cleared yet
+                raise RejectedError(409, f"job {job_id} exists")
+            self._serial += 1
+            spooled = _Spooled(self._spool / f"{self._serial:08d}")
+            self._spooled[job_id] = spooled
+        added = False
         try:
-            pages, refs = self._pages(JobId(job_id), uploads, folder)
+            pages, refs = self._pages(JobId(job_id), uploads, spooled.folder)
             job = Job.arrive(JobId(job_id), tuple(pages), arrival_ns, self._slo)
+            spooled.pages = list(refs)
+            self._refs.update(refs)
             if not self._store.add(job):
                 raise RejectedError(409, f"job {job_id} exists")
+            added = True
+            self._queue.put(job)
         except BaseException:
-            shutil.rmtree(folder, ignore_errors=True)
+            if added:
+                self._store.discard(job_id)
+            self._clear(job_id)
             raise
-        self._refs.update(refs)
-        self._queue.put(job)
         return job
 
-    # --- node sink: a job that ended leaves the spool -----------------------------------
+    # --- node sink: a job that ended leaves the spool --------------------------------------
 
     def on_event(self, event: Event) -> None:
         if event.ev in (Ev.JOB_DONE, Ev.JOB_FAILED):
-            self._ended(str(event.fields["job"]))
+            self._clear(str(event.fields["job"]))
 
     def on_page(self, page: PageOutputs, doc: PageDocument) -> None:
         pass
 
-    def _ended(self, job_id: str) -> None:
-        prefix = f"{job_id}-p"
-        for page_id in [p for p in self._refs if p.startswith(prefix)]:
-            del self._refs[page_id]
-        shutil.rmtree(self._spool / job_id, ignore_errors=True)
+    # ----------------------------------------------------------------------------------------
 
-    def _job_id(self, wanted: str | None) -> str:
-        if wanted is not None:
-            if not JOB_ID.fullmatch(wanted):
-                raise RejectedError(400, f"a job id is 1-64 of A-Z a-z 0-9 _ . - : {wanted!r}")
-            if self._store.taken(wanted):
-                raise RejectedError(409, f"job {wanted} exists")
-            return wanted
+    def _clear(self, job_id: str) -> None:
         with self._lock:
-            while True:
-                self._next += 1
-                job_id = f"job-{self._next}"
-                if not self._store.taken(job_id):
-                    return job_id
+            spooled = self._spooled.pop(job_id, None)
+        if spooled is None:
+            return
+        for page_id in spooled.pages:
+            self._refs.pop(page_id, None)
+        shutil.rmtree(spooled.folder, ignore_errors=True)
+
+    def _new_id(self) -> str:
+        while True:
+            self._auto += 1
+            job_id = f"job-{self._auto}"
+            if not self._store.taken(job_id) and job_id not in self._spooled:
+                return job_id
 
     def _pages(
         self, job_id: JobId, uploads: Sequence[Upload], folder: Path
@@ -106,19 +141,20 @@ class Intake:
         refs: dict[PageId, PageRef] = {}
         for n, upload in enumerate(uploads):
             name = Path(upload.name).name  # no directories from the client
-            if Path(name).suffix.lower() not in {".pdf", *IMAGE_SUFFIXES}:
-                raise RejectedError(415, f"{name}: not a PDF or an image")
-            # one folder per file keeps the client's name (documents are named after it)
+            if not name or Path(name).suffix.lower() not in SUFFIXES:
+                raise RejectedError(415, f"{name!r}: not a PDF or an image")
+            # a folder per file keeps the client's name (documents are named after it)
             path = folder / str(n) / name
             path.parent.mkdir(parents=True)
-            path.write_bytes(upload.data)
+            with path.open("wb") as out:
+                shutil.copyfileobj(upload.file, out)
             try:
                 infos = describe(path)
             except Exception as e:
                 raise RejectedError(400, f"{name}: unreadable ({e})") from e
             for info in infos:
-                page = Page(PageId(f"{job_id}-p{len(pages)}"), job_id, len(pages),
-                            info.width, info.height)  # fmt: skip
+                index = len(pages)
+                page = Page(PageId(f"{job_id}-p{index}"), job_id, index, info.width, info.height)
                 pages.append(page)
                 refs[page.page_id] = info.ref
         if not pages:

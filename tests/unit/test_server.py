@@ -10,8 +10,8 @@ from PIL import Image as PILImage
 from starlette.testclient import TestClient
 
 from schedocr.core.events import Ev, Event
-from schedocr.core.ids import PageId
-from schedocr.core.jobs import Slo
+from schedocr.core.ids import JobId, PageId
+from schedocr.core.jobs import Job, Page, Slo
 from schedocr.core.units import NS_PER_S
 from schedocr.node.render import PageRef
 from schedocr.server.app import make_app
@@ -50,7 +50,7 @@ def test_a_job_is_stamped_on_receipt_and_queued(tmp_path: Path) -> None:
     r = s.post("a.png", "b.png", job="j1")
     assert r.status_code == 202  # type: ignore[attr-defined]
     # deadline = arrival + 10 s + 5 s per page
-    assert r.json() == {"job": "j1", "pages": 2, "deadline_s": 7 + 10 + 2 * 5}  # type: ignore[attr-defined]
+    assert r.json() == {"job": "j1", "pages": 2, "deadline_in_s": 10 + 2 * 5}  # type: ignore[attr-defined]
     [job] = s.queue.poll(0)
     assert job.arrival_ns == 7 * NS_PER_S and [p.width for p in job.pages] == [30, 30]
     assert s.refs[PageId("j1-p1")].path.name == "b.png"
@@ -61,13 +61,16 @@ def test_bad_requests_are_refused(tmp_path: Path) -> None:
     s = Server(tmp_path)
     assert s.post("a.png", job="j1").status_code == 202  # type: ignore[attr-defined]
     assert s.post("a.png", job="j1").status_code == 409  # type: ignore[attr-defined]
-    assert s.post("a.png", job="../x").status_code == 400  # type: ignore[attr-defined]
+    (tmp_path / "keep.txt").write_text("x")
+    for bad in ("../x", "..", ".", ".hidden", "-x", "a/b", "x" * 65):
+        assert s.post("a.png", job=bad).status_code == 400, bad  # type: ignore[attr-defined]
     assert s.post("a.txt").status_code == 415  # type: ignore[attr-defined]
     assert s.http.post("/jobs").status_code == 400
     assert s.http.get("/jobs/nope").status_code == 404
     assert len(s.queue.poll(0)) == 1
-    # a refused job leaves nothing in the spool
-    assert [p.name for p in (tmp_path / "spool").iterdir()] == ["j1"]
+    # a refused job leaves nothing in the spool, and nothing outside it is touched
+    assert len(list((tmp_path / "spool").iterdir())) == 1
+    assert (tmp_path / "keep.txt").exists()
 
 
 def test_a_job_follows_the_node_events_and_its_files_go_when_it_ends(tmp_path: Path) -> None:
@@ -84,7 +87,7 @@ def test_a_job_follows_the_node_events_and_its_files_go_when_it_ends(tmp_path: P
     assert status["state"] == "done" and status["on_time"] and status["latency_s"] == 3
     result = s.http.get("/jobs/j1/result").json()
     assert result["pages"] == [{"index": 0, "markdown": "# a", "blocks": []}]
-    assert not (tmp_path / "spool" / "j1").exists() and not s.refs
+    assert not list((tmp_path / "spool").iterdir()) and not s.refs
     assert s.http.get("/jobs").json() == {"queued": 0, "running": 0, "done": 1, "failed": 0}
     assert s.http.delete("/jobs/j1").status_code == 204
     assert s.http.get("/jobs/j1").status_code == 404
@@ -134,3 +137,58 @@ def test_prometheus_counts_what_the_events_say() -> None:
         "schedocr_workers 2.0",
     ]:
         assert line in text, line
+
+
+def test_a_job_ending_clears_only_its_own_pages(tmp_path: Path) -> None:
+    s = Server(tmp_path)
+    s.post("a.png", job="x")
+    s.post("a.png", job="x-p1")  # its page ids start with "x-p" too
+    s.event(Ev.JOB_DONE, job="x", latency_ns=1, on_time=True)
+    assert list(s.refs) == [PageId("x-p1-p0")]
+    assert len(list((tmp_path / "spool").iterdir())) == 1
+
+
+def test_a_failed_job_has_no_result_and_a_running_one_cannot_be_forgotten(
+    tmp_path: Path,
+) -> None:
+    s = Server(tmp_path)
+    s.post("a.png", job="j1")
+    s.event(Ev.JOB_ARRIVED, job="j1", pages=1, deadline_ns=0)
+    assert s.http.delete("/jobs/j1").status_code == 409
+    s.event(Ev.JOB_FAILED, job="j1", latency_ns=1, reason="boom")
+    r = s.http.get("/jobs/j1/result")
+    assert r.status_code == 410 and r.json()["reason"] == "boom"
+
+
+def test_a_server_that_is_draining_takes_no_jobs(tmp_path: Path) -> None:
+    s = Server(tmp_path)
+    s.queue.close()
+    assert s.post("a.png", job="j1").status_code == 503  # type: ignore[attr-defined]
+    # nothing is left behind: not in the store, not in the spool
+    assert s.http.get("/jobs/j1").status_code == 404
+    assert not list((tmp_path / "spool").iterdir())
+
+
+def test_the_store_keeps_a_bounded_number_of_ended_jobs() -> None:
+    store = JobStore(keep_ended=2)
+    for n in range(4):
+        job = Job.arrive(JobId(f"j{n}"), (Page(PageId(f"j{n}-p0"), JobId(f"j{n}"), 0, 1, 1),), 0)
+        store.add(job)
+        store.on_event(Event(Ev.JOB_DONE, 0, {"job": f"j{n}", "latency_ns": 1, "on_time": True}))
+    assert [store.taken(f"j{n}") for n in range(4)] == [False, False, True, True]
+
+
+def test_a_port_in_use_fails_before_the_node_starts(tmp_path: Path) -> None:
+    import socket
+
+    import pytest
+
+    from schedocr.node.build import NodeConfig
+    from schedocr.server.run import ServeConfig, serve
+
+    with socket.create_server(("127.0.0.1", 0)) as taken:
+        port = taken.getsockname()[1]
+        # the catalog does not even exist: the bind must fail first
+        cfg = ServeConfig(NodeConfig(tmp_path / "none.yaml", tmp_path / "none.yaml", 1), port=port)
+        with pytest.raises(OSError):
+            serve(cfg)

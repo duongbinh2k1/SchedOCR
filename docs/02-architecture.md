@@ -100,9 +100,12 @@ src/schedocr/
   lifecycle.py child processes exit when their parent is gone
   eventlog.py  JSONL event log writer and reader (event names live in core)
   plugins.py   the built-in plugin modules, imported once by entry points
-  cli.py       schedocr: parse, profile, env-check, check-budget, version
-src/schedocr_bench/  research only: dataset, traces, replay, memory check, metrics, report;
+  server/      HTTP API (starlette), intake and spool, job store, Prometheus metrics
+  cli.py       schedocr: serve, parse, profile, env-check, check-budget, version
+src/schedocr_bench/  research only: dataset, traces, an open-loop HTTP client, replay (one
+               server per run), memory check, verdicts, metrics, report, MLflow logging;
                cli.py is schedocr-bench
+deploy/        Prometheus and Grafana (Docker Compose) for a running server
 tests/
   unit/        pure modules, fake clock and profiles
   contract/    adapter and runtime contract suite (marked gpu)

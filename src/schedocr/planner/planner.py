@@ -48,6 +48,13 @@ class WorkerSpec:
     budget_bytes: int
     overhead_bytes: int  # held outside the runtime's allocator (CUDA context, growth)
 
+    def __post_init__(self) -> None:
+        if not 0 <= self.overhead_bytes < self.budget_bytes:
+            raise ConfigError(
+                f"{self.worker_id}: overhead {self.overhead_bytes} B does not fit the budget "
+                f"of {self.budget_bytes} B"
+            )
+
 
 class Planner:
     def __init__(
@@ -77,15 +84,14 @@ class Planner:
             if too_big:
                 raise ConfigError(f"{w.worker_id}: a budget that fits no model of {too_big}")
         self._book = JobBook(workflow, policies.ordering, self._emit, self._forget)
-        self._queues = self._book.queues
-        self._coverage = Coverage(self._workers, workflow.kinds, self._emit)
+        self._coverage = Coverage(workflow.kinds)
         self._stats = KindStats()
         # Free memory when each worker's current batch was sent (for OOM floors).
         self._room: dict[WorkerId, int] = {}
         # tasks that were running when a worker died: run alone after that; a second death
         # fails their job (02-architecture §2.5)
         self._crashed: set[TaskId] = set()
-        self._coverage.place(policies.placement.initial(self._placement_view()), 0)
+        self._place(policies.placement.initial(self._placement_view()), 0)
 
     # --- inputs -------------------------------------------------------------------------
 
@@ -127,6 +133,15 @@ class Planner:
             case WorkerDied():
                 self._worker_died(worker, command, result.reason, now_ns)
 
+    def command_dropped(self, worker_id: WorkerId) -> None:
+        """The node did not send the worker's command (every task in it belonged to a job
+        that failed meanwhile): the worker is idle again."""
+        worker = self._workers[worker_id]
+        if worker.running is None:
+            raise ValueError(f"{worker_id} runs nothing")
+        worker.running = None
+        self._room.pop(worker_id, None)
+
     def worker_restarted(self, worker_id: WorkerId, now_ns: int) -> None:
         """The node replaced a dead worker's process: it runs its former kinds again, empty."""
         worker = self._workers[worker_id]
@@ -135,7 +150,7 @@ class Planner:
         worker.alive = True
         worker.running = None
         self._emit(Ev.WORKER_RESTARTED, now_ns, worker=worker_id)
-        self._coverage.restarted(worker_id, now_ns)
+        self._place(self._coverage.restarted(worker_id, self._workers), now_ns)
 
     # --- assembly -----------------------------------------------------------------------
 
@@ -159,7 +174,7 @@ class Planner:
 
     def step(self, now_ns: int) -> list[Command]:
         """One command for each idle worker that has something to do."""
-        self._coverage.cover(now_ns)
+        self._place(self._coverage.cover(self._workers), now_ns)
         commands: list[Command] = []
         for worker in self._workers.values():
             if not worker.idle:
@@ -188,13 +203,13 @@ class Planner:
             if victim is not None:
                 return Evict(worker.worker_id, victim)
             # nothing may be evicted: the work can never run here
-            head = self._queues.head(kind)
+            head = self._book.head(kind)
             assert head is not None
             self._book.fail(head.job_id, f"{model} does not fit {worker.worker_id}", now_ns)
             return self._next_command(worker, now_ns)
         oom = self._policies.oom
         room = worker.free_bytes()
-        window = self._queues.peek(kind, self._policies.batching.window(model, oom.cap(model)))
+        window = self._book.peek(kind, self._policies.batching.window(model, oom.cap(model)))
         if window[0].task_id in self._crashed:
             window = window[:1]  # it was running when a worker died: alone, to isolate it
         else:
@@ -208,7 +223,7 @@ class Planner:
             if victim is not None:
                 return Evict(worker.worker_id, victim)
             tasks = tasks[:1] or window[:1]
-        self._queues.take(kind, tasks)
+        self._book.take(kind, tasks)
         self._room[worker.worker_id] = room
         worker.last_used_ns[model] = now_ns
         self._emit(
@@ -225,8 +240,8 @@ class Planner:
         """The ordering's choice among the kinds with work that the worker may run."""
         heads = {
             k: key
-            for k in self._queues.kinds()
-            if k in worker.kinds and (key := self._queues.head_key(k)) is not None
+            for k in self._book.kinds_ready()
+            if k in worker.kinds and (key := self._book.head_key(k)) is not None
         }
         if not heads:
             return None
@@ -240,10 +255,10 @@ class Planner:
         """When ``model`` is next needed: its kind's queue head, else the earliest queued or
         running task of a kind seen to create its kind (that work comes after it)."""
         kind = model.kind
-        if (key := self._queues.head_key(kind)) is not None:
+        if (key := self._book.head_key(kind)) is not None:
             return key
         parents = {p for p, c in self._stats.edges() if c is kind}
-        keys = [k for p in parents if (k := self._queues.head_key(p)) is not None]
+        keys = [k for p in parents if (k := self._book.head_key(p)) is not None]
         for w in self._workers.values():
             if isinstance(w.running, Run) and w.running.model.kind in parents:
                 keys += [self._book.order_key(t) for t in w.running.tasks
@@ -255,6 +270,19 @@ class Planner:
 
     def _models_of(self, worker: WorkerState) -> list[ModelKey]:
         return [self._use[k] for k in sorted(worker.kinds)]
+
+    def _place(self, kinds: Mapping[WorkerId, frozenset[TaskKind]], now_ns: int) -> None:
+        """Set these workers' kinds; a change is a ``placement`` event."""
+        changed = {w: k for w, k in kinds.items() if self._workers[w].kinds != k}
+        if not changed:
+            return
+        for w, k in changed.items():
+            self._workers[w].kinds = k
+        self._emit(
+            Ev.PLACEMENT,
+            now_ns,
+            workers={w: sorted(self._workers[w].kinds) for w in sorted(self._workers)},
+        )
 
     def _placement_view(self) -> PlacementView:
         kinds = self._workflow.kinds
@@ -337,7 +365,7 @@ class Planner:
                     self._crashed.add(task.task_id)
                     again.append(task)
             self._book.requeue(again)
-        self._coverage.cover(now_ns)
+        self._place(self._coverage.cover(self._workers), now_ns)
 
     def _forget(self, tasks: Iterable[TaskId]) -> None:
         """Tasks of a page that left the book: drop what the planner kept about them."""
@@ -372,7 +400,7 @@ class Planner:
     def describe(self) -> dict[str, object]:
         """A summary of the state, for a stalled run's error report."""
         return {
-            "queued": {str(k): self._queues.count(k) for k in sorted(self._workflow.kinds)},
+            "queued": {str(k): self._book.queued(k) for k in sorted(self._workflow.kinds)},
             "workers": {
                 str(w.worker_id): {
                     "alive": w.alive,

@@ -5,7 +5,9 @@
 REPEATS=${REPEATS:-3}
 source "$(dirname "$0")/lib.sh"
 budget=${2:-4}
-load=$(times "$1" 0.8)
+load=$(times "${1:?usage: scripts/e2.sh capacity [budget-gib]}" 0.8)
+say "budget check at ${budget} GiB"
+do_or_print make check-budget BUDGET_GIB="$budget"
 trace=$(make_trace "e2_mixed_l$(tag "$load")" mixed "$load" 12)
 cells=("full -" "no_edf order=fifo" "no_memory batch=fixed" "no_lookahead residency=lru"
   "no_recover oom=basic")

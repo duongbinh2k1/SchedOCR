@@ -92,7 +92,7 @@ Each entry: context, decision, consequences. Newest last.
 
 - **Context:** at 0.8× one worker's capacity every E3 run ended with the last arrival (about 910 s on the mixed trace, 3570 s on the formula trace) at the same throughput: one worker kept up, so several workers or a placement could not show. On the formula trace, long jobs were never on time in any cell (a formula-heavy page needs more than the 5 s per page its deadline allows). In E2, P at 4 GiB gave 14 and then 10 jobs on time on the same trace, so gaps of a few jobs are within run-to-run noise.
 - **Decision:** E3 runs the mixed trace at 1.5× capacity, one repeat; the formula trace is dropped, and E0 measures capacity on the mixed mix only. E2 is repeated three times.
-- **Consequences:** about 1.5 h for E3 and 3 h more for E2. The formula-heavy mix stays in `schedocr trace` but is not measured.
+- **Consequences:** about 1.5 h for E3 and 3 h more for E2. The formula-heavy mix stays in `schedocr-bench trace` but is not measured.
 
 ### D-17 · 2026-12-17 · Traces offer exactly the load they are named after
 
@@ -132,4 +132,4 @@ Each entry: context, decision, consequences. Newest last.
 
 ## Open
 
-- Job intake: in-process trace replay only; every job is accepted.
+- Every job a running server takes is accepted (no admission control, D-21): overload shows as late jobs, not refusals.

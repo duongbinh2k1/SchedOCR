@@ -75,7 +75,7 @@ deploy/                  docker compose: Prometheus + Grafana with a dashboard
 - [x] E. Prometheus sink and Grafana dashboard; MLflow logging of runs
 - [ ] F. Docs; GPU tests; a short parity run against the old numbers; E0–E3 rerun
 
-## 5.4. Designed but not done
+## 5.5. Designed but not done
 
 Kept here so that none of it is mistaken for done.
 

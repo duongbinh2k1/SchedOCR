@@ -1,12 +1,15 @@
 """The HTTP API (02-architecture §2.2).
 
     POST   /jobs[?id=...]     multipart, one or more ``file`` parts (PDFs, images): a job of
-                              their pages in order -> 202 {"job", "pages", "deadline_s"}
+                              their pages in order -> 202 {"job", "pages", "deadline_in_s"}
+                              (400 bad id or files, 409 id taken, 413 too large, 415 not a
+                              PDF or image, 503 not taking jobs)
     GET    /jobs              how many jobs are queued, running, done, failed
-    GET    /jobs/{id}         a job's state
-    GET    /jobs/{id}/result  its documents, once done (409 before; failed jobs have none)
-    DELETE /jobs/{id}         forget an ended job and its documents
-    GET    /ready             200 while the node serves, else 503
+    GET    /jobs/{id}         a job's state, latency, on time, seconds to its deadline
+    GET    /jobs/{id}/result  its documents once done (409 not yet; 410 it failed)
+    DELETE /jobs/{id}         forget an ended job and its documents (the server also keeps
+                              only the last 10 000 ended jobs)
+    GET    /ready             200 while the node takes jobs, else 503 (starting, draining)
     GET    /info              what the node runs: workflow, models, policies, budget
     GET    /metrics           Prometheus metrics (server/metrics.py)
 
@@ -28,11 +31,12 @@ from starlette.routing import Route
 
 from schedocr.core.units import NS_PER_S, Clock
 from schedocr.server.intake import Intake, RejectedError, Upload
-from schedocr.server.jobs import JobStore, State
+from schedocr.server.jobs import JobStore, ShuttingDownError, State
 
 FILE_FIELD = "file"
 # Large documents: a few hundred page images.
 MAX_FILES = 1000
+MAX_UPLOAD_BYTES = 1 << 30
 
 
 def make_app(
@@ -44,25 +48,36 @@ def make_app(
     metrics: Callable[[], tuple[bytes, str]] | None = None,
 ) -> Starlette:
     async def submit(request: Request) -> Response:
-        arrival_ns = clock()
-        form = await request.form(max_files=MAX_FILES)
+        arrival_ns = clock()  # before anything is read
+        job_id = request.query_params.get("id")
+        try:
+            if not ready():
+                raise RejectedError(503, "not taking jobs")
+            if _length(request) > MAX_UPLOAD_BYTES:
+                raise RejectedError(413, f"a job is at most {MAX_UPLOAD_BYTES} bytes")
+            intake.check_id(job_id)
+        except RejectedError as e:
+            return _error(e.status, str(e))
+        form = await request.form(max_files=MAX_FILES)  # file parts spill to disk
         try:
             uploads = []
             for part in form.getlist(FILE_FIELD):
                 if not isinstance(part, UploadFile):
                     return _error(400, f"{FILE_FIELD} parts must be files")
-                uploads.append(Upload(part.filename or "", await part.read()))
-            if not ready():
-                return _error(503, "not serving")
-            job = await run_in_threadpool(
-                intake.accept, uploads, request.query_params.get("id"), arrival_ns
-            )
+                uploads.append(Upload(part.filename or "", part.file))
+            job = await run_in_threadpool(intake.accept, uploads, job_id, arrival_ns)
         except RejectedError as e:
             return _error(e.status, str(e))
+        except ShuttingDownError as e:
+            return _error(503, str(e))
         finally:
             await form.close()
         return JSONResponse(
-            {"job": job.job_id, "pages": len(job.pages), "deadline_s": job.deadline_ns / NS_PER_S},
+            {
+                "job": job.job_id,
+                "pages": len(job.pages),
+                "deadline_in_s": (job.deadline_ns - job.arrival_ns) / NS_PER_S,
+            },
             status_code=202,
         )
 
@@ -70,24 +85,23 @@ def make_app(
         return JSONResponse(store.counts())
 
     async def status(request: Request) -> Response:
-        record = store.get(request.path_params["job"])
-        if record is None:
-            return _error(404, "no such job")
-        return JSONResponse(record.status())
+        body = store.status(request.path_params["job"], clock())
+        return _error(404, "no such job") if body is None else JSONResponse(body)
 
     async def result(request: Request) -> Response:
-        record = store.get(request.path_params["job"])
-        if record is None:
+        found = store.result(request.path_params["job"], clock())
+        if found is None:
             return _error(404, "no such job")
-        if record.state is not State.DONE:
-            return JSONResponse(record.status(), status_code=409)
-        return JSONResponse(record.result())
+        state, body = found
+        # not done yet: 409, try later; failed: 410, there will be no result
+        code = {State.DONE: 200, State.FAILED: 410}.get(state, 409)
+        return JSONResponse(body, status_code=code)
 
     async def forget(request: Request) -> Response:
-        job = request.path_params["job"]
-        if store.get(job) is None:
+        forgotten = store.forget(request.path_params["job"])
+        if forgotten is None:
             return _error(404, "no such job")
-        if not store.forget(job):
+        if not forgotten:
             return _error(409, "the job has not ended")
         return Response(status_code=204)
 
@@ -120,3 +134,10 @@ def make_app(
 
 def _error(status: int, message: str) -> JSONResponse:
     return JSONResponse({"error": message}, status_code=status)
+
+
+def _length(request: Request) -> int:
+    try:
+        return int(request.headers.get("content-length") or 0)
+    except ValueError:
+        raise RejectedError(400, "bad content-length") from None

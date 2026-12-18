@@ -377,6 +377,21 @@ _FULL = {
     "oom": "recover",
     "placement": "shared",
 }
+
+
+def resolve_switches(preset: str, overrides: Sequence[str] = ()) -> dict[str, str]:
+    """A preset's switches with ``switch=value`` overrides; ValueError if either is unknown."""
+    if preset not in BASELINES:
+        raise ValueError(f"unknown policy {preset} (known: {', '.join(BASELINES)})")
+    switches = dict(BASELINES[preset])
+    for item in overrides:
+        switch, _, value = item.partition("=")
+        if switch not in SWITCHES or not value:
+            raise ValueError(f"{item}: expected one of {', '.join(SWITCHES)}=value")
+        switches[switch] = value
+    return switches
+
+
 BASELINES: dict[str, dict[str, str]] = {
     "B0": {**_SIMPLE, "residency": "all"},
     "B1": _SIMPLE,

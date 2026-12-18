@@ -386,3 +386,18 @@ def test_a_job_failed_while_its_batch_runs_drops_the_results() -> None:
     done = {e.fields["job"] for e in events if e.ev is Ev.JOB_DONE}
     failed = {e.fields["job"] for e in events if e.ev is Ev.JOB_FAILED}
     assert failed == {failing} and done == {"a", "b"} - {failing}
+
+
+def test_a_command_the_node_did_not_send_frees_its_worker() -> None:
+    p = planner()
+    with pytest.raises(ValueError):
+        p.command_dropped(WorkerId("w0"))  # it runs nothing yet
+    p.submit(job("j1"), 0)
+    p.submit(job("j2"), 0)
+    while not isinstance(cmd := p.step(0)[0], Run):
+        p.on_result(execute(cmd), 0)
+    for job_id in {t.job_id for t in cmd.tasks}:  # every job in it fails: nothing to send
+        p.fail_job(job_id, "cannot read the page", 1)
+    p.command_dropped(cmd.worker)
+    p.submit(job("j3"), 2)
+    assert p.step(2), "the worker takes the next work"
