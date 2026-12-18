@@ -4,8 +4,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
+import pytest
+
+from schedocr.core.units import GIB
 from schedocr_bench.client import MAX_ARRIVAL_LAG_MS, Played, Sent, report
+from schedocr_bench.memory_check import MemoryCheck
 from schedocr_bench.tracking import params_of
 from schedocr_bench.verdict import problems, write_verdict
 
@@ -15,6 +20,7 @@ MS = 1_000_000
 def ended_run(tmp_path: Path) -> Path:
     (tmp_path / "events.jsonl").write_text('{"ev": "run_end", "ts_ns": 1, "run_id": "r"}\n')
     (tmp_path / "config.json").write_text('{"watch_memory": false}')
+    (tmp_path / "client.json").write_text('{"ok": true}')
     return tmp_path
 
 
@@ -26,9 +32,14 @@ def test_a_problem_known_only_during_the_run_stays_with_it(tmp_path: Path) -> No
     assert json.loads((run / "verdict.json").read_text())["ok"] is False
 
 
-def test_a_run_that_did_not_end_is_not_reported(tmp_path: Path) -> None:
-    (tmp_path / "config.json").write_text('{"watch_memory": false}')
-    assert problems(tmp_path) == ["the run did not end"]
+def test_a_run_that_did_not_end_or_was_cut_short_is_not_reported(tmp_path: Path) -> None:
+    run = ended_run(tmp_path)
+    (run / "events.jsonl").unlink()
+    assert problems(run) == ["the run did not end"]
+    (run / "events.jsonl").write_text('{"ev": "run_end", "ts_ns": 1, "run_id": "r"}\n{"ev": "ba')
+    assert problems(run) == ["the event log is cut short"]  # the cut line is left out
+    (run / "client.json").unlink()
+    assert "no client report" in problems(run)
 
 
 def test_the_load_offered_is_judged_by_when_the_server_stamped_each_job() -> None:
@@ -45,3 +56,27 @@ def test_the_load_offered_is_judged_by_when_the_server_stamped_each_job() -> Non
 def test_a_run_s_configuration_becomes_flat_parameters() -> None:
     config = {"workers": 2, "switches": {"order": "edf"}, "argv": ["x"], "trace": {"seed": 1}}
     assert params_of(config) == {"workers": "2", "switches.order": "edf", "trace.seed": "1"}
+
+
+def test_a_run_that_breaks_off_still_gets_a_verdict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from schedocr_bench import replay as replay_module
+
+    def broken(*_: object) -> list[str]:
+        raise RuntimeError("the server was not ready")
+
+    monkeypatch.setattr(replay_module, "_serve_and_play", broken)
+    monkeypatch.setattr(replay_module, "_start_run", lambda trace, cfg: cfg.out.mkdir())
+    cfg = SimpleNamespace(out=tmp_path / "run", watch_memory=False)
+    found = replay_module.replay(None, cfg)  # type: ignore[arg-type]
+    assert found[0].startswith("CRASHED: RuntimeError('the server was not ready')")
+    assert json.loads((tmp_path / "run" / "verdict.json").read_text())["ok"] is False
+
+
+def test_a_memory_check_without_its_samples_fails() -> None:
+    check = MemoryCheck(1, 4 * GIB, 0, GIB, 16 * GIB, {}, samples=10, watched_s=100.0)
+    assert check.within_budget and not check.sampled and not check.ok
+    stopped = MemoryCheck(1, 4 * GIB, 0, GIB, 16 * GIB, {}, 5000, 100.0, "NVMLError()")
+    assert not stopped.ok
+    assert MemoryCheck(1, 4 * GIB, 0, GIB, 16 * GIB, {}, 5000, 100.0).ok

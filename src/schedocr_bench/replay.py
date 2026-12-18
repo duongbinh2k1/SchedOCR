@@ -43,7 +43,8 @@ PROFILE_COPY = "profile.yaml"
 EVENTS = "events.jsonl"
 SERVER_LOG = "server.log"
 READY_TIMEOUT_S = 900  # workers load and warm up a model each
-STOP_TIMEOUT_S = 120
+STOP_TIMEOUT_S = 300  # the workers stop one by one (up to a minute each)
+CRASHED = "CRASHED"  # a run that broke off: a verdict problem starting with it
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,39 +63,55 @@ class RunConfig:
 def replay(trace: Trace, cfg: RunConfig) -> list[str]:
     """One run: a fresh ``schedocr serve`` with ``cfg.node``, sent ``trace`` over HTTP by an
     open-loop client; results into ``cfg.out``. Returns why the run is not reported (empty
-    if it is)."""
+    if it is). Every run that started gets a verdict; one that broke off has a problem
+    starting with ``CRASHED`` (the scripts run it again)."""
     _start_run(trace, cfg)
-    more = []
-    with ExitStack() as stack:
-        # device memory is watched from before the server starts its workers, so the
-        # baseline is the GPU without them (04-experiments §4.1)
-        watch = _watch(stack, cfg)
-        port = _free_port()
-        server = stack.enter_context(_server(cfg, port))
-        base_url = f"http://127.0.0.1:{port}"
-        _wait_ready(server, base_url, cfg.out / SERVER_LOG)
-        info = httpx.get(f"{base_url}/info", timeout=10).json()
-        _record(cfg.out, {"server": info})  # what the server says it runs
-        try:
-            played = asyncio.run(
-                client.play(trace, cfg.pages_root, base_url, lambda: server.poll() is None)
-            )
-        except client.ServerGoneError:
-            more.append(f"the server exited with {server.wait()} during the run ({SERVER_LOG})")
-        else:
-            server.terminate()  # the server finishes its jobs (none left) and exits
-            code = server.wait(STOP_TIMEOUT_S)
-            if code != 0:
-                more.append(f"the server exited with {code} ({SERVER_LOG})")
-            # each job's arrival as the server stamped it, on the same host clock (the
-            # event log is complete once the server has exited)
-            arrivals = {
-                e["job"]: info["clock_origin_ns"] + e["arrival_ns"]
-                for e in read_events(cfg.out / EVENTS, Ev.JOB_ARRIVED)
-            }
-            client.write(played, arrivals, cfg.out)
-    _check_memory(watch, cfg)
+    more: list[str] = []
+    watch: DeviceWatch | None = None
+    try:
+        with ExitStack() as stack:
+            # device memory is watched from before the server starts its workers, so the
+            # baseline is the GPU without them (04-experiments §4.1)
+            watch = _watch(stack, cfg)
+            more += _serve_and_play(stack, trace, cfg)
+        _check_memory(watch, cfg)
+    except Exception as e:
+        log.exception("%s: the run broke off", cfg.out)
+        more.append(f"{CRASHED}: {e!r}")
     return write_verdict(cfg.out, more)
+
+
+def _serve_and_play(stack: ExitStack, trace: Trace, cfg: RunConfig) -> list[str]:
+    port = _free_port()
+    server = stack.enter_context(_server(cfg, port))
+    base_url = f"http://127.0.0.1:{port}"
+    _wait_ready(server, base_url, cfg.out / SERVER_LOG)
+    info = httpx.get(f"{base_url}/info", timeout=10).json()
+    _record(cfg.out, {"server": info})  # what the server says it runs
+    try:
+        played = asyncio.run(
+            client.play(trace, cfg.pages_root, base_url, lambda: server.poll() is None)
+        )
+    except client.ServerGoneError:
+        return [f"the server exited with {server.wait()} during the run ({SERVER_LOG})"]
+    more = []
+    server.terminate()  # the server finishes its jobs (none left) and exits
+    try:
+        code = server.wait(STOP_TIMEOUT_S)
+        if code != 0:
+            more.append(f"the server exited with {code} ({SERVER_LOG})")
+    except subprocess.TimeoutExpired:
+        server.kill()
+        server.wait()
+        more.append(f"the server did not stop within {STOP_TIMEOUT_S:.0f} s ({SERVER_LOG})")
+    # each job's arrival as the server stamped it, on the same host clock (the event log
+    # is complete once the server has exited)
+    arrivals = {
+        e["job"]: info["clock_origin_ns"] + e["arrival_ns"]
+        for e in read_events(cfg.out / EVENTS, Ev.JOB_ARRIVED)
+    }
+    client.write(played, arrivals, cfg.out)
+    return more
 
 
 def _start_run(trace: Trace, cfg: RunConfig) -> None:
@@ -230,9 +247,7 @@ def prepare_out(out: Path, overwrite: bool) -> None:
         raise FileExistsError(f"{out} already holds a run; choose another directory or overwrite")
     for path in existing:
         path.unlink()
-    if (out / "pages").is_dir():
-        for md in (out / "pages").glob("*.md"):
-            md.unlink()
+    shutil.rmtree(out / "pages", ignore_errors=True)
     out.mkdir(parents=True, exist_ok=True)
 
 

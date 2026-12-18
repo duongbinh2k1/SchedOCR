@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from schedocr.core.events import Ev
-from schedocr.eventlog import read_events
+from schedocr.eventlog import read_events, truncated
 from schedocr_bench.client import CLIENT_FILE
 from schedocr_bench.memory_check import MEMORY_FILE
 
@@ -24,6 +24,8 @@ def problems(run: Path) -> list[str]:
     events = run / "events.jsonl"
     if not events.exists() or not any(True for _ in read_events(events, Ev.RUN_END)):
         found.append("the run did not end")
+    elif truncated(events):
+        found.append("the event log is cut short")
     config = _json(run / "config.json") or {}
     watched = config.get("watch_memory", config.get("runtime") != "fake")
     memory = _json(run / MEMORY_FILE)
@@ -32,11 +34,13 @@ def problems(run: Path) -> list[str]:
     elif memory is not None and not memory["ok"]:
         found.append("failed the memory check (memory.json)")
     client = _json(run / CLIENT_FILE)
-    if client is not None and not client["ok"]:
+    if client is None:
+        found.append("no client report")
+    elif not client["ok"]:
         found.append(
             f"the client did not offer the trace's load: {client['accepted']} of "
             f"{client['jobs']} jobs accepted, arrival lag p99 "
-            f"{client.get('arrival_lag_p99_ms', client.get('send_lag_p99_ms', 0)):.0f} ms"
+            f"{client['arrival_lag_p99_ms']:.0f} ms"
         )
     return found
 

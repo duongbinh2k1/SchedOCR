@@ -8,7 +8,7 @@ from dataclasses import asdict
 from pathlib import Path
 from types import TracebackType
 
-from schedocr.core.events import Event
+from schedocr.core.events import Ev, Event
 from schedocr.core.ids import PageId
 from schedocr.node.render import PageRef
 from schedocr.workflow.base import PageDocument, PageOutputs
@@ -22,21 +22,30 @@ def markdown_name(ref: PageRef) -> str:
 
 class DocumentWriter:
     """``out/pages/<job>/<source>.md`` and ``out/documents.jsonl`` (every page, with its
-    blocks). Pages are named after their source file, within their job."""
+    blocks). Pages are named after their source file, within their job; a second page of a
+    job with the same name gets ``~<page index>`` added."""
 
     def __init__(self, out: Path, refs: Mapping[PageId, PageRef]) -> None:
         self._pages = out / "pages"
         self._refs = refs
         self._pages.mkdir(parents=True, exist_ok=True)
         self._index = (out / "documents.jsonl").open("w", encoding="utf-8")
+        self._names: dict[str, set[str]] = {}  # names taken, per job still running
 
     def on_event(self, event: Event) -> None:
-        pass
+        if event.ev in (Ev.JOB_DONE, Ev.JOB_FAILED):
+            self._names.pop(str(event.fields["job"]), None)
 
     def on_page(self, page: PageOutputs, doc: PageDocument) -> None:
         ref = self._refs[page.page.page_id]
-        name = f"{page.page.job_id}/{markdown_name(ref)}"
-        (self._pages / page.page.job_id).mkdir(exist_ok=True)
+        job = page.page.job_id
+        file = markdown_name(ref)
+        taken = self._names.setdefault(job, set())
+        if file in taken:
+            file = f"{Path(file).stem}~{page.page.index}.md"
+        taken.add(file)
+        name = f"{job}/{file}"
+        (self._pages / job).mkdir(exist_ok=True)
         (self._pages / name).write_text(doc.markdown, encoding="utf-8")
         record = {
             "page": page.page.page_id,

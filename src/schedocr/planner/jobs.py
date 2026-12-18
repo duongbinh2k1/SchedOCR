@@ -173,7 +173,6 @@ class JobBook:
                     r.kind,
                     page_id,
                     job.job_id,
-                    job.deadline_ns,
                     x1 - x0,
                     y1 - y0,
                     box=r.box,

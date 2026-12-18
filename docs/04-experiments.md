@@ -6,7 +6,7 @@
 - One run per configuration by default. A comparison whose gap is close to run-to-run noise is repeated (`REPEATS=n`) and reported as mean and min–max.
 - Every run goes through the product as a user would: the bench starts a fresh `schedocr serve` with the run's configuration, waits until it is ready (workers and assembly warmed up), and an open-loop client sends each trace job at its time over HTTP, whatever the server is doing. A job's arrival is stamped by the server when its request comes in, so upload time counts against its deadline.
 - `make check-budget` passes for every budget before an experiment uses it; each run checks after the fact that its workers stayed within their budgets (+64 MiB each; on WSL2 the device reading is device-wide, so the check is on the sum) and the whole GPU stayed below capacity − 512 MiB (`schedocr_bench/memory_check.py`, `memory.json`).
-- A run is reported only if it ended, passed its memory check, and its client offered the trace's load (every job accepted, and the server stamped each job within 50 ms of when the trace says at p99: the arrival lag, from the server's `job_arrived` events against the client's start on the same host clock, `client.json`). `verdict.json` records this; `schedocr-bench report` leaves the others out and names them with the reason.
+- A run is reported only if it ended, passed its memory check, and its client offered the trace's load (every job accepted, and the server stamped each job within 50 ms of when the trace says at p99: the arrival lag, from the server's `job_arrived` events against the client's start on the same host clock, `client.json`). The memory check also fails if the device sampler stopped or took fewer than a quarter of its samples (`memory.json`, `sampled`), and a run whose event log is cut short is not reported. `verdict.json` records this for every run that started, including one that broke off (`CRASHED`, run again by the scripts); `schedocr-bench report` leaves the others out and names them with the reason. A stored trace must be byte for byte what the generator makes now, or the script stops.
 - Every result directory holds: the event log, the resolved config with the git commit (dirty if any file differs or is new) and the command line, a copy of the profile used (`profile.yaml`), the client's log, the server's log, and `nvidia-smi` before and after. Runs can be logged to MLflow afterwards (`make mlflow-log`).
 - A negative result is a result: report it with the same care.
 
@@ -30,7 +30,7 @@
 
 - **Data:** OmniDocBench v1.6 (1651 pages, ten document sources), pinned dataset revision.
 - **Traces:** jobs of 1–46 pages drawn from the dataset (70 % short jobs of 1–2 pages, the rest 20–46 pages), open-loop Poisson arrivals at a given offered load in pages per second, the arrival times scaled so that a trace offers exactly that load (all pages / last arrival; D-17); fixed seed per trace (`schedocr-bench trace`, `schedocr_bench/trace.py`).
-- **Mix:** every trace draws from all 1651 pages (mixed). A formula-heavy mix (≥ 3 displayed formulas per page: 222 pages) exists in `schedocr trace --mix formula` but no experiment uses it (D-16).
+- **Mix:** every trace draws from all 1651 pages (mixed). A formula-heavy mix (≥ 3 displayed formulas per page: 222 pages) exists in `schedocr-bench trace --mix formula` but no experiment uses it (D-16).
 - **Capacity:** pages/s of P at 4 GiB with every job queued at once (a burst trace), on the mixed mix (E0). Every load below is a multiple of it.
 
 ## 4.5. Metrics

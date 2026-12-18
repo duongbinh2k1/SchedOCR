@@ -119,7 +119,7 @@ class JobStore:
     def __init__(self, keep_ended: int = 10_000) -> None:
         self._lock = threading.Lock()
         self._jobs: dict[str, JobRecord] = {}
-        self._ended: deque[str] = deque()
+        self._ended: deque[tuple[str, JobRecord]] = deque()
         self._keep_ended = keep_ended
 
     def add(self, job: Job) -> bool:
@@ -201,10 +201,10 @@ class JobStore:
                     record.reason = str(event.fields["reason"])
                     record.documents.clear()
             if record.ended:
-                self._ended.append(job_id)
+                self._ended.append((job_id, record))
                 while len(self._ended) > self._keep_ended:
-                    old = self._ended.popleft()
-                    if old in self._jobs and self._jobs[old].ended:
+                    old, old_record = self._ended.popleft()
+                    if self._jobs.get(old) is old_record:  # not forgotten and reused since
                         del self._jobs[old]
 
     def on_page(self, page: PageOutputs, doc: PageDocument) -> None:

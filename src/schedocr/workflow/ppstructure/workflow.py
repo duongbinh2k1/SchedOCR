@@ -48,7 +48,6 @@ class PPStructureV3:
                 TaskKind.LAYOUT,
                 page.page_id,
                 job.job_id,
-                job.deadline_ns,
                 page.width,
                 page.height,
             )

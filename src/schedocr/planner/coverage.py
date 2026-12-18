@@ -10,9 +10,8 @@ from collections.abc import Mapping
 
 from schedocr.core.ids import WorkerId
 from schedocr.core.kinds import TaskKind
+from schedocr.planner.placement import Assignment
 from schedocr.planner.state import WorkerState
-
-Placement = dict[WorkerId, frozenset[TaskKind]]
 
 
 class Coverage:
@@ -21,7 +20,7 @@ class Coverage:
         # kinds a live worker took over from a dead one: owner -> taker -> kinds
         self._covering: dict[WorkerId, dict[WorkerId, frozenset[TaskKind]]] = {}
 
-    def cover(self, workers: Mapping[WorkerId, WorkerState]) -> Placement:
+    def cover(self, workers: Mapping[WorkerId, WorkerState]) -> Assignment:
         """The live workers' kinds such that every kind runs on some live worker: a kind left
         only on dead workers goes to the live worker that runs the fewest kinds. Empty if
         nothing changes or no worker is alive."""
@@ -38,7 +37,7 @@ class Coverage:
                 given[taker] = given.get(taker, frozenset()) | {kind}
         return {w: k for w, k in new.items() if k != workers[w].kinds}
 
-    def restarted(self, worker: WorkerId, workers: Mapping[WorkerId, WorkerState]) -> Placement:
+    def restarted(self, worker: WorkerId, workers: Mapping[WorkerId, WorkerState]) -> Assignment:
         """``worker`` runs its former kinds again: what the others took from it goes back
         (a taker is never left with nothing)."""
         given = self._covering.pop(worker, {})

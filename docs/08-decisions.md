@@ -130,6 +130,12 @@ Each entry: context, decision, consequences. Newest last.
 - **Decision:** two packages in one repository: `schedocr` (core, planner, node, worker, profiling, an HTTP server and an offline `parse`) and `schedocr_bench` (dataset, traces, an open-loop HTTP client, a harness that starts one server per run, metrics, memory check, provenance, MLflow). The product never imports the bench. The server stamps arrival and deadline when a request is received. Prometheus and Grafana monitor the server; the event log stays the source of every reported number. E0–E3 are rerun through the server.
 - **Consequences:** results before this decision are archived; numbers in the thesis come from the deployed path.
 
+### D-23 · 2026-12-19 · When a run through the server counts
+
+- **Context:** the HTTP replay matched the in-process one on the E1 trace (P, 4 GiB: 9 of 20 jobs on time in both), but its client sent late: one long `asyncio.sleep` oversleeps by about 1 ms per second under WSL2 (100 ms before a job 15 minutes in), and the first request paid for opening a connection (about 40 ms). A review also found that a stored trace was reused even when the generator now makes another, that a run that broke off (server not ready, stop timeout) left no verdict, and that a stopped memory sampler passed the memory check.
+- **Decision:** the client sleeps in 50 ms steps and makes one request before its clock starts (send lag p99 about 1.5 ms, arrival lag p99 11 ms on the smoke trace). The lag that decides is the arrival lag, from the server's own stamps: p99 at most 50 ms. Every run that started gets a verdict; one that broke off is marked `CRASHED` and run again by the scripts. The memory check needs its sampler to have run (at least a quarter of the samples its duration allows). A stored trace must be what the generator makes now. The in-process replay is removed.
+- **Consequences:** the E0 traces made before D-17 are regenerated; E0–E3 are rerun with these rules.
+
 ## Open
 
 - Every job a running server takes is accepted (no admission control, D-21): overload shows as late jobs, not refusals.

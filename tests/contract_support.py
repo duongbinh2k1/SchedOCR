@@ -48,7 +48,7 @@ def sample_inputs(kind: TaskKind, n: int, scale: int = 1) -> list[TaskInput]:
     image = text_image("x = a + b", h, w, scale=1.5 * scale)
     return [
         TaskInput(
-            Task(TaskId(i), kind, PageId("p"), JobId("j"), 0, w, h),
+            Task(TaskId(i), kind, PageId("p"), JobId("j"), w, h),
             image,
         )
         for i in range(n)

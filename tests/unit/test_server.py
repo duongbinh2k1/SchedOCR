@@ -6,6 +6,7 @@ import io
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image as PILImage
 from starlette.testclient import TestClient
 
@@ -192,3 +193,35 @@ def test_a_port_in_use_fails_before_the_node_starts(tmp_path: Path) -> None:
         cfg = ServeConfig(NodeConfig(tmp_path / "none.yaml", tmp_path / "none.yaml", 1), port=port)
         with pytest.raises(OSError):
             serve(cfg)
+
+
+def test_sizes_are_capped_before_the_node_sees_a_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from schedocr.server import intake
+
+    s = Server(tmp_path)
+    assert s.post("n" * 300 + ".png", job="long").status_code == 400  # type: ignore[attr-defined]
+    monkeypatch.setattr(intake, "MAX_PAGE_PIXELS", 100)
+    assert s.post("a.png", job="big").status_code == 413  # type: ignore[attr-defined]
+    monkeypatch.setattr(intake, "MAX_PAGE_PIXELS", 10**9)
+    monkeypatch.setattr(intake, "MAX_PAGES", 1)
+    assert s.post("a.png", "b.png", job="many").status_code == 413  # type: ignore[attr-defined]
+    # a body of unknown size is refused before it is read
+    r = s.http.post("/jobs", content=iter([b"x"]), headers={"content-type": "multipart/form-data"})
+    assert r.status_code == 411
+    assert not list((tmp_path / "spool").iterdir()) and s.queue.poll(0) == []
+
+
+def test_a_forgotten_id_reused_is_not_evicted_by_its_old_entry() -> None:
+    store = JobStore(keep_ended=1)
+
+    def ended(job_id: str) -> None:
+        job = Job.arrive(JobId(job_id), (Page(PageId(f"{job_id}-p0"), JobId(job_id), 0, 1, 1),), 0)
+        store.add(job)
+        store.on_event(Event(Ev.JOB_DONE, 0, {"job": job_id, "latency_ns": 1, "on_time": True}))
+
+    ended("x")
+    assert store.forget("x")
+    ended("x")  # the old entry for x is still queued for eviction
+    assert store.taken("x")

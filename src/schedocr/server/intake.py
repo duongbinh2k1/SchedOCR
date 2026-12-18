@@ -26,6 +26,9 @@ from schedocr.workflow.base import PageDocument, PageOutputs
 # A letter or digit first: no ".", "..", or hidden names.
 JOB_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 SUFFIXES = frozenset({".pdf", *IMAGE_SUFFIXES})
+MAX_NAME_BYTES = 200
+MAX_PAGES = 1000  # per job
+MAX_PAGE_PIXELS = 64_000_000  # a page is rendered whole in memory (A4 at the PDF dpi: ~4 M)
 
 
 class RejectedError(ValueError):
@@ -143,6 +146,8 @@ class Intake:
             name = Path(upload.name).name  # no directories from the client
             if not name or Path(name).suffix.lower() not in SUFFIXES:
                 raise RejectedError(415, f"{name!r}: not a PDF or an image")
+            if len(name.encode()) > MAX_NAME_BYTES:
+                raise RejectedError(400, f"a file name is at most {MAX_NAME_BYTES} bytes")
             # a folder per file keeps the client's name (documents are named after it)
             path = folder / str(n) / name
             path.parent.mkdir(parents=True)
@@ -153,7 +158,13 @@ class Intake:
             except Exception as e:
                 raise RejectedError(400, f"{name}: unreadable ({e})") from e
             for info in infos:
+                if info.width * info.height > MAX_PAGE_PIXELS:
+                    raise RejectedError(
+                        413, f"{name}: a page of {info.width}x{info.height} px is too large"
+                    )
                 index = len(pages)
+                if index >= MAX_PAGES:
+                    raise RejectedError(413, f"a job is at most {MAX_PAGES} pages")
                 page = Page(PageId(f"{job_id}-p{index}"), job_id, index, info.width, info.height)
                 pages.append(page)
                 refs[page.page_id] = info.ref

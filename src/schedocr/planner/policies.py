@@ -216,7 +216,8 @@ def _limit(profile: ModelProfile, cap: int | None) -> int:
 
 @dataclass(frozen=True, slots=True)
 class FixedBatch:
-    """The profile's batch size in queue order, whatever the free memory (B0, B1)."""
+    """The profile's batch size in queue order, whatever the free memory (B0, B1); only an
+    input known not to fit this room alone (its OOM floor) is left out of a batch."""
 
     profiles: ProfileSet
 
@@ -226,7 +227,8 @@ class FixedBatch:
     def select(
         self, model: ModelKey, candidates: Sequence[Task], room: int, oom: OomHandling
     ) -> list[Task]:
-        return list(candidates[: self.window(model, oom.cap(model))])
+        head, *mates = candidates[: self.window(model, oom.cap(model))]
+        return [head, *(t for t in mates if oom.floor(t.task_id) < room)]
 
 
 WINDOW_BATCHES = 4  # memory-aware batching chooses mates among this many batches' worth
@@ -283,6 +285,8 @@ class MemoryAwareBatch:
 
 
 class Residency(Protocol):
+    evicts: bool  # False: every model stays loaded, so every weight must fit at once
+
     def preload(self, worker: WorkerState, models: Iterable[ModelKey]) -> list[ModelKey]:
         """Models to load before any work (B0 loads everything); ``models``: those of the
         kinds the worker runs."""
@@ -296,6 +300,8 @@ class Residency(Protocol):
 class AllResident:
     """Every model the worker may run is loaded up front and never evicted (B0)."""
 
+    evicts = False
+
     def preload(self, worker: WorkerState, models: Iterable[ModelKey]) -> list[ModelKey]:
         return sorted(m for m in models if m not in worker.resident)
 
@@ -305,6 +311,8 @@ class AllResident:
 
 class Lru:
     """Load on demand; evict the least recently used model (B1)."""
+
+    evicts = True
 
     def preload(self, worker: WorkerState, models: Iterable[ModelKey]) -> list[ModelKey]:
         return []
@@ -318,6 +326,8 @@ class Lookahead:
     """Load on demand; evict the model needed furthest in the future (§3.6): one with no
     known need first, then the one whose next task comes last in the ordering; ties go to
     the larger model."""
+
+    evicts = True
 
     def preload(self, worker: WorkerState, models: Iterable[ModelKey]) -> list[ModelKey]:
         return []

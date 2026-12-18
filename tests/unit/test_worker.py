@@ -30,7 +30,7 @@ def _worker(fits: int = 4) -> tuple[Worker, fakes.FakeRuntime]:
 
 
 def _formula(i: int, width: int) -> Task:
-    return Task(TaskId(i), TaskKind.FORMULA, PAGE, JobId("j"), 0, width, 20, box=(0, 0, width, 20))
+    return Task(TaskId(i), TaskKind.FORMULA, PAGE, JobId("j"), width, 20, box=(0, 0, width, 20))
 
 
 def test_a_loaded_model_runs_crops_of_its_page_and_reports_timing() -> None:
@@ -72,7 +72,7 @@ def test_commands_that_make_no_sense_are_refused() -> None:
         worker.handle(Load(W, F))
     with pytest.raises(ValueError, match="never sent"):
         worker.handle(
-            Run(W, F, (Task(TaskId(3), TaskKind.FORMULA, PageId("x"), JobId("j"), 0, 5, 5),))
+            Run(W, F, (Task(TaskId(3), TaskKind.FORMULA, PageId("x"), JobId("j"), 5, 5),))
         )
     with pytest.raises(ValueError, match="is for"):
         worker.handle(Load(WorkerId("w1"), F))
