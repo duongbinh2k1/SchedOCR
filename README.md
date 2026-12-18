@@ -10,7 +10,6 @@ SchedOCR places a planner between incoming documents and the GPU:
 - batch sizes are chosen from the VRAM actually free, using a calibrated cost model;
 - models are loaded and evicted within a fixed VRAM budget;
 - an out-of-memory error costs one retry with a smaller batch, not a crashed run;
-- with several worker processes on one GPU, the planner decides which worker runs which model, from the measured load;
-- (phase 2) a dispatcher routes jobs across several GPU nodes from each node's state.
+- several worker processes can share one GPU, each under its own VRAM budget.
 
-Status: built and tested; experiments under way (see [docs/05-plan.md](docs/05-plan.md)). Documentation: [docs/README.md](docs/README.md).
+Status: built, tested and measured (experiments E0–E4) (see [docs/05-plan.md](docs/05-plan.md)). Documentation: [docs/README.md](docs/README.md).

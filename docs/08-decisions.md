@@ -7,7 +7,7 @@ Each entry: context, decision, consequences. Newest last.
 - **Decision:** one planner whose baselines are switch combinations, no simulator (every number from real runs), no model tiers. Single-node core (C1, C2), several workers on one GPU (C3; automatic placement dropped, D-19), admission control with load sweep (C4), evaluation against own baselines (C7); phase 2 state-aware dispatcher across rented GPUs (C5); model-agnostic design (C6, D-09). Output-length batching and an industrial baseline were in this scope until D-15.
 - **Consequences:** see `01-scope.md`; anything else needs a new entry first.
 
-### D-02 · 2026-12-15 · Centralized node, dispatcher above for several GPUs
+### D-02 · 2026-12-15 · Centralized node, dispatcher above for several GPUs (dispatcher removed, D-20)
 
 - **Context:** one GPU at hand; a replicated planner on the same machine gives no fault tolerance (the machine is the failure unit). VRAM is local to a machine, so VRAM decisions must stay on the node.
 - **Decision:** one planner per node, owning every decision for its GPU. Several GPUs are served by a dispatcher that routes whole jobs by node state. No consensus or replicated dispatcher; failure handling only as a node-failure demo.
@@ -112,6 +112,12 @@ Each entry: context, decision, consequences. Newest last.
 - **Decision:** remove automatic placement (its code, the load statistics only it used, its tests, the E3 `auto` cells). Placement is decided at start: `shared` or `fixed`. P uses `shared`, which changes nothing for one worker. H2 and RQ2 are restated as one worker against several on the same total VRAM.
 - **Consequences:** the auto runs are deleted; E3 keeps 1×8 shared, 2×4 shared, 2×4 fixed and 3×4 fixed. Runs made before this decision record `placement=auto` for P; with one worker it never acted.
 
+### D-20 · 2026-12-18 · One GPU only: the multi-node dispatcher removed
+
+- **Context:** E5 ran the dispatcher on nodes emulated on one GPU: round-robin, least-loaded and state-aware routing gave 0.80–0.85 on time alike, and a node killed mid-run lost no job. Real nodes need rented GPUs, and the thesis question is scheduling and VRAM on one GPU.
+- **Decision:** remove phase 2: the dispatcher, the node link and its protocol, the node report, the `node` and `dispatch` commands, E5, RQ4, H4 and C5 (C6 and C7 become C5 and C6). D-01 and D-02 are superseded on that point. The E5 results are archived outside the repository.
+- **Consequences:** the system and the thesis cover one GPU with one or several workers; several GPUs are future work.
+
 ## Open
 
-- Job intake: in-process replay for single-node experiments; HTTP added with the dispatcher in phase 2.
+- Job intake: in-process trace replay only.

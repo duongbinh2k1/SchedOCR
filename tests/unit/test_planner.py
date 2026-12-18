@@ -359,22 +359,6 @@ def test_admission_rejects_jobs_that_cannot_make_it_under_overload() -> None:
     assert done == set(admitted) - {"first"}
 
 
-def test_the_node_report_shows_jobs_cold_start_and_speed() -> None:
-    p = planner("P")
-    p.submit(job("a", pages=2, size=10), 0)
-    before = p.report("n1", 0)
-    assert before.node == "n1" and before.page_gpu_ns is None and before.cold_ns > 0
-    assert [(j.job, j.pages_left) for j in before.jobs] == [("a", 2)]
-    drive(p)
-    after = p.report("n1", 1)
-    assert after.jobs == () and after.page_gpu_ns is not None
-    workers = p.describe()["workers"]
-    assert isinstance(workers, dict)
-    layout_resident = any(m.startswith("layout/") for w in workers.values() for m in w["resident"])
-    assert (after.cold_ns == 0) == layout_resident
-    assert [w.alive for w in after.workers] == [True]
-
-
 AUTOREGRESSIVE = (TaskKind.FORMULA, TaskKind.TABLE)
 DECODER_PROFILES = ProfileSet(
     "test", 50, [profile(k, "m", max_batch=4, autoregressive=k in AUTOREGRESSIVE) for k in TaskKind]

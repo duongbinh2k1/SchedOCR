@@ -8,19 +8,16 @@ not one reading after each batch. After the run:
   worker's allocator high-water mark is recorded beside it;
 - the whole GPU stayed below capacity - headroom.
 
-A run that fails is kept on disk but marked, and ``report`` leaves it out. A dispatcher run
-has no check of its own but one per node; nodes on the same device (emulated on one
-machine) each see the others' memory too, so they are checked together, on their sum.
+A run that fails is kept on disk but marked, and ``report`` leaves it out.
 """
 
 from __future__ import annotations
 
 import json
 import shutil
-import socket
 import subprocess
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from types import TracebackType
@@ -41,7 +38,6 @@ class MemoryCheck:
     device_total_bytes: int
     reserved_peak_bytes: Mapping[str, int]  # per worker, from its allocator
     samples: int
-    device: str = ""  # host and GPU index: checks on the same device are combined
 
     @property
     def within_budget(self) -> bool:
@@ -75,10 +71,8 @@ class DeviceWatch:
         read_used: Callable[[], int],
         total_bytes: int,
         every_s: float = SAMPLE_EVERY_S,
-        device: str = "",
     ) -> None:
         self._out = out
-        self.device = device
         self._read = read_used
         self.total_bytes = total_bytes
         self._every_s = every_s
@@ -120,7 +114,6 @@ class DeviceWatch:
             self.total_bytes,
             dict(reserved_peak_bytes),
             self.samples,
-            self.device,
         )
         (self._out / MEMORY_FILE).write_text(
             json.dumps(result.as_dict(), indent=2), encoding="utf-8"
@@ -132,58 +125,15 @@ def nvml_watch(out: Path, device_index: int = 0) -> DeviceWatch:
     from schedocr.runtime.checks import gpu_state
     from schedocr.runtime.device import nvml_used
 
-    device = f"{socket.gethostname()}/{device_index}"
-    return DeviceWatch(
-        out, nvml_used(device_index), gpu_state(device_index).total_bytes, device=device
-    )
+    return DeviceWatch(out, nvml_used(device_index), gpu_state(device_index).total_bytes)
 
 
 def memory_ok(run: Path) -> bool | None:
-    """The run's memory check, or that of its nodes taken together per device for a
-    dispatcher run; None where there is none (a run without a GPU)."""
+    """The run's memory check; None where it has none (a run without a GPU)."""
     path = run / MEMORY_FILE
-    if path.exists():
-        return bool(json.loads(path.read_text(encoding="utf-8"))["ok"])
-    nodes = [_read_check(p) for p in sorted(run.glob(f"*/{MEMORY_FILE}"))]
-    if not nodes:
+    if not path.exists():
         return None
-    by_device: dict[str, list[MemoryCheck]] = {}
-    for check in nodes:
-        by_device.setdefault(check.device, []).append(check)
-    return all(combined(checks).ok for checks in by_device.values())
-
-
-def combined(checks: Sequence[MemoryCheck]) -> MemoryCheck:
-    """Checks taken on one device by processes running side by side, as one check: the
-    lowest baseline, the highest peak, every worker's budget. A node killed mid-run left
-    no check, so its budget is not counted: stricter, never looser."""
-    budgets = {c.budget_bytes for c in checks}
-    if len(budgets) != 1:
-        raise ValueError(f"nodes with different budgets on one device: {sorted(budgets)}")
-    return MemoryCheck(
-        workers=sum(c.workers for c in checks),
-        budget_bytes=budgets.pop(),
-        baseline_bytes=min(c.baseline_bytes for c in checks),
-        device_peak_bytes=max(c.device_peak_bytes for c in checks),
-        device_total_bytes=checks[0].device_total_bytes,
-        reserved_peak_bytes={k: v for c in checks for k, v in c.reserved_peak_bytes.items()},
-        samples=sum(c.samples for c in checks),
-        device=checks[0].device,
-    )
-
-
-def _read_check(path: Path) -> MemoryCheck:
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    return MemoryCheck(
-        raw["workers"],
-        raw["budget_bytes"],
-        raw["baseline_bytes"],
-        raw["device_peak_bytes"],
-        raw["device_total_bytes"],
-        raw["reserved_peak_bytes"],
-        raw["samples"],
-        raw.get("device", ""),
-    )
+    return bool(json.loads(path.read_text(encoding="utf-8"))["ok"])
 
 
 def _smi(path: Path) -> None:

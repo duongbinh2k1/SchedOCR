@@ -25,7 +25,7 @@ from schedocr.core.jobs import Job, Page
 from schedocr.core.profile import ProfileSet
 from schedocr.eventlog import EventLog, read_events
 from schedocr.node.assembly import ProcessAssembly
-from schedocr.node.intake import Arrival, Intake, TraceIntake
+from schedocr.node.intake import Arrival, TraceIntake
 from schedocr.node.loop import Node
 from schedocr.node.output import DocumentWriter
 from schedocr.node.pool import ProcessPool
@@ -69,7 +69,7 @@ def replay(trace: Trace, cfg: RunConfig) -> None:
 
 def run_node(
     cfg: RunConfig,
-    intake: Intake,
+    intake: TraceIntake,
     refs: dict[PageId, PageRef],
     meta: dict[str, Any],
     name: str = "node",

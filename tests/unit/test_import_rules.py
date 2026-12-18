@@ -1,4 +1,4 @@
-"""The pure packages must not import a runtime, ZeroMQ, the clock or I/O (docs/02 §2.8)."""
+"""The pure packages must not import a runtime, ZeroMQ, the clock or I/O (docs/02 §2.7)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "schedocr"
-PURE = ["core", "planner", "workflow", "dispatch"]
+PURE = ["core", "planner", "workflow"]
 FORBIDDEN = {"paddle", "paddlex", "paddleocr", "zmq", "time", "os", "io", "socket", "subprocess"}
 # A workflow's assembly module runs in the assembly processes, never in the planner: it may
 # use the pure-Python part of PaddleX (still not Paddle itself).
@@ -19,7 +19,6 @@ ALLOWED_INTERNAL = {
     "core": {"core"},
     "planner": {"core", "planner", "workflow"},
     "workflow": {"core", "workflow"},
-    "dispatch": {"core", "dispatch"},
 }
 
 

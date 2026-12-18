@@ -33,20 +33,20 @@
                           └──────────── one GPU ───────────┘
 ```
 
-The node is **centralized**: one planner owns every decision for one GPU. That is the main system (RQ1–RQ3). Several GPUs are handled in phase 2 by a dispatcher above unchanged nodes (§2.6).
+The node is **centralized**: one planner owns every decision for one GPU (RQ1–RQ3). Several GPUs are out of scope (D-20).
 
 ## 2.2. Components
 
 | Component | Process | Responsibility |
 |---|---|---|
-| Intake | node | Accepts jobs (in-process for trace replay; HTTP in phase 2), stamps arrival time and deadline, applies admission control (planner decision) |
+| Intake | node | Accepts jobs (in-process for trace replay), stamps arrival time and deadline, applies admission control (planner decision) |
 | Render pool | CPU threads | Page sizes from the document header at intake (PDF via PyMuPDF, images via Pillow); decoding started when a job is submitted, off the loop; an image is held only while its page is in flight |
 | Planner | node (library) | All scheduling decisions. No I/O, no clock, no Paddle: driven by events, returns commands |
 | Node loop | node | The only place with I/O: feeds events (arrivals, results, timer ticks) to the planner, sends its commands to workers through a `WorkerPool` (worker processes over ZeroMQ, or in-process workers for tests), hands finished pages to assembly, writes the event log |
 | Worker transport | node ↔ workers | ZeroMQ request/reply per worker; images are sent once per page and referenced by id afterwards |
 | GPU worker | one process per budget | Hosts one runtime and the model adapters; loads, evicts and runs models; one command at a time; reports run time, peak memory, output tokens and OOM per batch |
 | Assembly pool | CPU processes | Assembles a page whose tasks are done into Markdown and blocks (the workflow's assembler), off the GPU loop; may ask the planner for more tasks on the page |
-| Bench | separate CLI | Trace generation, replay, the post-run memory check, metric extraction from the event log, the trace-driven dispatcher run |
+| Bench | separate CLI | Trace generation, replay, the post-run memory check, metric extraction from the event log |
 
 ## 2.3. Page workflow
 
@@ -72,30 +72,11 @@ page ─┬─► layout ──► regions ─┬─► table crops ──► ta
 - **Worker crash** (e.g. an unrecoverable CUDA error): the node restarts the worker; its in-flight tasks are requeued once, then the job fails.
 - **Stall detection:** if nothing progresses for a fixed time while work is pending, the node dumps the planner state and stops the run with an error, instead of hanging.
 
-## 2.6. Phase 2: several GPUs
-
-```
-                 clients
-                    │ HTTP
-            ┌───────▼────────┐
-            │   Dispatcher   │  routes jobs; holds no VRAM state of its own
-            └──┬─────┬─────┬─┘
-     job / state│     │     │
-        ┌───────▼┐ ┌──▼─────┐ ┌▼───────┐
-        │ node 1 │ │ node 2 │ │ node 3 │   each = §2.1 unchanged
-        └────────┘ └────────┘ └────────┘
-```
-
-- **Node state report** (every ~1 s): live workers; admitted jobs with deadline and pages left; measured GPU time per page; load time of the first models if none is resident.
-- **Routing:** a job goes to the node expected to finish it earliest given that state: load time if cold, plus the pages due before it and its own pages at the node's measured page time, per live worker. It does not look at a job's content. Baselines: round-robin, least-loaded (pages left).
-- **Failure demo:** a node that misses heartbeats is marked dead; its unfinished jobs are re-routed (a page is idempotent: re-running it is safe). The dispatcher is a single instance; a restarted dispatcher (`schedocr dispatch --resume`) rebuilds state from its own event log (jobs ended) and node reports (jobs held); nodes resend endings until acknowledged. No consensus or replicated dispatcher.
-- **Deployment:** rented GPU machines (Linux, not WSL2). Kubernetes only if it costs little: one pod per node, the GPU per pod from the device plugin; the per-worker budget still comes from the allocator limit, since Kubernetes cannot limit VRAM on a shared consumer GPU.
-
-## 2.7. Observability
+## 2.6. Observability
 
 Every decision and outcome is an event in a JSONL log (arrival, admission, batch start/done with timing and peak memory, load, evict, OOM, placement, page done, job done). All metrics in reports are computed from this log by the bench tools; nothing is measured by hand.
 
-## 2.8. Code layout
+## 2.7. Code layout
 
 ```
 src/schedocr/
@@ -110,10 +91,8 @@ src/schedocr/
   runtime/     Runtime protocol, runtime registry, Paddle runtime, budget check
   worker/      GPU worker process: command loop over a runtime and adapters
   node/        node loop, ZeroMQ transport, intake, render and assembly pools, stall detection
-  dispatch/    phase 2 dispatcher: node state, routing, re-routing        (pure)
-  cluster/     dispatcher ↔ node messages and the ZeroMQ link
   profiling/   profiling tool: sweeps → profile YAML
-  bench/       traces, replay, memory check, metrics from event logs, dispatcher run
+  bench/       traces, replay, memory check, metrics from event logs
   lifecycle.py child processes exit when their parent is gone
   eventlog.py  JSONL event log writer and reader (event names live in core)
   plugins.py   the built-in plugin modules, imported once by entry points

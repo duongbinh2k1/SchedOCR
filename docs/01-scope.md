@@ -27,7 +27,6 @@ Build a serving system that keeps per-job deadlines under load, within a fixed V
 - **RQ1 (single worker).** Within a fixed VRAM budget, how much do deadline ordering, memory-aware batching and budgeted model residency improve the on-time rate and throughput over page-by-page serving? How low can the budget go?
 - **RQ2 (several workers, one GPU).** With the same total VRAM, do several workers on one GPU, each under its own budget, finish more jobs on time than one, and should they share every model or split them?
 - **RQ3 (overload).** When arrivals exceed capacity, does deadline-aware admission keep goodput up where the baselines collapse?
-- **RQ4 (several GPUs, phase 2).** Does routing jobs by node state (resident models, free VRAM, queued deadlines) beat round-robin and least-loaded routing as nodes are added?
 
 ## 1.4. Contributions
 
@@ -37,15 +36,15 @@ Build a serving system that keeps per-job deadlines under load, within a fixed V
 | C2 | Per-input OOM recovery: halve the batch, learn a per-input memory floor, fail only jobs that cannot fit an empty worker | RQ1 |
 | C3 | Several workers sharing one GPU, each under its own VRAM budget, with every kind shared or a fixed split, and recovery from a dead worker | RQ2 |
 | C4 | Deadline-aware admission control and a load sweep up to overload | RQ3 |
-| C5 | (phase 2) State-aware dispatcher across GPU nodes, with a node-failure demo | RQ4 |
-| C6 | Model-agnostic design: task contracts, model adapters, runtimes and workflows as plugins with a contract test suite; a new model needs an adapter and a profile, no planner change | contract tests |
-| C7 | Evaluation on OmniDocBench v1.6 against own baselines, same models and GPU | E1–E5 |
+| C5 | Model-agnostic design: task contracts, model adapters, runtimes and workflows as plugins with a contract test suite; a new model needs an adapter and a profile, no planner change | contract tests |
+| C6 | Evaluation on OmniDocBench v1.6 against own baselines, same models and GPU | E1–E4 |
 
 ## 1.5. Out of scope
 
 - Simulators: every number comes from real runs.
 - Model tiers or quality-for-speed trade-offs: the model set is fixed (PP-StructureV3 defaults; text recognition in FP16, formula in FP32).
 - Training or fine-tuning models.
-- Generic high availability (leader election, consensus, durable queues beyond what the phase-2 demo needs).
+- Several GPUs or machines: one GPU only (a dispatcher across nodes was built and dropped, D-20).
+- Generic high availability (leader election, consensus, durable queues).
 - VLM-based parsers.
 - Output formats beyond Markdown and JSON.

@@ -1,6 +1,6 @@
 # 5. Plan
 
-Eight months from mid-December 2026. Months 1–4 deliver a complete thesis on their own; phase 2 adds to it and must not put it at risk.
+Eight months from mid-December 2026, one GPU (several GPUs dropped, D-20).
 
 ## 5.1. Roadmap
 
@@ -10,12 +10,8 @@ Eight months from mid-December 2026. Months 1–4 deliver a complete thesis on t
 | 2 | EDF, memory-aware batching, lookahead residency, OOM recovery, several workers with shared or fixed placement; trace replay and metrics | E1 and E3 run end to end; no failed jobs at 4 GiB |
 | 3 | Admission control; load sweep tooling | E4 runs end to end |
 | 4 | All single-node experiments; figures | All single-node results final; draft of the thesis chapters on the single node |
-| 5 | Dispatcher, node state reports, routing policies; several nodes emulated on one machine for development | Routing works end to end on emulated nodes |
-| 6 | Rented GPUs: E5 on real nodes; failure demo | Results on real nodes |
-| 7 | Writing; remaining fixes | Full thesis draft |
-| 8 | Buffer, review, defense preparation | |
-
-If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything in months 1–4 is cut.
+| 5–6 | Writing; remaining fixes | Full thesis draft |
+| 7–8 | Buffer, review, defense preparation | |
 
 ## 5.2. Checklist (month 1)
 
@@ -47,27 +43,21 @@ If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything
 - [x] Memory-aware batching: similar mates from a window, activation estimate within the free budget
 - [x] Lookahead residency (next use from queues and learned kind edges)
 - [x] OOM recovery: cap with ceiling, learned activation scale, input floors, one retry at full room
-- [x] Experiment scripts `e0.sh`–`e5.sh` on `lib.sh` (04-experiments §4.7)
+- [x] Experiment scripts `e0.sh`–`e4.sh` on `lib.sh` (04-experiments §4.7)
 - [x] E0
 - [x] E1 (rerun on an exact-load trace, D-17)
 - [x] Multi-worker placement: shared, fixed split (C3; automatic placement removed, D-19)
 - [x] Admission control: `late` and `horizon` variants (C4)
 - [x] E2 (three repeats, D-16), E3, E4
-- [x] Dispatcher core: node reports, routing rr/ll/state, node down and re-routing (C5)
-- [x] Dispatcher transport (ZeroMQ), node intake, emulated nodes, failure demo script
-- [x] E5: emulated-node runs on the GPU
 - [x] Failure handling per 02-architecture §2.5: dead workers restarted (at most 3 times), their kinds covered meanwhile; a crashed batch retried once, alone, then its job fails; stall detection; children exit with their node
 - [x] Measurement: device memory sampled through the run, allocator high-water mark per worker, post-run memory check (`memory.json`; `report` leaves failing runs out), assembly warm-up, commit and command line in `config.json`
-- [x] Dispatcher: node reports decide where a job is (no double assign), endings acknowledged, late re-routed jobs keep their deadline, `dispatch --resume`
 
 ## 5.4. Designed but not done
 
 Kept here so that none of it is mistaken for done.
 
-- HTTP intake for clients (02-architecture §2.2; the node serves a trace or a dispatcher only).
-- Deployment scripts for rented GPUs (emulated nodes on one GPU work).
+- HTTP intake for clients (the node serves a trace only).
 - A tool aggregating repeats (04-experiments §4.1); `report` shows runs one by one.
 - Quality of P's output: not scored (the scorer was removed, D-15). P runs the same models with the same pre- and post-processing as B0, which matched the reference on 100 pages (D-11).
 - No comparison with an industrial serving system (PaddleX serving, D-12, removed in D-15).
-- A swapped model (another formula model or a second runtime) showing the planner adapts with only an adapter and a profile (C6; D-15).
-- A dispatcher restart is tested on the dispatcher logic and the node link, not end to end with real processes.
+- A swapped model (another formula model or a second runtime) showing the planner adapts with only an adapter and a profile (C5; D-15).
