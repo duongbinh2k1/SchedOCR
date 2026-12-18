@@ -27,7 +27,7 @@ class PlacementView:
     kinds: frozenset[TaskKind]
     head_kinds: frozenset[TaskKind]  # every page runs these first
     autoregressive: frozenset[TaskKind]  # declared by their adapters
-    long_batch: frozenset[TaskKind]  # measured long, or not measured and autoregressive
+    long_batch: frozenset[TaskKind]  # autoregressive, or measured long
     measured: frozenset[TaskKind]
     has_work: frozenset[TaskKind]  # queued or running
     demand_ns: Mapping[TaskKind, float]  # expected GPU time of known and anticipated work
@@ -117,9 +117,16 @@ def _workers_for(
 ) -> list[WorkerId]:
     """Workers for ``kind`` (``shares``: its demand in fair shares): least loaded first,
     one per fair share. A long-batch kind never takes the last worker free of long batches
-    while there are head kinds, and goes first to workers that already have one."""
-    reserve = kind in view.long_batch and bool(view.head_kinds)
-    clean = {w for w in kinds_of if not kinds_of[w] & view.long_batch}
+    while there are head kinds, and goes first to workers that already have one; a head
+    kind likewise never takes the last worker free of head kinds while there are long-batch
+    kinds, so the two can always be kept apart."""
+    if kind in view.long_batch:
+        reserve, opposite = bool(view.head_kinds), view.long_batch
+    elif kind in view.head_kinds:
+        reserve, opposite = bool(view.long_batch & view.kinds), view.head_kinds
+    else:
+        reserve, opposite = False, frozenset()
+    clean = {w for w in kinds_of if not kinds_of[w] & opposite}
     allowed = [w for w in kinds_of if kind in view.fits[w]]
     free = [w for w in allowed if not _conflict(kind, frozenset(kinds_of[w]), view)]
     options = sorted(free or allowed, key=lambda w: (reserve and w in clean, load[w], w))

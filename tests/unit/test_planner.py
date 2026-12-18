@@ -29,6 +29,7 @@ from schedocr.workflow.base import PageOutputs, TaskRequest
 from schedocr.workflow.ppstructure.workflow import PPStructureV3
 
 W0, W1 = WorkerId("w0"), WorkerId("w1")
+S = 1_000_000_000
 USE = {k: ModelKey(k, "m") for k in TaskKind}
 PROFILES = ProfileSet("test", 50, [profile(k, "m", max_batch=4) for k in TaskKind])
 
@@ -479,3 +480,39 @@ def test_a_restarted_worker_takes_back_its_kinds() -> None:
     p.worker_restarted(WorkerId("w0"), 2)
     after = placed()
     assert after["w0"] == w0_kinds and not set(w0_kinds) & set(after["w1"])
+
+
+def test_an_autoregressive_kind_stays_long_batch_when_its_average_batch_is_short() -> None:
+    # formula batches alternate 0.3 s and 1.2 s, so their average crosses the long-batch
+    # threshold again and again; formula takes most of the GPU time. It stays long-batch,
+    # so it is kept away from the head kinds and placement does not flip with its average.
+    switches = {**BASELINES["P"], "placement": "auto"}
+    specs = [WorkerSpec(WorkerId(f"w{i}"), 1000) for i in range(2)]
+    profiles = DECODER_PROFILES
+    p = Planner(PPStructureV3(), profiles, USE, specs, make_policies(profiles, **switches))
+    for i in range(40):
+        p.submit(job(f"j{i}", pages=3, arrival_ns=i * 2 * S), i * 2 * S)
+    formula_batches = 0
+
+    def wall(cmd: Command) -> int:
+        nonlocal formula_batches
+        if isinstance(cmd, Run) and cmd.model.kind is TaskKind.FORMULA:
+            formula_batches += 1
+            return 1_200_000_000 if formula_batches % 3 == 0 else 300_000_000
+        return 10_000_000
+
+    now = 0
+    while not p.idle:
+        now += 100_000_000
+        for cmd in p.step(now):
+            p.on_result(execute(cmd, wall=wall), now)
+        complete_ready(p, now)
+        assert now < 3600 * S
+    placements = [e.fields["workers"] for e in p.take_events() if e.ev is Ev.PLACEMENT][1:]
+    assert 1 <= len(placements) <= 3
+    for workers in placements:
+        assert isinstance(workers, dict)
+        for kinds in workers.values():
+            assert not (
+                TaskKind.FORMULA in kinds and {TaskKind.LAYOUT, TaskKind.TEXT_DET} & set(kinds)
+            )
