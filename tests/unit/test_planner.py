@@ -338,27 +338,6 @@ def test_edf_lets_a_short_job_pass_a_long_one() -> None:
     assert done == ["short", "long"]
 
 
-def test_automatic_placement_keeps_formulas_away_from_layout_and_detection() -> None:
-    p = planner("P", workers=2)
-    for i in range(4):
-        p.submit(job(f"j{i}", pages=3, arrival_ns=i, size=10), i)
-
-    def formula_is_slow(cmd: Command) -> int:
-        slow = isinstance(cmd, Run) and cmd.model.kind is TaskKind.FORMULA
-        return 2_000_000_000 if slow else 10
-
-    drive(p, wall=formula_is_slow)
-    events = p.take_events()
-    placements = [e.fields["workers"] for e in events if e.ev is Ev.PLACEMENT]
-    assert len(placements) >= 2  # shared at first, then placed
-    last = placements[-1]
-    formula = [w for w, kinds in last.items() if TaskKind.FORMULA in kinds]
-    assert formula and all(
-        TaskKind.LAYOUT not in last[w] and TaskKind.TEXT_DET not in last[w] for w in formula
-    )
-    assert sum(e.ev is Ev.JOB_DONE for e in events) == 4
-
-
 def test_admission_rejects_jobs_that_cannot_make_it_under_overload() -> None:
     p = planner("P+admission")
 
@@ -431,7 +410,7 @@ def run_with_a_death(placement: str, workers: int, victim: str) -> tuple[Planner
 
 
 @pytest.mark.parametrize(("placement", "workers", "victim"),
-                         [("fixed", 2, "w0"), ("auto", 2, "w0"), ("auto", 3, "w0")])  # fmt: skip
+                         [("fixed", 2, "w0"), ("shared", 2, "w0"), ("fixed", 3, "w0")])  # fmt: skip
 def test_a_dead_worker_s_kinds_move_to_a_live_one_and_every_job_finishes(
     placement: str, workers: int, victim: str
 ) -> None:
@@ -480,39 +459,3 @@ def test_a_restarted_worker_takes_back_its_kinds() -> None:
     p.worker_restarted(WorkerId("w0"), 2)
     after = placed()
     assert after["w0"] == w0_kinds and not set(w0_kinds) & set(after["w1"])
-
-
-def test_an_autoregressive_kind_stays_long_batch_when_its_average_batch_is_short() -> None:
-    # formula batches alternate 0.3 s and 1.2 s, so their average crosses the long-batch
-    # threshold again and again; formula takes most of the GPU time. It stays long-batch,
-    # so it is kept away from the head kinds and placement does not flip with its average.
-    switches = {**BASELINES["P"], "placement": "auto"}
-    specs = [WorkerSpec(WorkerId(f"w{i}"), 1000) for i in range(2)]
-    profiles = DECODER_PROFILES
-    p = Planner(PPStructureV3(), profiles, USE, specs, make_policies(profiles, **switches))
-    for i in range(40):
-        p.submit(job(f"j{i}", pages=3, arrival_ns=i * 2 * S), i * 2 * S)
-    formula_batches = 0
-
-    def wall(cmd: Command) -> int:
-        nonlocal formula_batches
-        if isinstance(cmd, Run) and cmd.model.kind is TaskKind.FORMULA:
-            formula_batches += 1
-            return 1_200_000_000 if formula_batches % 3 == 0 else 300_000_000
-        return 10_000_000
-
-    now = 0
-    while not p.idle:
-        now += 100_000_000
-        for cmd in p.step(now):
-            p.on_result(execute(cmd, wall=wall), now)
-        complete_ready(p, now)
-        assert now < 3600 * S
-    placements = [e.fields["workers"] for e in p.take_events() if e.ev is Ev.PLACEMENT][1:]
-    assert 1 <= len(placements) <= 3
-    for workers in placements:
-        assert isinstance(workers, dict)
-        for kinds in workers.values():
-            assert not (
-                TaskKind.FORMULA in kinds and {TaskKind.LAYOUT, TaskKind.TEXT_DET} & set(kinds)
-            )

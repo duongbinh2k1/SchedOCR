@@ -13,7 +13,7 @@
 | ID | Hypothesis | Rejected if |
 |---|---|---|
 | H1 | Under a fixed budget, the full single-worker planner (EDF + memory-aware batching + lookahead residency + OOM recovery) has a higher on-time rate than all-resident serving (B0) and fixed-batch LRU (B1), with zero failed jobs down to 4 GiB | Differences are within run-to-run noise, or it fails jobs that a baseline completes |
-| H2 | Automatic placement with N=2 workers matches or beats the best fixed split and the shared configuration on every workload mix, in on-time rate and throughput | A fixed configuration is better on some mix beyond noise |
+| H2 | With the same total VRAM, two 4 GiB workers sharing every kind beat one 8 GiB worker above one worker's capacity, in on-time rate and throughput | One worker is as good, within noise |
 | H3 | Under overload, deadline-aware admission keeps goodput near capacity while the baselines' goodput falls | Goodput gain disappears once rejected jobs are counted |
 | H4 (phase 2) | State-aware routing beats round-robin and least-loaded with 2 and 3 nodes, on mixed workloads | No difference beyond noise |
 
@@ -25,7 +25,7 @@
 | B1 | LRU residency on demand, FIFO, fixed batches |
 | P | Full planner, one worker (EDF, memory-aware, lookahead, OOM recovery) |
 | P + admission | P with admission control (C4) |
-| P×n shared / fixed / auto | n workers; every kind on all / the autoregressive kinds (formula, table) on one worker, the rest on the others / automatic placement |
+| P×n shared / fixed | n workers; every kind on all / the autoregressive kinds (formula, table) on one worker, the rest on the others |
 | Dispatch RR / LL / state | Phase 2 routing: round-robin / least-loaded / state-aware |
 
 ## 4.4. Workloads
@@ -54,7 +54,7 @@
 | E0 | Precondition | P | Budget check, smoke run, capacity; every load below is chosen from it |
 | E1 | RQ1 | B0, B1, P | Budget 12, 8, 6, 4, 3, 2.5 GiB (12 GiB is about the most a 16 GiB card leaves one worker), mixed trace at 0.8× capacity |
 | E2 | RQ1 | P | Ablation at 4 GiB: remove EDF / memory-aware batching / lookahead / OOM recovery one at a time; mixed trace at 0.8× capacity; three repeats |
-| E3 | RQ2 | P×1; P×n shared, fixed, auto | Mixed trace at 1.5× one worker's capacity, so one worker cannot keep up: 8 GiB as 1×8 and 2×4 (shared, fixed, auto); then 12 GiB as 3×4 (fixed, auto), where the fixed split leaves formula and table on one worker and auto may give them several |
+| E3 | RQ2 | P×1; P×n shared, fixed | Mixed trace at 1.5× one worker's capacity, so one worker cannot keep up: 8 GiB as 1×8 and 2×4 (shared, fixed); then 3×4 fixed |
 | E4 | RQ3 | B1, P, P + admission | Load sweep at 4 GiB: 0.5, 1, 2× capacity |
 | E5 | RQ4 | Dispatch RR, LL, state | 1, 2, 3 nodes and a node killed mid-run. On one GPU the nodes are emulated (separate processes over TCP, one 4 GiB worker each, sharing the GPU), so every node count gets the same load and only routing varies; scaling needs rented GPUs |
 

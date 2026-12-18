@@ -7,7 +7,7 @@ Eight months from mid-December 2026. Months 1–4 deliver a complete thesis on t
 | Month | Work | Gate (must hold to move on) |
 |---|---|---|
 | 1 | Skeleton: package layout, config, event log, worker process with budget enforcement, profiling tool, single-worker planner with FIFO + fixed batches (B0, B1) | B0 parses OmniDocBench pages with reference quality; `check-budget` passes |
-| 2 | EDF, memory-aware batching, lookahead residency, OOM recovery, multi-worker with automatic placement; trace replay and metrics | E1 and E3 run end to end; no failed jobs at 4 GiB |
+| 2 | EDF, memory-aware batching, lookahead residency, OOM recovery, several workers with shared or fixed placement; trace replay and metrics | E1 and E3 run end to end; no failed jobs at 4 GiB |
 | 3 | Admission control; load sweep tooling | E4 runs end to end |
 | 4 | All single-node experiments; figures | All single-node results final; draft of the thesis chapters on the single node |
 | 5 | Dispatcher, node state reports, routing policies; several nodes emulated on one machine for development | Routing works end to end on emulated nodes |
@@ -49,10 +49,10 @@ If month 4 slips, phase 2 shrinks (2 GPUs only, no failure demo) before anything
 - [x] OOM recovery: cap with ceiling, learned activation scale, input floors, one retry at full room
 - [x] Experiment scripts `e0.sh`–`e5.sh` on `lib.sh` (04-experiments §4.7)
 - [x] E0
-- [ ] E1 (rerun on an exact-load trace, D-17)
-- [x] Multi-worker placement: shared, fixed split, automatic (C3)
+- [x] E1 (rerun on an exact-load trace, D-17)
+- [x] Multi-worker placement: shared, fixed split (C3; automatic placement removed, D-19)
 - [x] Admission control: `late` and `horizon` variants (C4)
-- [ ] E2 (three repeats, D-16), E3, E4
+- [x] E2 (three repeats, D-16), E3, E4
 - [x] Dispatcher core: node reports, routing rr/ll/state, node down and re-routing (C5)
 - [x] Dispatcher transport (ZeroMQ), node intake, emulated nodes, failure demo script
 - [ ] E5: emulated-node runs on the GPU

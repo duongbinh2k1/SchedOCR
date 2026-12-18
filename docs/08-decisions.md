@@ -4,7 +4,7 @@ Each entry: context, decision, consequences. Newest last.
 
 ### D-01 · 2026-12-15 · Scope
 
-- **Decision:** one planner whose baselines are switch combinations, no simulator (every number from real runs), no model tiers. Single-node core (C1, C2), several workers on one GPU with automatic placement (C3), admission control with load sweep (C4), evaluation against own baselines (C7); phase 2 state-aware dispatcher across rented GPUs (C5); model-agnostic design (C6, D-09). Output-length batching and an industrial baseline were in this scope until D-15.
+- **Decision:** one planner whose baselines are switch combinations, no simulator (every number from real runs), no model tiers. Single-node core (C1, C2), several workers on one GPU (C3; automatic placement dropped, D-19), admission control with load sweep (C4), evaluation against own baselines (C7); phase 2 state-aware dispatcher across rented GPUs (C5); model-agnostic design (C6, D-09). Output-length batching and an industrial baseline were in this scope until D-15.
 - **Consequences:** see `01-scope.md`; anything else needs a new entry first.
 
 ### D-02 · 2026-12-15 · Centralized node, dispatcher above for several GPUs
@@ -33,7 +33,7 @@ Each entry: context, decision, consequences. Newest last.
 - **Context:** FP16 text recognition keeps quality and is faster. FP16 formula recognition crashes on long formulas (decoder position overflow → unrecoverable CUDA error) on some OmniDocBench pages; FP32 handles them.
 - **Decision:** `text_rec` FP16, everything else FP32.
 
-### D-07 · 2026-12-15 · Automatic placement of task kinds on workers
+### D-07 · 2026-12-15 · Automatic placement of task kinds on workers (superseded by D-19)
 
 - **Context:** a fixed split of kinds fits one workload mix only; running every kind on every worker loads every model twice and runs out of memory at small budgets. Balancing load alone keeps throughput but loses deadlines: layout and text detection wait behind multi-second formula batches. Waiting to measure every kind before placing leaves the first jobs behind formula batches, and re-placing freely makes kinds move back and forth.
 - **Decision:** the rules in `03-design.md` §3.10; fixed split and shared remain as baselines.
@@ -100,11 +100,17 @@ Each entry: context, decision, consequences. Newest last.
 - **Decision:** the generator scales the drawn arrival times so that a trace offers exactly the requested load (gaps stay exponential; the factor is in the trace header, `time_scale`). E1, E2, E3 (20 jobs) and E4 are rerun on new traces.
 - **Consequences:** every E1–E4 run before this decision is discarded; E1 and E2 cost about 12 h more.
 
-### D-18 · 2026-12-18 · Placement: declared long-batch kinds stay long-batch
+### D-18 · 2026-12-18 · Placement: declared long-batch kinds stay long-batch (superseded by D-19)
 
 - **Context:** in E3 with automatic placement, the kinds of the workers changed 16 times in a run of 450 s. Formula batches mostly take 0.3–0.5 s with some of several seconds, so formula's average batch crossed the 0.6 s threshold again and again: formula was given to the layout worker, then taken back at once (the isolation repair is not rate-limited), each time loading and evicting its 1.7 GB model. Separately, a head kind heavier than a fair share could take every worker, so formula had to share one with it.
 - **Decision:** a kind whose adapter declares `autoregressive` is long-batch for the whole run; a head kind never takes the last worker free of head kinds while there are long-batch kinds.
 - **Consequences:** single-worker runs and `shared` / `fixed` are unchanged; the E3 `auto` cells are rerun.
+
+### D-19 · 2026-12-18 · Automatic placement removed
+
+- **Context:** in E3 (1.5× one worker's capacity, one run per cell), automatic placement did not beat every kind shared on both workers: 2×4 shared 0.95 on time, 2×4 auto 0.75 before D-18 and 0.80 after; 3×4 auto 0.85 before and 0.65 after, its placement still changing 29 times in a run. Formula takes most of the GPU time, so giving it a worker of its own makes that worker the bottleneck, and every change reloads models. A 4 GiB worker holds every model, so sharing costs nothing in memory.
+- **Decision:** remove automatic placement (its code, the load statistics only it used, its tests, the E3 `auto` cells). Placement is decided at start: `shared` or `fixed`. P uses `shared`, which changes nothing for one worker. H2 and RQ2 are restated as one worker against several on the same total VRAM.
+- **Consequences:** the auto runs are deleted; E3 keeps 1×8 shared, 2×4 shared, 2×4 fixed and 3×4 fixed. Runs made before this decision record `placement=auto` for P; with one worker it never acted.
 
 ## Open
 

@@ -25,7 +25,7 @@ Build a serving system that keeps per-job deadlines under load, within a fixed V
 ## 1.3. Research questions
 
 - **RQ1 (single worker).** Within a fixed VRAM budget, how much do deadline ordering, memory-aware batching and budgeted model residency improve the on-time rate and throughput over page-by-page serving? How low can the budget go?
-- **RQ2 (several workers, one GPU).** Can the planner decide which worker runs which model from measured load, and match or beat every hand-made split on every workload mix?
+- **RQ2 (several workers, one GPU).** With the same total VRAM, do several workers on one GPU, each under its own budget, finish more jobs on time than one, and should they share every model or split them?
 - **RQ3 (overload).** When arrivals exceed capacity, does deadline-aware admission keep goodput up where the baselines collapse?
 - **RQ4 (several GPUs, phase 2).** Does routing jobs by node state (resident models, free VRAM, queued deadlines) beat round-robin and least-loaded routing as nodes are added?
 
@@ -35,7 +35,7 @@ Build a serving system that keeps per-job deadlines under load, within a fixed V
 |---|---|---|
 | C1 | Sans-I/O planner for a multi-model page pipeline: EDF page ordering, memory-aware batch sizing from a calibrated cost model, model residency within a budget | RQ1 |
 | C2 | Per-input OOM recovery: halve the batch, learn a per-input memory floor, fail only jobs that cannot fit an empty worker | RQ1 |
-| C3 | Load-based placement of task kinds on workers sharing one GPU, keeping long-batch kinds apart from the first stages of a page | RQ2 |
+| C3 | Several workers sharing one GPU, each under its own VRAM budget, with every kind shared or a fixed split, and recovery from a dead worker | RQ2 |
 | C4 | Deadline-aware admission control and a load sweep up to overload | RQ3 |
 | C5 | (phase 2) State-aware dispatcher across GPU nodes, with a node-failure demo | RQ4 |
 | C6 | Model-agnostic design: task contracts, model adapters, runtimes and workflows as plugins with a contract test suite; a new model needs an adapter and a profile, no planner change | contract tests |

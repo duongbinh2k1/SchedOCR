@@ -364,7 +364,7 @@ _FULL = {
     "batch": "memory",
     "residency": "lookahead",
     "oom": "recover",
-    "placement": "auto",
+    "placement": "shared",
     "admission": "off",
 }
 BASELINES: dict[str, dict[str, str]] = {
