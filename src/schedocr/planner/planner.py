@@ -5,11 +5,13 @@ The node feeds it jobs and worker results with their timestamps and sends the co
 ``take_ready`` and has it assembled, then either ``complete_page`` (done) or ``extend_page``
 (assembly needs more tasks; the page becomes ready again once they finish). Events for the
 log are collected with ``take_events``.
+
+Jobs, pages and queues are kept by the :class:`JobBook`, worker kinds by the
+:class:`Coverage`; the planner itself decides what each idle worker does next.
 """
 
 from __future__ import annotations
 
-import itertools
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
@@ -25,15 +27,17 @@ from schedocr.core.commands import (
     RunOom,
     WorkerDied,
 )
-from schedocr.core.errors import ConfigError, DuplicateJobError
+from schedocr.core.errors import ConfigError
 from schedocr.core.events import Ev, Event
 from schedocr.core.ids import JobId, PageId, TaskId, WorkerId
-from schedocr.core.jobs import Job, Task
+from schedocr.core.jobs import Job
 from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ProfileSet
+from schedocr.planner.coverage import Coverage
+from schedocr.planner.jobs import JobBook
 from schedocr.planner.placement import PlacementView
 from schedocr.planner.policies import Policies
-from schedocr.planner.state import JobState, PageState, ReadyQueues, WorkerState
+from schedocr.planner.state import OrderKey, WorkerState
 from schedocr.planner.stats import KindStats
 from schedocr.workflow.base import PageOutputs, TaskRequest, Workflow
 
@@ -42,6 +46,7 @@ from schedocr.workflow.base import PageOutputs, TaskRequest, Workflow
 class WorkerSpec:
     worker_id: WorkerId
     budget_bytes: int
+    overhead_bytes: int  # held outside the runtime's allocator (CUDA context, growth)
 
 
 class Planner:
@@ -60,52 +65,33 @@ class Planner:
         self._profiles = profiles
         self._use = {k: use[k] for k in workflow.kinds}
         self._policies = policies
-        self._workers = {
-            w.worker_id: WorkerState(w.worker_id, w.budget_bytes, frozenset()) for w in workers
-        }
-        self._jobs: dict[JobId, JobState] = {}
-        self._pages: dict[PageId, PageState] = {}
-        self._page_of_task: dict[TaskId, PageId] = {}
-        self._queues = ReadyQueues(self._order_key)
-        self._ids = itertools.count(1)
         self._events: list[Event] = []
-        self._ready: list[PageOutputs] = []
+        self._workers = {
+            w.worker_id: WorkerState(w.worker_id, w.budget_bytes, w.overhead_bytes, frozenset())
+            for w in workers
+        }
+        for w in self._workers.values():  # every worker can run every kind (03-design §3.10)
+            too_big = sorted(
+                k for k in workflow.kinds if profiles[self._use[k]].weights_bytes > w.free_bytes()
+            )
+            if too_big:
+                raise ConfigError(f"{w.worker_id}: a budget that fits no model of {too_big}")
+        self._book = JobBook(workflow, policies.ordering, self._emit, self._forget)
+        self._queues = self._book.queues
+        self._coverage = Coverage(self._workers, workflow.kinds, self._emit)
+        self._stats = KindStats()
         # Free memory when each worker's current batch was sent (for OOM floors).
         self._room: dict[WorkerId, int] = {}
         # tasks that were running when a worker died: run alone after that; a second death
         # fails their job (02-architecture §2.5)
         self._crashed: set[TaskId] = set()
-        # kinds a live worker took over from a dead one, given back when it restarts
-        self._covering: dict[WorkerId, dict[WorkerId, frozenset[TaskKind]]] = {}
-        self._stats = KindStats()
-        for w in self._workers.values():  # every worker can run every kind (03-design §3.10)
-            too_big = sorted(
-                k
-                for k in workflow.kinds
-                if profiles[self._use[k]].weights_bytes > w.free_bytes(profiles.context_bytes)
-            )
-            if too_big:
-                raise ConfigError(f"{w.worker_id}: a budget that fits no model of {too_big}")
-        self._place(policies.placement.initial(self._placement_view()), 0)
+        self._coverage.place(policies.placement.initial(self._placement_view()), 0)
 
     # --- inputs -------------------------------------------------------------------------
 
     def submit(self, job: Job, now_ns: int) -> None:
         """A job arrives: all its pages are registered first, then their root tasks queued."""
-        if job.job_id in self._jobs:
-            raise DuplicateJobError(f"{job.job_id} submitted twice")
-        self._emit(
-            Ev.JOB_ARRIVED,
-            now_ns,
-            job=job.job_id,
-            pages=len(job.pages),
-            deadline_ns=job.deadline_ns,
-        )
-        self._jobs[job.job_id] = JobState(job, {p.page_id for p in job.pages})
-        for page in job.pages:
-            self._pages[page.page_id] = PageState(page)
-        for page in job.pages:
-            self._enqueue(self._workflow.start(job, page, self._new_id))
+        self._book.submit(job, now_ns)
 
     def on_result(self, result: Result, now_ns: int) -> None:
         worker = self._workers[result.worker]
@@ -149,55 +135,31 @@ class Planner:
         worker.alive = True
         worker.running = None
         self._emit(Ev.WORKER_RESTARTED, now_ns, worker=worker_id)
-        given = self._covering.pop(worker_id, {})
-        kinds = {w: self._workers[w].kinds - k for w, k in given.items()}
-        self._place({w: k for w, k in kinds.items() if k}, now_ns)
+        self._coverage.restarted(worker_id, now_ns)
 
-    def _worker_died(
-        self, worker: WorkerState, command: Command | None, reason: str, now_ns: int
-    ) -> None:
-        worker.alive = False
-        worker.resident.clear()
-        worker.last_used_ns.clear()
-        self._room.pop(worker.worker_id, None)
-        self._emit(Ev.WORKER_DIED, now_ns, worker=worker.worker_id, reason=reason)
-        if isinstance(command, Run):
-            again = []
-            for task in command.tasks:
-                if task.task_id not in self._page_of_task:
-                    continue  # its job already failed
-                if task.task_id in self._crashed:
-                    self._fail_job(
-                        task.job_id, f"task {task.task_id} crashed a worker twice", now_ns
-                    )
-                else:
-                    self._crashed.add(task.task_id)
-                    again.append(task)
-            self._requeue(again)
-        self._cover(now_ns)
+    # --- assembly -----------------------------------------------------------------------
 
-    def _cover(self, now_ns: int) -> None:
-        """Every kind runs on some live worker: a kind left only on dead workers goes to the
-        live worker that runs the fewest kinds."""
-        live = [w for w in self._workers.values() if w.alive]
-        if not live:
-            return
-        covered = frozenset().union(*(w.kinds for w in live))
-        new = {w.worker_id: w.kinds for w in live}
-        for kind in sorted(self._workflow.kinds - covered):
-            taker = min(new, key=lambda w: (len(new[w]), w))
-            new[taker] = new[taker] | {kind}
-            owners = [w.worker_id for w in self._workers.values() if kind in w.kinds]
-            for owner in owners:
-                given = self._covering.setdefault(owner, {})
-                given[taker] = given.get(taker, frozenset()) | {kind}
-        self._place(new, now_ns)
+    def take_ready(self) -> list[PageOutputs]:
+        """Pages whose tasks have all finished, to assemble (each once per time ready)."""
+        return self._book.take_ready()
+
+    def extend_page(self, page_id: PageId, requests: Sequence[TaskRequest], now_ns: int) -> None:
+        """Assembly of a ready page needs more tasks: queue them on the page."""
+        self._book.extend_page(page_id, requests)
+
+    def complete_page(self, page_id: PageId, now_ns: int) -> None:
+        """The ready page is assembled: it is done."""
+        self._book.complete_page(page_id, now_ns)
+
+    def fail_job(self, job_id: JobId, reason: str, now_ns: int) -> None:
+        """Give up on a job (e.g. its assembly failed); a job already gone is ignored."""
+        self._book.fail(job_id, reason, now_ns)
 
     # --- decisions ----------------------------------------------------------------------
 
     def step(self, now_ns: int) -> list[Command]:
         """One command for each idle worker that has something to do."""
-        self._cover(now_ns)
+        self._coverage.cover(now_ns)
         commands: list[Command] = []
         for worker in self._workers.values():
             if not worker.idle:
@@ -228,10 +190,10 @@ class Planner:
             # nothing may be evicted: the work can never run here
             head = self._queues.head(kind)
             assert head is not None
-            self._fail_job(head.job_id, f"{model} does not fit {worker.worker_id}", now_ns)
+            self._book.fail(head.job_id, f"{model} does not fit {worker.worker_id}", now_ns)
             return self._next_command(worker, now_ns)
         oom = self._policies.oom
-        room = worker.free_bytes(self._profiles.context_bytes)
+        room = worker.free_bytes()
         window = self._queues.peek(kind, self._policies.batching.window(model, oom.cap(model)))
         if window[0].task_id in self._crashed:
             window = window[:1]  # it was running when a worker died: alone, to isolate it
@@ -274,7 +236,7 @@ class Planner:
         }
         return self._policies.ordering.choose(heads, switch)
 
-    def _next_use(self, model: ModelKey) -> tuple[int, ...] | None:
+    def _next_use(self, model: ModelKey) -> OrderKey | None:
         """When ``model`` is next needed: its kind's queue head, else the earliest queued or
         running task of a kind seen to create its kind (that work comes after it)."""
         kind = model.kind
@@ -284,28 +246,15 @@ class Planner:
         keys = [k for p in parents if (k := self._queues.head_key(p)) is not None]
         for w in self._workers.values():
             if isinstance(w.running, Run) and w.running.model.kind in parents:
-                keys += [self._order_key(t) for t in w.running.tasks
-                         if t.task_id in self._page_of_task]  # fmt: skip
+                keys += [self._book.order_key(t) for t in w.running.tasks
+                         if self._book.live(t.task_id)]  # fmt: skip
         return min(keys, default=None)
 
     def _fits(self, worker: WorkerState, model: ModelKey) -> bool:
-        return self._profiles[model].weights_bytes <= worker.free_bytes(
-            self._profiles.context_bytes
-        )
+        return self._profiles[model].weights_bytes <= worker.free_bytes()
 
-    # --- placement ----------------------------------------------------------------------
-
-    def _place(self, kinds: Mapping[WorkerId, frozenset[TaskKind]], now_ns: int) -> None:
-        changed = {w: k for w, k in kinds.items() if self._workers[w].kinds != k}
-        if not changed:
-            return
-        for w, k in changed.items():
-            self._workers[w].kinds = k
-        self._emit(
-            Ev.PLACEMENT,
-            now_ns,
-            workers={w: sorted(self._workers[w].kinds) for w in sorted(self._workers)},
-        )
+    def _models_of(self, worker: WorkerState) -> list[ModelKey]:
+        return [self._use[k] for k in sorted(worker.kinds)]
 
     def _placement_view(self) -> PlacementView:
         kinds = self._workflow.kinds
@@ -336,17 +285,10 @@ class Planner:
         )
         self._policies.oom.batch_done(result.model, len(result.outputs))
         for task_id, output in result.outputs.items():
-            page = self._page_of(task_id)
-            if page is None:
-                continue  # its job failed while the batch ran
-            task = page.tasks[task_id]
-            page.outputs[task_id] = output
-            page.outstanding -= 1
-            children = self._workflow.children(task, output, self._new_id)
-            self._stats.record_children(task.kind, (c.kind for c in children))
-            self._enqueue(children)
-            if page.outstanding == 0:
-                self._ready.append(PageOutputs(page.page, dict(page.tasks), dict(page.outputs)))
+            done = self._book.task_done(task_id, output)
+            if done is not None:  # else its job failed while the batch ran
+                task, children = done
+                self._stats.record_children(task.kind, (c.kind for c in children))
 
     def _run_oom(self, worker: WorkerState, result: RunOom, now_ns: int) -> None:
         """A batch is requeued with a smaller cap; an input alone is retried or fails its job,
@@ -363,137 +305,45 @@ class Planner:
         oom = self._policies.oom
         if len(result.tasks) > 1:
             oom.batch_failed(result.model, result.tasks, room)
-            self._requeue(result.tasks)
+            self._book.requeue(result.tasks)
             return
         task = result.tasks[0]
-        if task.job_id not in self._jobs:
+        if not self._book.has_job(task.job_id):
             return
-        empty_room = (
-            worker.budget_bytes
-            - self._profiles.context_bytes
-            - self._profiles[result.model].weights_bytes
-        )
+        empty_room = worker.room_with_only(self._profiles[result.model].weights_bytes)
         if oom.input_failed(task.task_id, room, empty_room):
-            self._fail_job(task.job_id, f"{task.task_id} does not fit {worker.worker_id}", now_ns)
+            self._book.fail(task.job_id, f"{task.task_id} does not fit {worker.worker_id}", now_ns)
         else:
-            self._requeue(result.tasks)
+            self._book.requeue(result.tasks)
 
-    # --- assembly -----------------------------------------------------------------------
+    def _worker_died(
+        self, worker: WorkerState, command: Command | None, reason: str, now_ns: int
+    ) -> None:
+        worker.alive = False
+        worker.resident.clear()
+        worker.last_used_ns.clear()
+        self._room.pop(worker.worker_id, None)
+        self._emit(Ev.WORKER_DIED, now_ns, worker=worker.worker_id, reason=reason)
+        if isinstance(command, Run):
+            again = []
+            for task in command.tasks:
+                if not self._book.live(task.task_id):
+                    continue  # its job already failed
+                if task.task_id in self._crashed:
+                    self._book.fail(
+                        task.job_id, f"task {task.task_id} crashed a worker twice", now_ns
+                    )
+                else:
+                    self._crashed.add(task.task_id)
+                    again.append(task)
+            self._book.requeue(again)
+        self._coverage.cover(now_ns)
 
-    def extend_page(self, page_id: PageId, requests: Sequence[TaskRequest], now_ns: int) -> None:
-        """Assembly of a ready page needs more tasks: queue them on the page."""
-        page = self._ready_page(page_id)
-        if not requests:
-            raise ValueError(f"{page_id}: no tasks requested")
-        state = self._jobs[page.page.job_id]
-        tasks = []
-        for r in requests:
-            x0, y0, x1, y1 = r.box
-            if r.kind not in self._workflow.kinds or x1 <= x0 or y1 <= y0:
-                raise ValueError(f"{page_id}: bad task request {r}")
-            tasks.append(
-                Task(
-                    self._new_id(),
-                    r.kind,
-                    page_id,
-                    state.job.job_id,
-                    state.job.deadline_ns,
-                    x1 - x0,
-                    y1 - y0,
-                    box=r.box,
-                    attrs=dict(r.attrs),
-                )
-            )
-        self._enqueue(tasks)
-
-    def complete_page(self, page_id: PageId, now_ns: int) -> None:
-        """The ready page is assembled: it is done."""
-        page = self._ready_page(page_id)
-        state = self._jobs[page.page.job_id]
-        state.pages_left.discard(page_id)
-        self._emit(
-            Ev.PAGE_DONE,
-            now_ns,
-            page=page_id,
-            job=state.job.job_id,
-            latency_ns=now_ns - state.job.arrival_ns,
-        )
-        self._forget_page(page_id)
-        if not state.pages_left:
-            latency = now_ns - state.job.arrival_ns
-            self._emit(
-                Ev.JOB_DONE,
-                now_ns,
-                job=state.job.job_id,
-                latency_ns=latency,
-                on_time=now_ns <= state.job.deadline_ns,
-            )
-            del self._jobs[state.job.job_id]
-
-    def fail_job(self, job_id: JobId, reason: str, now_ns: int) -> None:
-        """Give up on a job (e.g. its assembly failed); a job already gone is ignored."""
-        if job_id in self._jobs:
-            self._fail_job(job_id, reason, now_ns)
-
-    def _ready_page(self, page_id: PageId) -> PageState:
-        page = self._pages.get(page_id)
-        if page is None or page.outstanding:
-            raise ValueError(f"{page_id} is not ready for assembly")
-        return page
-
-    def _fail_job(self, job_id: JobId, reason: str, now_ns: int) -> None:
-        state = self._jobs.pop(job_id)
-        self._queues.remove_job(job_id)
-        self._ready = [p for p in self._ready if p.page.job_id != job_id]
-        for page_id in state.pages_left:
-            self._forget_page(page_id)
-        self._emit(
-            Ev.JOB_FAILED,
-            now_ns,
-            job=job_id,
-            reason=reason,
-            latency_ns=now_ns - state.job.arrival_ns,
-        )
-
-    # --- bookkeeping --------------------------------------------------------------------
-
-    def _enqueue(self, tasks: Iterable[Task]) -> None:
-        """Queue new tasks of live pages."""
-        for task in tasks:
-            page = self._pages[task.page_id]
-            page.tasks[task.task_id] = task
-            page.outstanding += 1
-            self._page_of_task[task.task_id] = task.page_id
-            self._queues.push(task)
-
-    def _requeue(self, tasks: Iterable[Task]) -> None:
-        """Queue again tasks that did not finish; those of failed jobs are dropped."""
-        for task in tasks:
-            if task.task_id in self._page_of_task:
-                self._queues.push(task)
-
-    def _page_of(self, task_id: TaskId) -> PageState | None:
-        page_id = self._page_of_task.get(task_id)
-        return None if page_id is None else self._pages[page_id]
-
-    def _forget_page(self, page_id: PageId) -> None:
-        page = self._pages.pop(page_id, None)
-        if page is not None:
-            for task_id in page.tasks:
-                self._page_of_task.pop(task_id, None)
-                self._crashed.discard(task_id)
-            self._policies.oom.forget(page.tasks)
-
-    def _order_key(self, task: Task) -> tuple[int, ...]:
-        return self._policies.ordering.key(
-            task, self._jobs[task.job_id].job, self._pages[task.page_id].page
-        )
-
-    def _models_of(self, worker: WorkerState) -> list[ModelKey]:
-        return [self._use[k] for k in sorted(worker.kinds)]
-
-    def _new_id(self) -> TaskId:
-        return TaskId(next(self._ids))
+    def _forget(self, tasks: Iterable[TaskId]) -> None:
+        """Tasks of a page that left the book: drop what the planner kept about them."""
+        tasks = list(tasks)
+        self._crashed.difference_update(tasks)
+        self._policies.oom.forget(tasks)
 
     def _emit(self, ev: Ev, now_ns: int, **fields: object) -> None:
         self._events.append(Event(ev, now_ns, fields))
@@ -504,20 +354,20 @@ class Planner:
         events, self._events = self._events, []
         return events
 
-    def take_ready(self) -> list[PageOutputs]:
-        """Pages whose tasks have all finished, to assemble (each once per time ready)."""
-        pages, self._ready = self._ready, []
-        return pages
-
     @property
     def idle(self) -> bool:
         """No job in flight and no command running."""
-        return not self._jobs and all(w.running is None for w in self._workers.values())
+        return self._book.empty and not self.running
 
     @property
     def running(self) -> bool:
         """Some worker is running a command."""
         return any(w.running is not None for w in self._workers.values())
+
+    @property
+    def can_progress(self) -> bool:
+        """Some worker is alive (work left with none alive can never finish)."""
+        return any(w.alive for w in self._workers.values())
 
     def describe(self) -> dict[str, object]:
         """A summary of the state, for a stalled run's error report."""
@@ -532,11 +382,5 @@ class Planner:
                 }
                 for w in self._workers.values()
             },
-            "jobs": {str(j): len(s.pages_left) for j, s in self._jobs.items()},
-            "ready_pages": len(self._ready),
+            **self._book.describe(),
         }
-
-    @property
-    def can_progress(self) -> bool:
-        """Some worker is alive (work left with none alive can never finish)."""
-        return any(w.alive for w in self._workers.values())

@@ -8,16 +8,22 @@ from schedocr.core.ids import JobId, PageId, TaskId
 from schedocr.core.kinds import TaskKind
 from schedocr.core.units import NS_PER_S
 
-# Per-job deadline: arrival + base + per-page allowance.
-DEADLINE_BASE_NS = 10 * NS_PER_S
-DEADLINE_PER_PAGE_NS = 5 * NS_PER_S
+
+@dataclass(frozen=True, slots=True)
+class Slo:
+    """A job's deadline: arrival + base + an allowance per page. Set by whoever accepts jobs
+    (the server, or a test); the planner only reads ``Job.deadline_ns``."""
+
+    base_ns: int = 10 * NS_PER_S
+    per_page_ns: int = 5 * NS_PER_S
+
+    def deadline_ns(self, arrival_ns: int, pages: int) -> int:
+        if pages < 1:
+            raise ValueError("a job has at least one page")
+        return arrival_ns + self.base_ns + self.per_page_ns * pages
 
 
-def deadline_ns(arrival_ns: int, pages: int) -> int:
-    """The SLO deadline of a job of ``pages`` pages that arrived at ``arrival_ns``."""
-    if pages < 1:
-        raise ValueError("a job has at least one page")
-    return arrival_ns + DEADLINE_BASE_NS + DEADLINE_PER_PAGE_NS * pages
+DEFAULT_SLO = Slo()
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,9 +51,11 @@ class Job:
             raise ValueError(f"{self.job_id}: deadline before arrival")
 
     @classmethod
-    def arrive(cls, job_id: JobId, pages: tuple[Page, ...], arrival_ns: int) -> Job:
-        """A job with the standard SLO deadline."""
-        return cls(job_id, pages, arrival_ns, deadline_ns(arrival_ns, len(pages)))
+    def arrive(
+        cls, job_id: JobId, pages: tuple[Page, ...], arrival_ns: int, slo: Slo = DEFAULT_SLO
+    ) -> Job:
+        """A job arriving now, its deadline from ``slo``."""
+        return cls(job_id, pages, arrival_ns, slo.deadline_ns(arrival_ns, len(pages)))
 
 
 @dataclass(frozen=True, slots=True)

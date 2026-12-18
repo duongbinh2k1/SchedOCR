@@ -1,22 +1,16 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-
 import pytest
 
-from fakes import fake_output
 from helpers import job, profile
+from planner_support import PROFILES, USE, complete_ready, drive, execute, planner
 from schedocr.core.commands import (
     Command,
     Evict,
-    Evicted,
     Load,
     Loaded,
-    Result,
     Run,
-    RunDone,
     RunOom,
-    Timing,
     WorkerDied,
 )
 from schedocr.core.events import Ev, Event
@@ -30,66 +24,6 @@ from schedocr.workflow.ppstructure.workflow import PPStructureV3
 
 W0, W1 = WorkerId("w0"), WorkerId("w1")
 S = 1_000_000_000
-USE = {k: ModelKey(k, "m") for k in TaskKind}
-PROFILES = ProfileSet("test", 50, [profile(k, "m", max_batch=4) for k in TaskKind])
-
-
-def planner(baseline: str = "B1", budget: int = 1000, workers: int = 1) -> Planner:
-    switches = BASELINES[baseline]
-    policies = make_policies(PROFILES, **switches)
-    specs = [WorkerSpec(WorkerId(f"w{i}"), budget) for i in range(workers)]
-    return Planner(PPStructureV3(), PROFILES, USE, specs, policies)
-
-
-def execute(
-    cmd: Command,
-    oom: Callable[[Run], bool] = lambda _: False,
-    wall: Callable[[Command], int] = lambda _: 10,
-) -> Result:
-    t = Timing(wall(cmd), wall(cmd), 0)
-    match cmd:
-        case Load():
-            return Loaded(cmd.worker, cmd.model, 100, t)
-        case Evict():
-            return Evicted(cmd.worker, cmd.model, t)
-        case Run():
-            if oom(cmd):
-                return RunOom(cmd.worker, cmd.model, cmd.tasks)
-            return RunDone(
-                cmd.worker, cmd.model, {x.task_id: fake_output(x.kind) for x in cmd.tasks}, t, 0
-            )
-
-
-def complete_ready(p: Planner, now: int) -> list[PageOutputs]:
-    """Assemble every ready page at once (a stand-in for the node's assembly)."""
-    ready = p.take_ready()
-    for page in ready:
-        p.complete_page(page.page.page_id, now)
-    return ready
-
-
-def drive(
-    p: Planner,
-    oom: Callable[[Run], bool] = lambda _: False,
-    limit: int = 1000,
-    on_ready: Callable[[list[PageOutputs]], object] = lambda _: None,
-    wall: Callable[[Command], int] = lambda _: 10,
-) -> list[Command]:
-    """Run the planner to completion, one command per worker per tick."""
-    sent: list[Command] = []
-    now = 0
-    while not p.idle:
-        commands = p.step(now)
-        if not commands and p.idle:
-            break  # the step failed the last job
-        assert commands, "the planner stalled"
-        sent += commands
-        now += 10
-        for cmd in commands:
-            p.on_result(execute(cmd, oom, wall), now)
-        on_ready(complete_ready(p, now))
-        assert len(sent) < limit
-    return sent
 
 
 def test_a_page_runs_through_the_whole_pipeline() -> None:
@@ -185,7 +119,13 @@ def test_fixed_batches_make_room_for_an_input_that_failed_alone() -> None:
     # another model is resident, so the planner must evict for it rather than retry forever
     switches = {**BASELINES["P"], "batch": "fixed"}
     policies = make_policies(PROFILES, **switches)
-    p = Planner(PPStructureV3(), PROFILES, USE, [WorkerSpec(W0, 50 + 1000)], policies)
+    p = Planner(
+        PPStructureV3(),
+        PROFILES,
+        USE,
+        [WorkerSpec(W0, 50 + 1000, PROFILES.context_bytes)],
+        policies,
+    )
     p.submit(job("a"), 0)
     resident: set[ModelKey] = set()
     ooms = now = 0
@@ -348,7 +288,7 @@ def run_with_a_death(placement: str, workers: int, victim: str) -> tuple[Planner
     """Three 3-page jobs; ``victim`` dies on its first formula or table batch."""
     profiles = DECODER_PROFILES
     switches = {**BASELINES["P"], "placement": placement}
-    specs = [WorkerSpec(WorkerId(f"w{i}"), 1000) for i in range(workers)]
+    specs = [WorkerSpec(WorkerId(f"w{i}"), 1000, profiles.context_bytes) for i in range(workers)]
     p = Planner(PPStructureV3(), profiles, USE, specs, make_policies(profiles, **switches))
     for i in range(3):
         p.submit(job(f"j{i}", pages=3), 0)
@@ -407,7 +347,7 @@ def test_a_task_that_crashes_a_worker_twice_fails_its_job_only() -> None:
 
 def test_a_restarted_worker_takes_back_its_kinds() -> None:
     switches = {**BASELINES["B1"], "placement": "fixed"}
-    specs = [WorkerSpec(WorkerId(f"w{i}"), 1000) for i in range(2)]
+    specs = [WorkerSpec(WorkerId(f"w{i}"), 1000, DECODER_PROFILES.context_bytes) for i in range(2)]
     policies = make_policies(DECODER_PROFILES, **switches)
     p = Planner(PPStructureV3(), DECODER_PROFILES, USE, specs, policies)
 

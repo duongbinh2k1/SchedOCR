@@ -37,7 +37,7 @@ def blank(page: Page) -> np.ndarray:
 
 def make_planner(catalog: Path, workers: list[WorkerId], residency: str = "lru") -> Planner:
     cat = load_catalog(catalog)
-    specs = [WorkerSpec(w, 1000) for w in workers]
+    specs = [WorkerSpec(w, 1000, PROFILES.context_bytes) for w in workers]
     policies = make_policies(PROFILES, **{**BASELINES["B1"], "residency": residency})
     return Planner(PPStructureV3(), PROFILES, cat.use, specs, policies)
 
