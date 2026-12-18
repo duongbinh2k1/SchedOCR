@@ -10,7 +10,6 @@ log are collected with ``take_events``.
 from __future__ import annotations
 
 import itertools
-from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
@@ -33,7 +32,7 @@ from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ProfileSet
 from schedocr.core.report import JobReport, NodeReport, WorkerReport
 from schedocr.planner.admission import AdmissionView
-from schedocr.planner.placement import LONG_BATCH_NS, PlacementView
+from schedocr.planner.placement import PlacementView
 from schedocr.planner.policies import Policies
 from schedocr.planner.state import JobState, PageState, ReadyQueues, WorkerState
 from schedocr.planner.stats import KindStats
@@ -93,7 +92,7 @@ class Planner:
                 raise ValueError(
                     f"{w}: a budget that fits no model of {sorted(workflow.kinds - kinds)}"
                 )
-        self._place(policies.placement.initial(self._placement_view(0)), 0)
+        self._place(policies.placement.initial(self._placement_view()), 0)
 
     # --- inputs -------------------------------------------------------------------------
 
@@ -237,9 +236,6 @@ class Planner:
 
     def step(self, now_ns: int) -> list[Command]:
         """One command for each idle worker that has something to do."""
-        update = self._policies.placement.update(self._placement_view(now_ns))
-        if update is not None:
-            self._place(update, now_ns)
         self._cover(now_ns)
         commands: list[Command] = []
         for worker in self._workers.values():
@@ -372,62 +368,17 @@ class Planner:
             cold_ns=cold,
         )
 
-    def _pending(self) -> dict[TaskKind, int]:
-        """Queued and running tasks per kind."""
-        running: Counter[TaskKind] = Counter()
-        for w in self._workers.values():
-            if isinstance(w.running, Run):
-                running[w.running.model.kind] += len(w.running.tasks)
-        return {k: self._queues.count(k) + running[k] for k in self._workflow.kinds}
-
-    def _placement_view(self, now_ns: int) -> PlacementView:
+    def _placement_view(self) -> PlacementView:
         kinds = self._workflow.kinds
-        pending = self._pending()
-        stats = self._stats
-        measured = frozenset(k for k in kinds if stats.measured(k))
-        autoregressive = frozenset(
-            k for k in kinds if self._profiles[self._use[k]].spec.autoregressive
-        )
-        # declared autoregressive kinds stay long-batch whatever their measured average:
-        # formula batches mostly take 0.3-0.5 s with some of several seconds, so an average
-        # hovers around the threshold and placement would flip with it
-        long_batch = autoregressive | frozenset(
-            k for k in measured if stats.batch_ns[k] > LONG_BATCH_NS
-        )
         return PlacementView(
-            now_ns=now_ns,
-            current={w.worker_id: w.kinds for w in self._workers.values() if w.alive},
+            workers=frozenset(self._workers),
             kinds=kinds,
             head_kinds=self._workflow.head_kinds,
-            autoregressive=autoregressive,
-            long_batch=long_batch,
-            measured=measured,
-            has_work=frozenset(k for k, n in pending.items() if n),
-            demand_ns=self._demand(pending),
-            fits={w: k for w, k in self._fit_kinds.items() if self._workers[w].alive},
+            autoregressive=frozenset(
+                k for k in kinds if self._profiles[self._use[k]].spec.autoregressive
+            ),
+            fits=self._fit_kinds,
         )
-
-    def _demand(self, pending: Mapping[TaskKind, int]) -> dict[TaskKind, float]:
-        """GPU time of queued and running tasks plus those their parents will create (by
-        learned fan-out), per kind; time per task as measured, else from the profile."""
-        stats = self._stats
-        edges = stats.edges()
-        expected: dict[TaskKind, float] = {}
-
-        def tasks(kind: TaskKind, depth: int = 0) -> float:
-            if kind not in expected:
-                parents = [p for p, c in edges if c is kind and p is not kind]
-                future = sum(tasks(p, depth + 1) * stats.fanout(p, kind) for p in parents)
-                expected[kind] = pending.get(kind, 0) + (future if depth < len(pending) else 0)
-            return expected[kind]
-
-        def per_task(kind: TaskKind) -> float:
-            if kind in stats.task_ns:
-                return stats.task_ns[kind]
-            profile = self._profiles[self._use[kind]]
-            return float(profile.run_ns(1, 0))
-
-        return {k: tasks(k) * per_task(k) for k in self._workflow.kinds}
 
     # --- results ------------------------------------------------------------------------
 
@@ -445,7 +396,6 @@ class Planner:
             max_out=max(o.output_tokens for o in result.outputs.values()),
         )
         self._policies.oom.batch_done(result.model, len(result.outputs))
-        self._stats.record_batch(result.model.kind, len(result.outputs), result.timing.wall_ns)
         for task_id, output in result.outputs.items():
             page = self._page_of(task_id)
             if page is None:

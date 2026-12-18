@@ -30,7 +30,7 @@ class Planner:
 - Per page: tasks outstanding by kind, results gathered so far.
 - Per kind: ready queue.
 - Per worker: budget, resident models, running command, kinds it may run (placement). Resident memory is counted with the **profiled** weights: the weights a worker reports right after a load are logged only, since device readings lag on WSL2.
-- Learned: fan-out per (parent kind, child kind); per-input memory floors after OOM; per-kind batch-time and per-task-time averages.
+- Learned: which kinds create which; per-input memory floors after OOM; GPU time per page.
 
 ## 3.3. Cost model
 
@@ -93,15 +93,13 @@ Dropped with its experiment (D-15). Batch run time still grows with the longest 
 
 ## 3.10. Placement on several workers (C3)
 
-With `N ≥ 2` workers on one GPU, each worker gets its own budget (`--budget-gib` is per worker; `2×4` is two workers of 4 GiB) and a set of kinds.
+With `N ≥ 2` workers on one GPU, each worker gets its own budget (`--budget-gib` is per worker; `2×4` is two workers of 4 GiB) and a set of kinds, decided at start (the `placement` switch):
 
-- Demand per kind = (ready tasks + tasks expected from unfinished parents × fan-out) × GPU time per task (moving average of finished batches).
-- Kinds are assigned heaviest first to the least-loaded worker (LPT); a kind heavier than a fair share runs on several workers (one per fair share).
-- **Long-batch isolation:** a long-batch kind (one whose adapter declares `autoregressive`, always, or any other whose average batch is > 0.6 s; a declared one stays long-batch whatever its average, which for formula hovers around 0.6 s and made placement flip, D-18) never shares a worker with a head kind (declared by the workflow: `Workflow.head_kinds`, layout and text detection for PP-StructureV3). A long-batch kind goes first to workers that already run long batches and never takes the last worker free of them. A head kind likewise never takes the last worker free of head kinds while there are long-batch kinds. This is what decides deadlines: otherwise every page's first stages wait behind multi-second batches.
-- **Start-up:** all workers run all kinds until every kind has been measured, unless a long-batch kind has work, which triggers placement at once.
-- **Stability:** at most one kind changes per 5 s, only if the busiest worker's demand drops by ≥ 20%; a redundant copy is removed if the busiest worker stays within 10%; a kind that changed is left alone for 30 s.
-- Every change is a `placement` event (the initial placement too). A worker evicts the models of kinds it no longer runs before anything else.
-- Implementation: `planner/placement.py` (`shared`, `fixed`, `auto` behind the `placement` switch); the planner builds a `PlacementView` each step (current kinds, head / long-batch / measured kinds, demand, which models fit which worker) from `planner/stats.py` (moving averages of batch and per-task time, fan-out per kind pair). `fixed` puts the kinds whose adapters are autoregressive (formula, table) on the first worker and the rest on the others.
+- `shared`: every worker runs every kind whose model fits its budget. Each worker loads its own copy of the models it uses.
+- `fixed`: the kinds whose adapters declare `autoregressive` (formula, table) on the first worker, everything else on the others, so layout and text detection never wait behind long decoder batches.
+- When a worker dies, each kind only it ran goes to the live worker with the fewest kinds whose budget fits the model. Every change is a `placement` event (the initial placement too); a worker evicts the models of kinds it no longer runs before anything else.
+- No placement from measured load: an automatic placement was built and tried in E3 and did not beat `shared`; it was removed (D-19).
+- Implementation: `planner/placement.py`.
 
 ## 3.11. Worker
 
@@ -144,7 +142,7 @@ class ModelAdapter(Protocol):          # built as factory(options) from the cata
 ```
 
 - The planner sees only the model's profile; it never sees the adapter. The profiling tool copies the adapter's `spec` into the profile, so the planner gets the spec from there.
-- `spec.autoregressive` replaces any guess from profile coefficients for long-batch detection (§3.10).
+- `spec.autoregressive` marks the kinds the fixed placement puts on their own worker (§3.10) and those whose cost model has an output-length term.
 
 **Runtime** (one per worker process):
 
@@ -219,7 +217,7 @@ PP-StructureV3's assembler (`workflow/ppstructure/assemble.py`) reuses PaddleX 3
 - `configs/models.yaml`: per kind, the adapter, runtime and options (precision included).
 - `configs/profiles/*.yaml`: cost-model coefficients per GPU, with how they were measured (`source`).
 - Run options (budget, workers, policy switches, trace) on the CLI; every run writes its full resolved config next to its event log.
-- Policy switches instead of separate policies: `order={fifo,edf}`, `batch={fixed,memory}`, `residency={all,lru,lookahead}`, `oom={basic,recover}`, `admission={off,late,horizon}`, `placement={shared,fixed,auto}`. Baselines are named combinations (`BASELINES`: B0, B1, P, P+admission; §4.3 of 04-experiments); `replay --set switch=value` overrides one switch.
+- Policy switches instead of separate policies: `order={fifo,edf}`, `batch={fixed,memory}`, `residency={all,lru,lookahead}`, `oom={basic,recover}`, `admission={off,late,horizon}`, `placement={shared,fixed}`. Baselines are named combinations (`BASELINES`: B0, B1, P, P+admission; §4.3 of 04-experiments); `replay --set switch=value` overrides one switch.
 
 ## 3.15. Dispatcher (phase 2, C5)
 

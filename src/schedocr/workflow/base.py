@@ -73,8 +73,8 @@ class Assembler(Protocol):
 class Workflow(Protocol):
     name: str
     kinds: frozenset[TaskKind]  # every kind this workflow may create
-    # kinds every page runs before anything else: their latency is every page's latency,
-    # so placement never puts them behind long batches
+    # kinds every page runs before anything else (the fixed placement keeps them off the
+    # autoregressive worker; a node reports whether their models are resident)
     head_kinds: frozenset[TaskKind]
 
     def start(self, job: Job, page: Page, new_id: NewTaskId) -> list[Task]:
