@@ -104,7 +104,6 @@ def compute(events: Iterable[Mapping[str, Any]]) -> RunMetrics:
     long_per_page = [
         e["latency_ns"] / NS_PER_S / arrived[j]["pages"] for j, e in done.items() if not is_short(j)
     ]
-    # page events are in node logs; a dispatcher's log counts pages of finished jobs
     pages_done = len(page_latency) or sum(arrived[j]["pages"] for j in done)
     rate = (lambda n: n / span_s) if span_s > 0 else (lambda n: math.nan)
     return RunMetrics(
@@ -133,8 +132,24 @@ def compute(events: Iterable[Mapping[str, Any]]) -> RunMetrics:
     )
 
 
+# What a dispatcher run takes from its nodes' logs; jobs come from the dispatcher's own.
+NODE_EVENTS = frozenset({Ev.PAGE_DONE, Ev.BATCH_DONE, Ev.OOM, Ev.LOAD, Ev.EVICT})
+
+
+def run_events(run: Path) -> list[Mapping[str, Any]]:
+    """The events of a run. A dispatcher run's jobs are in its own log and its pages and
+    batches in its nodes' (``run/<node>/events.jsonl``), with workers named ``node/worker``.
+    A page's latency is then counted from its job's arrival at the node."""
+    events: list[Mapping[str, Any]] = list(read_events(run / "events.jsonl"))
+    for log in sorted(run.glob("*/events.jsonl")):
+        node = log.parent.name
+        for e in read_events(log, *NODE_EVENTS):
+            events.append({**e, "worker": f"{node}/{e['worker']}"} if "worker" in e else e)
+    return events
+
+
 def run_metrics(run: Path) -> RunMetrics:
     """Metrics of a result directory; also written to ``run/metrics.json``."""
-    metrics = compute(read_events(run / "events.jsonl"))
+    metrics = compute(run_events(run))
     (run / "metrics.json").write_text(json.dumps(metrics.as_dict(), indent=2), encoding="utf-8")
     return metrics
