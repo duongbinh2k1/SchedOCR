@@ -34,13 +34,14 @@ class Shared:
 
 class FixedSplit:
     """The first worker runs the kinds whose models are autoregressive decoders (formula,
-    table), the others everything else; one worker runs everything."""
+    table), the others everything else. With one worker, or no such kind, every worker runs
+    everything."""
 
     def initial(self, view: PlacementView) -> Assignment:
         workers = sorted(view.workers)
-        if len(workers) == 1:
-            return Shared().initial(view)
         slow = view.autoregressive - view.head_kinds
+        if len(workers) == 1 or not slow:
+            return Shared().initial(view)
         out = {workers[0]: slow}
         for w in workers[1:]:
             out[w] = view.kinds - slow

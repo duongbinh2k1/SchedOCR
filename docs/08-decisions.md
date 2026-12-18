@@ -124,6 +124,12 @@ Each entry: context, decision, consequences. Newest last.
 - **Decision:** remove admission control (`planner/admission.py`, the `admission` switch, P+admission, `job_admitted` / `job_rejected`, the per-page GPU time only it used), E4, RQ3, H3 and C4 (C5 and C6 become C4 and C5). The E4 results are archived outside the repository.
 - **Consequences:** every job that arrives is accepted. Overload behaviour, and EDF's known weakness there, are future work.
 
+### D-22 · 2026-12-18 · Product and bench apart; measure through the server
+
+- **Context:** the code that builds a running node lived in the bench, next to the memory watch and the metrics; jobs could only come from a trace of OmniDocBench pages. Serving systems keep one server and put datasets and load generation in a separate client.
+- **Decision:** two packages in one repository: `schedocr` (core, planner, node, worker, profiling, an HTTP server and an offline `parse`) and `schedocr_bench` (dataset, traces, an open-loop HTTP client, a harness that starts one server per run, metrics, memory check, provenance, MLflow). The product never imports the bench. The server stamps arrival and deadline when a request is received. Prometheus and Grafana monitor the server; the event log stays the source of every reported number. E0–E3 are rerun through the server.
+- **Consequences:** results before this decision are archived; numbers in the thesis come from the deployed path.
+
 ## Open
 
 - Job intake: in-process trace replay only; every job is accepted.

@@ -422,3 +422,27 @@ def test_a_restarted_worker_takes_back_its_kinds() -> None:
     p.worker_restarted(WorkerId("w0"), 2)
     after = placed()
     assert after["w0"] == w0_kinds and not set(w0_kinds) & set(after["w1"])
+
+
+def test_a_job_failed_while_its_batch_runs_drops_the_results() -> None:
+    p = planner("P")
+    p.submit(job("a", pages=1, size=10), 0)
+    p.submit(job("b", pages=1, size=10), 0)
+    run = None
+    for _ in range(10):  # until the first layout batch is sent
+        for cmd in p.step(0):
+            if isinstance(cmd, Run):
+                run = cmd
+                break
+            p.on_result(execute(cmd), 0)
+        if run is not None:
+            break
+    assert run is not None
+    failing = run.tasks[0].job_id
+    p.fail_job(failing, "cancelled", 1)
+    p.on_result(execute(run), 2)
+    drive(p)
+    events = p.take_events()
+    done = {e.fields["job"] for e in events if e.ev is Ev.JOB_DONE}
+    failed = {e.fields["job"] for e in events if e.ev is Ev.JOB_FAILED}
+    assert failed == {failing} and done == {"a", "b"} - {failing}

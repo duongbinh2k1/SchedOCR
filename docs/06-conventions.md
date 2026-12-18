@@ -20,7 +20,7 @@ English everywhere: docs, code, comments, commit messages, event names.
 
 ## 6.4. Logging and events
 
-- Structured logs (structlog) for humans; the JSONL event log is the source of truth for metrics.
+- Standard `logging` for humans, configured once in each entry point; the JSONL event log is the source of truth for metrics.
 - Event fields use the units above; never log derived metrics that can be recomputed from events.
 
 ## 6.5. Tests

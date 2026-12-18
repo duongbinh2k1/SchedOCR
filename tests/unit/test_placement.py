@@ -30,3 +30,9 @@ def test_fixed_split_gives_the_decoders_one_worker() -> None:
     a = FixedSplit().initial(view(3))
     assert a[WorkerId("w0")] == frozenset({F, T})
     assert a[WorkerId("w1")] == a[WorkerId("w2")] == frozenset({L, D, R})
+
+
+def test_fixed_split_without_decoders_shares_everything() -> None:
+    v = view(2)
+    v = PlacementView(v.workers, v.kinds, v.head_kinds, frozenset())
+    assert FixedSplit().initial(v) == Shared().initial(v)

@@ -5,7 +5,7 @@ one of each. Baselines and the full planner are named combinations of switches
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol, TypeVar
 
@@ -90,6 +90,10 @@ class OomHandling(Protocol):
         most the worker can ever free for it). True: give up on its job."""
         ...
 
+    def forget(self, tasks: Iterable[TaskId]) -> None:
+        """These tasks are gone (their page is done or their job failed)."""
+        ...
+
 
 @dataclass(slots=True)
 class BasicOom:
@@ -115,6 +119,9 @@ class BasicOom:
 
     def input_failed(self, task: TaskId, room: int, empty_room: int) -> bool:
         return True
+
+    def forget(self, tasks: Iterable[TaskId]) -> None:
+        pass
 
 
 FLOOR_GROWTH = 1.25
@@ -179,6 +186,12 @@ class RecoverOom:
         grown = room if known is None else max(room, math.ceil(known * FLOOR_GROWTH))
         self.floors[task] = min(grown, empty_room - 1)
         return False
+
+    def forget(self, tasks: Iterable[TaskId]) -> None:
+        for task in tasks:
+            self.floors.pop(task, None)
+            self.failures.pop(task, None)
+            self.failed_full.discard(task)
 
 
 # --- batching --------------------------------------------------------------------------
@@ -270,8 +283,9 @@ class MemoryAwareBatch:
 
 
 class Residency(Protocol):
-    def preload(self, worker: WorkerState, models: Mapping[ModelKey, int]) -> list[ModelKey]:
-        """Models to load before any work (B0 loads everything); ``models``: model → weights."""
+    def preload(self, worker: WorkerState, models: Iterable[ModelKey]) -> list[ModelKey]:
+        """Models to load before any work (B0 loads everything); ``models``: those of the
+        kinds the worker runs."""
         ...
 
     def victim(self, worker: WorkerState, keep: ModelKey, next_use: NextUse) -> ModelKey | None:
@@ -282,8 +296,8 @@ class Residency(Protocol):
 class AllResident:
     """Every model the worker may run is loaded up front and never evicted (B0)."""
 
-    def preload(self, worker: WorkerState, models: Mapping[ModelKey, int]) -> list[ModelKey]:
-        return sorted(m for m in models if m.kind in worker.kinds and m not in worker.resident)
+    def preload(self, worker: WorkerState, models: Iterable[ModelKey]) -> list[ModelKey]:
+        return sorted(m for m in models if m not in worker.resident)
 
     def victim(self, worker: WorkerState, keep: ModelKey, next_use: NextUse) -> ModelKey | None:
         return None
@@ -292,7 +306,7 @@ class AllResident:
 class Lru:
     """Load on demand; evict the least recently used model (B1)."""
 
-    def preload(self, worker: WorkerState, models: Mapping[ModelKey, int]) -> list[ModelKey]:
+    def preload(self, worker: WorkerState, models: Iterable[ModelKey]) -> list[ModelKey]:
         return []
 
     def victim(self, worker: WorkerState, keep: ModelKey, next_use: NextUse) -> ModelKey | None:
@@ -305,7 +319,7 @@ class Lookahead:
     known need first, then the one whose next task comes last in the ordering; ties go to
     the larger model."""
 
-    def preload(self, worker: WorkerState, models: Mapping[ModelKey, int]) -> list[ModelKey]:
+    def preload(self, worker: WorkerState, models: Iterable[ModelKey]) -> list[ModelKey]:
         return []
 
     def victim(self, worker: WorkerState, keep: ModelKey, next_use: NextUse) -> ModelKey | None:
