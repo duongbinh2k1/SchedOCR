@@ -225,3 +225,15 @@ def test_a_forgotten_id_reused_is_not_evicted_by_its_old_entry() -> None:
     assert store.forget("x")
     ended("x")  # the old entry for x is still queued for eviction
     assert store.taken("x")
+
+
+def test_every_dataset_page_is_within_the_intake_limits() -> None:
+    from schedocr.server import intake
+    from schedocr_bench.cli import DATASET
+    from schedocr_bench.dataset import ANNOTATIONS, load_pages
+
+    if not (DATASET / ANNOTATIONS).exists():
+        pytest.skip("no dataset here")
+    pages = load_pages(DATASET)
+    assert max(len(p.image.encode()) for p in pages) <= intake.MAX_NAME_BYTES
+    assert max(p.width * p.height for p in pages) <= intake.MAX_PAGE_PIXELS

@@ -26,9 +26,11 @@ from schedocr.workflow.base import PageDocument, PageOutputs
 # A letter or digit first: no ".", "..", or hidden names.
 JOB_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 SUFFIXES = frozenset({".pdf", *IMAGE_SUFFIXES})
-MAX_NAME_BYTES = 200
+MAX_NAME_BYTES = 255  # the file system's limit (names are kept in the spool)
 MAX_PAGES = 1000  # per job
-MAX_PAGE_PIXELS = 64_000_000  # a page is rendered whole in memory (A4 at the PDF dpi: ~4 M)
+# A page is decoded whole in memory (3 bytes a pixel). OmniDocBench's largest page is 145 M
+# pixels (a 10142 x 14342 scan); an A4 PDF page at the rendering dpi is about 4 M.
+MAX_PAGE_PIXELS = 200_000_000
 
 
 class RejectedError(ValueError):
