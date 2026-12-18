@@ -69,7 +69,7 @@ deploy/                  docker compose: Prometheus + Grafana with a dashboard
 ```
 
 - [x] A. Clean in place: dead code, error types, dependencies, logging (script traps and provenance go with D, test helpers with B)
-- [ ] B. Planner split (job book, coverage), explicit SLO, per-worker overhead in `WorkerSpec`
+- [x] B. Planner split (job book, coverage), explicit SLO, per-worker overhead in `WorkerSpec`
 - [ ] C. Job sources and sinks in the node loop, `node/build.py`, `schedocr_bench` package, `parse`
 - [ ] D. `serve` (deadline stamped on receipt), bench client and harness (one server per run), in-process replay removed after a parity check
 - [ ] E. Prometheus sink and Grafana dashboard; MLflow logging of runs

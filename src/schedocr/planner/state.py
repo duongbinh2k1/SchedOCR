@@ -13,6 +13,7 @@ from schedocr.core.jobs import Job, Page, Task
 from schedocr.core.kinds import ModelKey, TaskKind
 
 OrderKey = tuple[int, ...]
+Emit = Callable[..., None]  # emit(ev, now_ns, **fields): an event for the log
 
 
 @dataclass(slots=True)
@@ -33,6 +34,7 @@ class JobState:
 class WorkerState:
     worker_id: WorkerId
     budget_bytes: int
+    overhead_bytes: int  # held outside the runtime's allocator (CUDA context, growth)
     kinds: frozenset[TaskKind]  # the kinds it may run (placement)
     resident: dict[ModelKey, int] = field(default_factory=dict)  # model → weights bytes
     last_used_ns: dict[ModelKey, int] = field(default_factory=dict)
@@ -43,9 +45,13 @@ class WorkerState:
     def idle(self) -> bool:
         return self.alive and self.running is None
 
-    def free_bytes(self, context_bytes: int) -> int:
-        """Budget left once the context and the resident weights are paid for."""
-        return self.budget_bytes - context_bytes - sum(self.resident.values())
+    def free_bytes(self) -> int:
+        """Budget left once the overhead and the resident weights are paid for."""
+        return self.budget_bytes - self.overhead_bytes - sum(self.resident.values())
+
+    def room_with_only(self, weights_bytes: int) -> int:
+        """The most it can ever free for a batch of a model of ``weights_bytes``."""
+        return self.budget_bytes - self.overhead_bytes - weights_bytes
 
 
 class ReadyQueues:

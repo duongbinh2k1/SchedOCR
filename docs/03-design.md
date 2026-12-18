@@ -27,10 +27,8 @@ class Planner:
 
 ## 3.2. State
 
-- Per job: pages, deadline, pages left.
-- Per page: tasks outstanding by kind, results gathered so far.
-- Per kind: ready queue.
-- Per worker: budget, resident models, running command, kinds it may run (placement). Resident memory is counted with the **profiled** weights: the weights a worker reports right after a load are logged only, since device readings lag on WSL2.
+- Per job: pages, deadline, pages left. Per page: tasks outstanding, results gathered so far. Per kind: ready queue. These are kept by the job book (`planner/jobs.py`), which also emits the job and page events.
+- Per worker: budget, overhead outside the allocator (`WorkerSpec.overhead_bytes`: the profiled CUDA context + 64 MiB of growth, the same figure the worker's allocator limit leaves out), resident models, running command, kinds it may run (placement). Resident memory is counted with the **profiled** weights: the weights a worker reports right after a load are logged only, since device readings lag on WSL2.
 - Learned: which kinds create which; per-input memory floors after OOM.
 
 ## 3.3. Cost model
@@ -57,7 +55,7 @@ Memory comes from NVML (Paddle's counters miss predictor memory); readings settl
 
 ## 3.4. Ordering: EDF
 
-- Deadline per job = arrival + 10 s + 5 s × pages.
+- Deadline per job = arrival + 10 s + 5 s × pages (`core/jobs.py` `Slo`, applied by whoever accepts the job; the planner only reads `Job.deadline_ns`).
 - Among ready tasks of a kind, the planner takes them in order of their job's deadline (ties: arrival).
 - The kind to run next on an idle worker is the one holding the task with the earliest deadline among the kinds that worker may run, preferring a resident model when deadlines are close: a resident kind whose head deadline is within the load time of the earliest head's model wins.
 - Why not group all pages of a kind across jobs: it saves model switches but makes short jobs wait behind long ones.
@@ -98,7 +96,7 @@ With `N ≥ 2` workers on one GPU, each worker gets its own budget (`--budget-gi
 - `fixed`: the kinds whose adapters declare `autoregressive` (formula, table) on the first worker, everything else on the others, so layout and text detection never wait behind long decoder batches.
 - When a worker dies, each kind only it ran goes to the live worker with the fewest kinds; a restarted worker takes its kinds back. Every change is a `placement` event (the initial placement too); a worker evicts the models of kinds it no longer runs before anything else.
 - No placement from measured load: an automatic placement was built and tried in E3 and did not beat `shared`; it was removed (D-19).
-- Implementation: `planner/placement.py`.
+- Implementation: `planner/placement.py` (the policies), `planner/coverage.py` (changes over a run: covering a dead worker, giving back on restart).
 
 ## 3.11. Worker
 

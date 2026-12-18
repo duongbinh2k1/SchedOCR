@@ -50,7 +50,7 @@ def test_the_node_turns_real_pages_into_markdown_on_a_4_gib_worker(tmp_path: Pat
         PPStructureV3(),
         profiles,
         catalog.use,
-        [WorkerSpec(w, BUDGET)],
+        [WorkerSpec(w, BUDGET, profiles.context_bytes)],
         make_policies(profiles, **BASELINES["B1"]),
     )
     budget = BudgetSplit(BUDGET, profiles.context_bytes)

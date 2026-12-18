@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from schedocr.core.ids import JobId, PageId
-from schedocr.core.jobs import Job, Page, deadline_ns
+from schedocr.core.jobs import DEFAULT_SLO, Job, Page
 from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.units import GIB, NS_PER_S, gib_to_bytes
 
@@ -13,10 +13,10 @@ def test_units_round_trip() -> None:
 
 
 def test_deadline_is_arrival_plus_ten_seconds_plus_five_per_page() -> None:
-    assert deadline_ns(0, 1) == 15 * NS_PER_S
-    assert deadline_ns(2 * NS_PER_S, 4) == 32 * NS_PER_S
+    assert DEFAULT_SLO.deadline_ns(0, 1) == 15 * NS_PER_S
+    assert DEFAULT_SLO.deadline_ns(2 * NS_PER_S, 4) == 32 * NS_PER_S
     with pytest.raises(ValueError):
-        deadline_ns(0, 0)
+        DEFAULT_SLO.deadline_ns(0, 0)
 
 
 def _page(job: str, i: int) -> Page:

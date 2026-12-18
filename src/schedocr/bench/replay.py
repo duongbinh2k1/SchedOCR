@@ -22,7 +22,6 @@ from schedocr.bench.trace import Trace
 from schedocr.config.loader import load_catalog, load_profiles
 from schedocr.core.ids import JobId, PageId, WorkerId
 from schedocr.core.jobs import Job, Page
-from schedocr.core.profile import ProfileSet
 from schedocr.eventlog import EventLog, read_events
 from schedocr.node.assembly import ProcessAssembly
 from schedocr.node.intake import Arrival, TraceIntake
@@ -74,14 +73,14 @@ def replay(trace: Trace, cfg: RunConfig) -> None:
     measured = load_profiles(cfg.profile)
     # the planner accounts for the same fixed cost per worker as the allocator limit leaves
     overhead = outside_allocator(measured.context_bytes)
-    profiles = ProfileSet(measured.gpu, overhead, list(measured))
+    profiles = measured
     workflow = workflows.get(catalog.workflow)()
     worker_ids = [WorkerId(f"w{i}") for i in range(cfg.workers)]
     planner = Planner(
         workflow,
         profiles,
         catalog.use,
-        [WorkerSpec(w, cfg.budget_bytes) for w in worker_ids],
+        [WorkerSpec(w, cfg.budget_bytes, overhead) for w in worker_ids],
         make_policies(profiles, **cfg.switches),
     )
 

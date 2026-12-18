@@ -116,7 +116,7 @@ def test_a_floored_input_runs_alone_and_only_with_more_room() -> None:
 
 
 def test_lookahead_evicts_the_model_needed_last() -> None:
-    w = WorkerState(WorkerId("w0"), 1000, frozenset(TaskKind))
+    w = WorkerState(WorkerId("w0"), 1000, 0, frozenset(TaskKind))
     layout, det, formula, rec = (ModelKey(k, "m") for k in (L, D, F, R))
     w.resident = {layout: 100, det: 100, formula: 300}
     uses = {layout: (5,), det: (9,), formula: (7,)}
