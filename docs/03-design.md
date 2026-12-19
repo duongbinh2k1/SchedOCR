@@ -212,7 +212,7 @@ PP-StructureV3's assembler (`workflow/ppstructure/assemble.py`) reuses PaddleX 3
 | `job_done` / `job_failed` | job, latency, on time, reason |
 | `worker_died` / `worker_restarted` | worker, reason (died) |
 | `stalled` | the planner's state when nothing progressed (the run then stops) |
-| `queues` | tasks waiting per kind, pages being assembled and waiting for assembly; when they changed, at most once a second (`QUEUES_EVERY_NS`), and at the end of the run |
+| `queues` | tasks waiting per kind; pages handed to assembly (being assembled or queued for a free process) and held back from it (one assembled alone after its process died); when they changed, at most once a second (`QUEUES_EVERY_NS`), and at the end of the run |
 
 ## 3.14. Configuration
 

@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from PIL import Image as PILImage
+from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from schedocr.core.events import Ev, Event
@@ -399,3 +400,32 @@ def test_the_server_log_tells_failures_and_server_errors(caplog: pytest.LogCaptu
         ("WARNING", "worker w0 died: exit 1"),
         ("WARNING", "POST /jobs 500 100.0 ms"),
     ]
+
+
+def test_uvicorn_logs_through_the_server_s_logging() -> None:
+    import logging
+
+    from schedocr.server.run import uvicorn_config
+
+    config = uvicorn_config(Starlette())
+    assert config.log_config is None  # no handlers of its own, in another format
+    config.configure_logging()
+    assert logging.getLogger("uvicorn.error").level == logging.WARNING
+
+
+def test_a_gpu_without_utilisation_still_gives_its_memory() -> None:
+    from types import SimpleNamespace
+
+    from schedocr.server import metrics as m
+
+    def unsupported(handle: object) -> object:
+        raise RuntimeError("not supported")
+
+    nvml = SimpleNamespace(
+        nvmlDeviceGetMemoryInfo=lambda h: SimpleNamespace(used=3, total=16),
+        nvmlDeviceGetUtilizationRates=unsupported,
+    )
+    device = m._DeviceMemory(99)
+    device._nvml, device._handle = nvml, object()
+    names = [f.name for f in device.collect()]
+    assert names == ["schedocr_gpu_memory_used_bytes", "schedocr_gpu_memory_total_bytes"]
