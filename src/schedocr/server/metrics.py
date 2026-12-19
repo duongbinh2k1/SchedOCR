@@ -52,7 +52,9 @@ class PrometheusSink:
             "schedocr_batch_seconds", "Batch wall time on its worker",
             ["model"], buckets=BATCH_BUCKETS_S, registry=r,
         )  # fmt: skip
-        self.ooms = Counter("schedocr_ooms", "Batches out of memory", ["model"], registry=r)
+        self.ooms = Counter(
+            "schedocr_ooms", "Out of memory: batches and model loads", ["model"], registry=r
+        )
         self.loads = Counter("schedocr_model_loads", "Model loads", ["model"], registry=r)
         self.evictions = Counter(
             "schedocr_model_evictions", "Model evictions", ["model"], registry=r

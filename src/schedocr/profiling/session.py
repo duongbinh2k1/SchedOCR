@@ -111,16 +111,17 @@ def _update(
     # read and checked before anything is written
     other = [ln for ln in lines if ModelKey.parse(json.loads(ln)["model"]).kind not in kinds]
     names = ", ".join(sorted(k.value for k in kinds))
+    # both files written whole first, then put in place one right after the other
+    partial = samples.with_name(samples.name + ".partial")
+    save_samples(reports, partial)
+    with partial.open("a", encoding="utf-8") as f:
+        f.writelines(ln + "\n" for ln in other)
     save_profiles(
         ProfileSet(old.gpu, old.context_bytes, [*kept, *profiles]),
         out,
         f"{old_source}; {names} re-profiled ({source})",
     )
-    partial = samples.with_name(samples.name + ".partial")
-    save_samples(reports, partial)
-    with partial.open("a", encoding="utf-8") as f:
-        f.writelines(ln + "\n" for ln in other)
-    partial.replace(samples)  # the old samples stay whole until the new ones are
+    partial.replace(samples)
 
 
 def _start(cfg: SessionConfig) -> tuple[Catalog, Workflow, Runtime]:

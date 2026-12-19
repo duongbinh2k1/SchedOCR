@@ -104,7 +104,8 @@ class Planner:
         # get may be transient and is retried once (§3.7). Forgotten when the model loads
         # there or the worker restarts.
         self._load_floor: dict[tuple[WorkerId, ModelKey], int] = {}
-        self._empty_load_oom: set[tuple[WorkerId, ModelKey]] = set()
+        # the most room at which a load already had its one more try
+        self._tried_at: dict[tuple[WorkerId, ModelKey], int] = {}
         self._place(policies.placement.initial(self._placement_view()), 0)
 
     # --- inputs -------------------------------------------------------------------------
@@ -124,7 +125,7 @@ class Planner:
                 worker.last_used_ns[result.model] = now_ns
                 # it loaded: an earlier load OOM here says nothing about the next load
                 self._load_floor.pop((worker.worker_id, result.model), None)
-                self._empty_load_oom.discard((worker.worker_id, result.model))
+                self._tried_at.pop((worker.worker_id, result.model), None)
                 self._emit(
                     Ev.LOAD,
                     now_ns,
@@ -170,7 +171,7 @@ class Planner:
         worker.running = None
         for key in [k for k in self._load_floor if k[0] == worker_id]:
             del self._load_floor[key]
-        self._empty_load_oom = {k for k in self._empty_load_oom if k[0] != worker_id}
+        self._tried_at = {k: v for k, v in self._tried_at.items() if k[0] != worker_id}
         self._emit(Ev.WORKER_RESTARTED, now_ns, worker=worker_id)
         self._place(self._coverage.restarted(worker_id, self._workers), now_ns)
 
@@ -403,10 +404,10 @@ class Planner:
         key = (worker.worker_id, result.model)
         if room < self._most_room(worker):
             self._load_floor[key] = max(self._load_floor.get(key, -1), room)
-        elif key in self._empty_load_oom:
+        elif self._tried_at.get(key, -1) >= room:
             self._load_floor[key] = room
         else:
-            self._empty_load_oom.add(key)
+            self._tried_at[key] = room  # once more; again if the most room grows later
         self._emit(
             Ev.OOM, now_ns, worker=worker.worker_id, model=str(result.model), size=0,
             room_bytes=room,
@@ -475,6 +476,11 @@ class Planner:
                     "kinds": sorted(str(k) for k in w.kinds),
                     "resident": sorted(str(m) for m in w.resident),
                     "running": repr(w.running)[:200],
+                    "load_floors": {
+                        str(m): floor
+                        for (wid, m), floor in self._load_floor.items()
+                        if wid == w.worker_id
+                    },
                 }
                 for w in self._workers.values()
             },

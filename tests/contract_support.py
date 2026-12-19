@@ -10,6 +10,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from schedocr.config import defaults
 from schedocr.config.loader import load_catalog
 from schedocr.core.contracts import Image, TaskInput
 from schedocr.core.ids import JobId, PageId, TaskId
@@ -21,7 +22,7 @@ from schedocr.plugins import load_builtin
 from schedocr.runtime.base import Runtime, runtimes
 from schedocr.runtime.budget import BudgetSplit
 
-CATALOG = Path("configs/models.yaml")
+CATALOG = defaults.CATALOG
 CONTEXT_BYTES = 300 * 1024**2  # generous: outside-allocator memory is ~200-230 MiB
 
 

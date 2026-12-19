@@ -325,6 +325,39 @@ def test_a_page_cleared_alone_is_not_failed_by_a_later_crash(
     assert {e["job"] for e in read_events(log, Ev.JOB_FAILED)} == set(poison)
 
 
+class FinishesWhileLookedAt(Future[Assembled]):
+    """Not done at the first look, done from the second on: a process finishing the page
+    between two looks of the loop."""
+
+    def __init__(self, result: Assembled) -> None:
+        super().__init__()
+        self.result_ = result
+        self.looks = 0
+
+    def done(self) -> bool:
+        self.looks += 1
+        if self.looks == 2:
+            self.set_result(self.result_)
+        return super().done()
+
+
+class LateAssembly(InlineAssembly):
+    def submit(self, page: PageOutputs, image: np.ndarray, final: bool) -> Future[Assembled]:
+        return FinishesWhileLookedAt(super().submit(page, image, final).result())
+
+
+def test_an_assembly_that_finishes_while_the_loop_looks_is_not_lost(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("schedocr.node.loop.STALL_NS", 50_000_000)  # a lost page: fail fast
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    cat = load_catalog(catalog)
+    worker = Worker(WorkerId("w0"), fakes.FakeRuntime(), cat.models, PPStructureV3())
+    finished = run(InProcessPool([worker]), catalog, tmp_path / "events.jsonl", jobs=2,
+                   assembly=LateAssembly(fakes.FakeAssembler()))  # fmt: skip
+    assert len(finished) == 4
+
+
 class NeverAnswers(InProcessPool):
     def receive(self, timeout_ms: int) -> list[Result]:
         return []
@@ -360,6 +393,8 @@ def test_an_unreadable_page_fails_its_job_and_the_run_goes_on(tmp_path: Path, ba
     [failed] = read_events(log, Ev.JOB_FAILED)
     assert failed["job"] == "j1" and "truncated file" in failed["reason"]
     assert [e["job"] for e in read_events(log, Ev.JOB_DONE)] == ["j0", "j2"]
+    # an image read before its sibling failed the job was not sent, so none is left behind
+    assert not [p for p in worker._pages if p.startswith("j1")]
 
 
 class Recorder:

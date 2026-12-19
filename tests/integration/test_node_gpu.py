@@ -9,6 +9,7 @@ import pytest
 
 from contract_support import CATALOG, model_dir
 from helpers import PagesSink
+from schedocr.config import defaults
 from schedocr.core.events import Ev
 from schedocr.core.ids import JobId, PageId
 from schedocr.core.jobs import Job, Page
@@ -23,7 +24,7 @@ from schedocr.planner.policies import BASELINES
 pytestmark = pytest.mark.gpu
 
 PAGES = Path("data/omnidocbench/images")
-PROFILE = Path("configs/profiles/rtx5060ti_20261216.yaml")
+PROFILE = defaults.PROFILE
 BUDGET = 4 * GIB
 PAGE_COUNT = 5
 

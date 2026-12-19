@@ -224,6 +224,23 @@ def test_a_load_that_succeeds_resets_the_once_more_allowance() -> None:
     assert [e.fields["job"] for e in events if e.ev is Ev.JOB_DONE] == ["b"]
 
 
+def test_a_load_that_succeeds_forgets_the_room_it_needed_before() -> None:
+    p = planner(budget=PROFILES.context_bytes + 320)  # room for three models
+    loads: list[int] = []  # models resident at each load of formula
+    once = iter([True])
+
+    def fails(resident: set[ModelKey]) -> bool:
+        loads.append(len(resident))
+        return len(resident) == 2 and next(once, False)
+
+    p.submit(job("a"), 0)
+    _run_with_load_ooms(p, fails)  # beside two models: out of memory, then loaded with less
+    p.submit(job("b"), 100_000)
+    _run_with_load_ooms(p, fails, now=100_000)
+    assert loads[0] == 2 and loads[1] < 2
+    assert loads[2] == 2  # the floor went with the successful load: no eviction for it
+
+
 def test_work_a_worker_cannot_load_waits_for_another_that_can() -> None:
     p = planner(budget=PROFILES.context_bytes + 150, workers=2)  # one model at a time
     for i in range(30):
@@ -270,7 +287,7 @@ def test_a_backlog_of_work_that_cannot_run_fails_without_deep_recursion() -> Non
         for cmd in p.step(t):
             p.on_result(execute(cmd), t)
     failed = [e for e in p.take_events() if e.ev is Ev.JOB_FAILED]
-    assert len(failed) > 1000  # every job with a formula, in one step
+    assert len(failed) > 1000  # every job with a formula, by w0 alone
 
 
 def test_a_restarted_worker_may_load_a_model_that_did_not_load_before() -> None:
