@@ -17,6 +17,7 @@ from prometheus_client import (
     Gauge,
     Histogram,
     Info,
+    disable_created_metrics,
     generate_latest,
 )
 from prometheus_client.core import GaugeMetricFamily
@@ -27,6 +28,9 @@ from schedocr.core.jobs import SHORT_JOB_PAGES
 from schedocr.core.units import NS_PER_S
 from schedocr.server.app import Answered
 from schedocr.workflow.base import PageDocument, PageOutputs
+
+# a `_created` series beside every counter and histogram: nothing here reads them
+disable_created_metrics()  # type: ignore[no-untyped-call]
 
 LATENCY_BUCKETS_S = (1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600)
 BATCH_BUCKETS_S = (0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60)

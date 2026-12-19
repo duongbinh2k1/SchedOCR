@@ -753,3 +753,64 @@ def test_the_workers_of_a_node_share_one_budget() -> None:
     policies = make_policies(PROFILES, **BASELINES["P"])
     with pytest.raises(ConfigError, match="one budget"):
         Planner(PPStructureV3(), PROFILES, USE, specs, policies)
+
+
+def _first_run(p: Planner, now: int = 0) -> Run:
+    while True:
+        for cmd in p.step(now):
+            if isinstance(cmd, Run):
+                return cmd
+            p.on_result(execute(cmd), now)
+
+
+def test_tasks_that_were_running_when_a_worker_died_never_join_another_batch() -> None:
+    # a suspect runs alone even when it is not the head: an urgent job arrives after the
+    # crash and leads the layout queue, with the suspects right behind it
+    p = planner("P")
+    p.submit(job("big", pages=8, arrival_ns=0, size=10), 0)
+    crashed = _first_run(p)
+    suspects = {t.task_id for t in crashed.tasks}
+    assert len(suspects) > 1
+    p.on_result(WorkerDied(crashed.worker, "crash"), 1)
+    p.worker_restarted(crashed.worker, 1)
+    p.submit(job("urgent", pages=1, arrival_ns=2, size=10), 2)
+    runs = [c for c in drive(p) if isinstance(c, Run)]
+    with_suspects = [r for r in runs if suspects & {t.task_id for t in r.tasks}]
+    assert with_suspects and all(len(r.tasks) == 1 for r in with_suspects)
+
+
+def test_a_worker_evicts_the_models_of_kinds_given_back_to_their_worker() -> None:
+    switches = {**BASELINES["B1"], "placement": "fixed"}
+    specs = [WorkerSpec(WorkerId(f"w{i}"), 1000, DECODER_PROFILES.context_bytes) for i in range(2)]
+    p = Planner(
+        PPStructureV3(), DECODER_PROFILES, USE, specs, make_policies(DECODER_PROFILES, **switches)
+    )
+    p.on_result(WorkerDied(W0, "crash"), 0)  # w1 runs every kind meanwhile
+    p.submit(job("a"), 0)
+    loaded_on_w1: set[ModelKey] = set()
+    now = 0
+    while not (loaded_on_w1 & {USE[k] for k in AUTOREGRESSIVE}):
+        now += 1
+        for cmd in p.step(now):
+            if isinstance(cmd, Load) and cmd.worker == W1:
+                loaded_on_w1.add(cmd.model)
+            p.on_result(execute(cmd), now)
+        complete_ready(p, now)
+    p.worker_restarted(W0, now + 1)  # takes the decoders back
+    commands = p.step(now + 1)
+    evicted = {c.model for c in commands if isinstance(c, Evict) and c.worker == W1}
+    assert evicted and all(m.kind in AUTOREGRESSIVE for m in evicted)
+
+
+def test_a_run_counts_as_a_use_for_lru() -> None:
+    p = planner("B1")
+    p.submit(job("a"), 0)
+    [load] = p.step(1)
+    p.on_result(execute(load), 1)  # loaded at 1
+    [run] = p.step(5)
+    assert isinstance(run, Run) and p._workers[run.worker].last_used_ns[run.model] == 5
+
+
+def test_no_crashed_task_is_remembered_once_its_page_is_done() -> None:
+    p, _ = run_with_a_death("shared", 2, "w0")
+    assert p.idle and not p._crashed

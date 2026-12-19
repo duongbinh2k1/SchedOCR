@@ -37,10 +37,16 @@ def problems(run: Path) -> list[str]:
     if client is None:
         found.append("no client report")
     elif not client["ok"]:
+        if "arrival_lag_p95_ms" in client:
+            lag = (
+                f"arrival lag p95 {client['arrival_lag_p95_ms']:.0f} ms, "
+                f"max {client['arrival_lag_max_ms']:.0f} ms"
+            )
+        else:  # a run made before D-25 recorded its p99
+            lag = f"arrival lag p99 {client.get('arrival_lag_p99_ms', float('nan')):.0f} ms"
         found.append(
             f"the client did not offer the trace's load: {client['accepted']} of "
-            f"{client['jobs']} jobs accepted, arrival lag p95 "
-            f"{client['arrival_lag_p95_ms']:.0f} ms, max {client['arrival_lag_max_ms']:.0f} ms"
+            f"{client['jobs']} jobs accepted, {lag}"
         )
     return found
 

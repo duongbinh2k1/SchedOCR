@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 from schedocr.core.contracts import Box, Image, Polygon
-from schedocr.workflow.ppstructure.workflow import VERTICAL_RATIO
+from schedocr.workflow.ppstructure.geometry import quad_size, turned
 
 # Margin kept around a line's bounding box when it is cut out before its perspective crop:
 # cubic interpolation reads two pixels beyond the line.
@@ -51,11 +51,8 @@ def crop_quad(page: Image, quad: Polygon, mask: Sequence[Box] = ()) -> Image:
         x1, y1 = min(w, max(xs) + QUAD_MARGIN + 1), min(h, max(ys) + QUAD_MARGIN + 1)
         part = paint_white(page[y0:y1, x0:x1], mask, (x0, y0))
         return crop_quad(part, tuple((x - x0, y - y0) for x, y in quad))
-    if len(quad) != 4:
-        raise ValueError(f"expected 4 points, got {len(quad)}")
+    width, height = quad_size(quad)
     pts = np.asarray(quad, dtype=np.float32)
-    width = int(max(np.linalg.norm(pts[0] - pts[1]), np.linalg.norm(pts[2] - pts[3])))
-    height = int(max(np.linalg.norm(pts[0] - pts[3]), np.linalg.norm(pts[1] - pts[2])))
     if width < 1 or height < 1:
         raise ValueError(f"quad {quad} is degenerate")
     target = np.array([[0, 0], [width, 0], [width, height], [0, height]], dtype=np.float32)
@@ -63,6 +60,6 @@ def crop_quad(page: Image, quad: Polygon, mask: Sequence[Box] = ()) -> Image:
     out = cv2.warpPerspective(
         page, warp, (width, height), borderMode=cv2.BORDER_REPLICATE, flags=cv2.INTER_CUBIC
     )
-    if out.shape[0] >= VERTICAL_RATIO * out.shape[1]:
+    if turned(width, height):
         out = np.rot90(out)
     return np.ascontiguousarray(out, dtype=np.uint8)

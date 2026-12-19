@@ -8,7 +8,8 @@
 #     HTTP; results go to results/runs/<experiment>/<configuration>_r<k>;
 #   - a run that has a verdict.json ended (reported or not) and is not run again, except:
 #       * it broke off (CRASHED): run again at once, up to RUN_TRIES times in all (each try
-#         kept under .crashed/); a GPU found busy by two runs in a row stops the script;
+#         kept under .crashed/); a run that breaks off on every try, or a GPU found busy by
+#         two runs in a row, stops the script (the cause will not go away by itself);
 #       * RETRY_UNREPORTED=1 and it is not reported: run again (the old one kept under
 #         .unreported/);
 #       * another command or other code made it, another trace say: run again (the old one
@@ -19,10 +20,12 @@
 #   - at the end, `schedocr-bench report` over the experiment's runs goes to
 #     results/<experiment>.txt (runs that are not reported are named there, with the reason).
 # DRY=1 prints the commands instead of running them; PORT=8000 has every server listen where
-# `make monitoring` (Prometheus, Grafana) looks.
+# `make monitoring` (Prometheus, Grafana) looks. Ctrl-C stops the script, not just its run.
 
 set -euo pipefail
 shopt -s inherit_errexit  # a failure inside $(...) stops the script too
+INTERRUPTED=130  # what the bench exits with on Ctrl-C (it handles SIGINT, so bash goes on)
+trap 'echo "interrupted" >&2; exit $INTERRUPTED' INT
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 export LD_LIBRARY_PATH=/usr/lib/wsl/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
@@ -146,10 +149,10 @@ aside() {
 # the rerun: to results/runs/<experiment>/.crashed/ if it broke off, .unreported/ if it was
 # not reported, .superseded/ if another command (another trace, say) or other code (src,
 # configs, scripts, pyproject.toml; or uncommitted changes) made it. A run that breaks off
-# is tried again at once, RUN_TRIES times in all; a busy GPU (another process holds it)
-# found by two runs in a row stops the script.
+# is tried again at once, RUN_TRIES times in all; one that breaks off on every try, or a busy
+# GPU (another process holds it) found by two runs in a row, stops the script, as does Ctrl-C.
 run() {
-  local exp=$1 out=$RUNS/$1/$2_r$3 same=1 try
+  local exp=$1 out=$RUNS/$1/$2_r$3 same=1 try status
   shift 3
   RAN+=("$out")
   if [ -z "$DRY" ] && [ -n "$(git status --porcelain -- "${CODE[@]}")" ]; then
@@ -175,14 +178,20 @@ run() {
     rm -rf "$out"  # left half done
     mkdir -p "$(dirname "$out")"
     say "$out: running$([ "$try" -gt 1 ] && echo " (try $try of $RUN_TRIES)")"
-    if "$@" --out "$out" ${PORT:+--port "$PORT"} >"$out.log" 2>&1; then
-      "${BENCH[@]}" report "$out" >/dev/null || true
-      say "$out: $(tail -1 "$out.log")"
-    else
-      say "$out: FAILED (see $out.log)"
+    status=0
+    "$@" --out "$out" ${PORT:+--port "$PORT"} >"$out.log" 2>&1 || status=$?
+    if [ "$status" -eq "$INTERRUPTED" ]; then
+      echo "$out: interrupted" >&2
+      exit "$INTERRUPTED"
     fi
     if ! crashed "$out"; then
       GPU_BUSY=0
+      if [ "$status" -eq 0 ]; then
+        "${BENCH[@]}" report "$out" >/dev/null || true
+        say "$out: $(tail -1 "$out.log")"
+      else
+        say "$out: FAILED (exit $status, see $out.log)"
+      fi
       return
     fi
     if grep -q 'the GPU is busy' "$out/verdict.json"; then
@@ -194,8 +203,10 @@ run() {
     else
       GPU_BUSY=0
     fi
-    say "$out: CRASHED: $(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["problems"][0])' "$out/verdict.json")"
+    say "$out: CRASHED: $(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["problems"][0])' "$out/verdict.json") (see $out.log)"
   done
+  echo "$out: broke off on every one of $RUN_TRIES tries; fix the cause, then start the script again" >&2
+  exit 1
 }
 
 # report experiment: the metrics of the experiment's runs this script asked for (not those of

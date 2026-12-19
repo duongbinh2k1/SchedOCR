@@ -261,11 +261,12 @@ class Planner:
         if not tasks or oom.floor(window[0].task_id) >= room:
             # the head alone is expected not to fit (by the batching's estimate, or because
             # it already ran out of memory with this much room, whatever the batching): make
-            # room, else try it alone anyway (OOM handling decides what a failure means)
+            # room, else try it alone anyway (OOM handling decides what a failure means;
+            # every batching runs a head with a floor alone)
             victim = self._policies.residency.victim(worker, model, self._next_use)
             if victim is not None:
                 return Evict(worker.worker_id, victim)
-            tasks = tasks[:1] or window[:1]
+            tasks = tasks or window[:1]
         self._book.take(kind, tasks)
         self._room[worker.worker_id] = room
         worker.last_used_ns[model] = now_ns
@@ -392,7 +393,7 @@ class Planner:
     def _run_oom(self, worker: WorkerState, result: RunOom, now_ns: int) -> None:
         """A batch is requeued with a smaller cap; an input alone is retried or fails its job,
         as the OOM handling decides (§3.7)."""
-        room = self._room.pop(worker.worker_id, 0)
+        room = self._room.pop(worker.worker_id)  # set when its Run was sent
         self._emit(
             Ev.OOM,
             now_ns,
@@ -423,7 +424,7 @@ class Planner:
         room = worker.free_bytes()
         key = (worker.worker_id, result.model)
         if room < self._most_room(worker):
-            self._load_floor[key] = max(self._load_floor.get(key, -1), room)
+            self._load_floor[key] = room  # a load is sent only above its floor: never lower
         elif self._tried_at.get(key, -1) >= room:
             self._load_floor[key] = room
         else:

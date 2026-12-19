@@ -81,11 +81,12 @@ def replay(
 
     from schedocr.core.events import Ev
     from schedocr.eventlog import read_events
+    from schedocr.logs import log_to
     from schedocr_bench.metrics import compute
     from schedocr_bench.replay import replay
     from schedocr_bench.trace import read_trace
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    log_to()  # the product's one format
     logging.getLogger("httpx").setLevel(logging.WARNING)  # a line per request otherwise
     cfg = _run_config(
         out=out,

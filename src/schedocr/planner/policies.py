@@ -246,8 +246,9 @@ def _limit(profile: ModelProfile, cap: int | None) -> int:
 
 @dataclass(frozen=True, slots=True)
 class FixedBatch:
-    """The profile's batch size in queue order, whatever the free memory (B0, B1); only an
-    input known not to fit this room alone (its OOM floor) is left out of a batch."""
+    """The profile's batch size in queue order, whatever the free memory (B0, B1). An input
+    with an OOM floor (§3.7, only under ``oom=recover``) runs alone, as with memory-aware
+    batching: it is never a mate, and a head with one takes none."""
 
     profiles: ProfileSet
 
@@ -258,7 +259,9 @@ class FixedBatch:
         self, model: ModelKey, candidates: Sequence[Task], room: int, oom: OomHandling
     ) -> list[Task]:
         head, *mates = candidates[: self.window(model, oom.cap(model))]
-        return [head, *(t for t in mates if oom.floor(t.task_id) < room)]
+        if oom.floor(head.task_id):
+            return [head]
+        return [head, *(t for t in mates if not oom.floor(t.task_id))]
 
 
 WINDOW_BATCHES = 4  # memory-aware batching chooses mates among this many batches' worth

@@ -2,13 +2,14 @@
 
 Each run: random jobs and model outputs, each model's true activations 0.8-1.6x the profile
 (which the planner cannot see), 1 % transient run OOMs, 2 % load OOMs, a few worker deaths
-in any command, commands dropped and jobs failed by the node, and assembly asking for more
-tasks. Whatever happens, by what the workers hold (from their results, not the planner's
-accounting): no load goes over a budget, nothing is loaded twice or run or evicted
-unloaded, and with memory-aware batching no batch is sent that its estimate says does not
-fit; every job ends (done or failed), the planner never stalls with work it could run, and
-with OOM recovery no job fails for an input that alone fits the most room its worker can
-give.
+in any command (some found when the command was sent, so nothing of it ran) or while idle,
+each restarted only some time later (work goes on, or waits, meanwhile), commands dropped
+and jobs failed by the node, and assembly asking for more tasks. Whatever happens, by what
+the workers hold (from their results, not the planner's accounting): no load goes over a
+budget, nothing is loaded twice or run or evicted unloaded, and with memory-aware batching
+no batch is sent that its estimate says does not fit; every job ends (done or failed), the
+planner never stalls with work it could run, and with OOM recovery no job fails for an
+input that alone fits the most room its worker can give.
 """
 
 from __future__ import annotations
@@ -112,6 +113,7 @@ def simulate(
         pending.append(Job.arrive(job, pages, at))
     jobs = {job.job_id for job in pending}
     now, deaths = 0, 0
+    restart_at: dict[WorkerId, int] = {}  # dead workers and when the node restarts them
     running: dict[WorkerId, tuple[int, Command]] = {}  # finish, command
     # what each worker holds by the results it sent, apart from the planner's accounting
     held: dict[WorkerId, set[ModelKey]] = {s.worker_id: set() for s in specs}
@@ -124,9 +126,22 @@ def simulate(
         weights = sum(PROFILES[m].weights_bytes for m in held[worker])
         return budget - PROFILES.context_bytes - weights
 
+    def kill(worker: WorkerId, result: WorkerDied) -> None:
+        held[worker].clear()
+        p.on_result(result, now)
+        restart_at[worker] = now + rng.randint(0, 3) * 10**9
+
     for _ in range(MAX_STEPS):
         while pending and pending[0].arrival_ns <= now:
             p.submit(pending.pop(0), now)
+        for worker_id in [w for w, at in restart_at.items() if at <= now]:
+            del restart_at[worker_id]
+            p.worker_restarted(worker_id, now)
+        idle = [w for w in held if w not in running and w not in restart_at]
+        if idle and deaths < 4 and rng.random() < 0.001:  # a worker dies while idle
+            deaths += 1
+            victim = rng.choice(idle)
+            kill(victim, WorkerDied(victim, "killed idle"))
         acted = False  # the node did something that may give an idle worker work
         for c in p.step(now):
             took = 10**6
@@ -177,8 +192,8 @@ def simulate(
         if not running and acted:
             continue
         if not running:
-            if pending:
-                now = pending[0].arrival_ns
+            if pending or restart_at:
+                now = min([j.arrival_ns for j in pending[:1]] + list(restart_at.values()))
                 continue
             assert p.idle, f"stalled with work left: {p.describe()}"
             break
@@ -186,11 +201,12 @@ def simulate(
         finish, c = running.pop(worker_id)
         now = max(now, finish)
         result: Result
-        if deaths < 3 and rng.random() < 0.003:
+        if deaths < 4 and rng.random() < 0.004:
             deaths += 1
-            result = WorkerDied(worker_id, "killed")
-            held[worker_id].clear()
-        elif isinstance(c, Load):
+            # one in three: the process was found gone when the command was sent
+            kill(worker_id, WorkerDied(worker_id, "killed", sent=rng.random() >= 1 / 3))
+            continue
+        if isinstance(c, Load):
             ok = rng.random() >= 0.02
             result = Loaded(worker_id, c.model, 1, TIMING) if ok else LoadOom(worker_id, c.model)
             if ok:
@@ -212,8 +228,6 @@ def simulate(
                 outputs = {t.task_id: output(t, rng) for t in c.tasks}
                 result = RunDone(worker_id, c.model, outputs, TIMING, 0)
         p.on_result(result, now)
-        if isinstance(result, WorkerDied):
-            p.worker_restarted(worker_id, now)
     else:
         pytest.fail(f"no end after {MAX_STEPS} steps: {p.describe()}")
     assert ended == jobs, f"jobs that never ended: {jobs - ended}"

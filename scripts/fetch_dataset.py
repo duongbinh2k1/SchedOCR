@@ -34,7 +34,7 @@ def image_path(root: Path, name: str) -> Path:
     """Where a page's image goes: under root/images/, whatever its annotated name says."""
     images = (root / "images").resolve()
     dest = (images / name).resolve()
-    if not dest.is_relative_to(images):
+    if dest == images or not dest.is_relative_to(images):
         raise ValueError(f"an image named {name!r} would go outside {images}")
     return dest
 

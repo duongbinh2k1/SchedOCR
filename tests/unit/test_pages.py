@@ -110,3 +110,22 @@ def test_a_page_whose_decoding_hangs_fails_instead_of_holding_up_the_node(
     images.close()  # not waiting for the decode either
     assert time.monotonic() - started < 2
     stuck.set()
+
+
+def test_a_hung_decode_does_not_keep_the_process_from_exiting() -> None:
+    import subprocess
+    import sys
+    import time
+
+    code = (
+        "import threading, numpy as np\n"
+        "from schedocr.core.ids import JobId, PageId\n"
+        "from schedocr.core.jobs import Page\n"
+        "from schedocr.node.images import PageImages\n"
+        "images = PageImages(lambda page: threading.Event().wait())\n"
+        "images.prefetch(Page(PageId('j-p0'), JobId('j'), 0, 20, 10))\n"
+        "images.close()\n"
+    )
+    started = time.monotonic()
+    done = subprocess.run([sys.executable, "-c", code], timeout=60, check=False)
+    assert done.returncode == 0 and time.monotonic() - started < 30

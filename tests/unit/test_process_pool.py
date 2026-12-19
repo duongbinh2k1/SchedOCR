@@ -133,6 +133,30 @@ def test_a_request_to_a_process_already_gone_is_reported_as_not_sent(
         p.close()
 
 
+def test_closing_does_not_wait_on_a_worker_known_dead(tmp_path: Path) -> None:
+    import os
+    import signal
+    import time
+
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    w0 = WorkerId("w0")
+    p = pool(catalog, ["w0"])
+    proc = p._procs[w0]
+    try:
+        # it replied WorkerDied and is still on its way out: it will answer nothing more
+        assert proc.pid is not None
+        os.kill(proc.pid, signal.SIGSTOP)
+        p._forget(w0)
+        started = time.monotonic()
+        p.close()
+        assert time.monotonic() - started < 20  # not STOP_TIMEOUT_MS (30 s) for a Stop reply
+        assert not proc.is_alive()
+    finally:
+        if proc.is_alive():
+            proc.kill()
+            proc.join()
+
+
 def test_assembly_processes_all_start_when_warmed_up() -> None:
     assembly = ProcessAssembly("ppstructure-fake", processes=3, plugins=("fakes",))
     try:
