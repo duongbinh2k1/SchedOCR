@@ -72,6 +72,9 @@ def replay(
     assembly_processes: int = 2,
     device: int = 0,
     overwrite: Annotated[bool, typer.Option(help="Replace results already in --out.")] = False,
+    port: Annotated[
+        int, typer.Option(help="The server's port (0: any free one; 8000 for `make monitoring`).")
+    ] = 0,
 ) -> None:
     """Replay a trace against a fresh server (planner, GPU workers, assembly)."""
     import logging
@@ -96,6 +99,7 @@ def replay(
         assembly_processes=assembly_processes,
         device=device,
         overwrite=overwrite,
+        port=port,
     )
     problems = replay(read_trace(trace_file), cfg)
     events = out / "events.jsonl"
@@ -127,6 +131,7 @@ def _run_config(
     assembly_processes: int,
     device: int,
     overwrite: bool,
+    port: int = 0,
 ) -> RunConfig:
     """A run's configuration: a preset's policy switches, with ``--set`` overrides."""
     from schedocr.node.build import NodeConfig
@@ -152,6 +157,7 @@ def _run_config(
         run_id=out.name,
         extra={"policy": policy},
         overwrite=overwrite,
+        port=port,
     )
 
 

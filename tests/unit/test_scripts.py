@@ -27,6 +27,7 @@ def same(run: Path, *command: str) -> bool:
     ("recorded", "expected", "commit"),
     [
         (["cli.py", *REPLAY, "--out", "x"], True, HEAD),  # its --out does not matter
+        (["cli.py", *REPLAY, "--out", "x", "--port", "8000"], True, HEAD),  # nor its port
         (["cli.py", *REPLAY, "--out", "x"], False, "0" * 40),  # older code
         (["cli.py", *REPLAY[:1], "results/traces/e1_l024.jsonl", *REPLAY[2:]], False, HEAD),
         (["cli.py", *REPLAY, "--set", "order=fifo"], False, HEAD),

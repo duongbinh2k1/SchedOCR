@@ -56,6 +56,7 @@ class RunConfig:
     # off for runs without a GPU
     watch_memory: bool = True
     overwrite: bool = False  # replace the results already in ``out``
+    port: int = 0  # the server's port; 0: any free one (8000: where Prometheus looks)
     extra: dict[str, Any] = field(default_factory=dict)  # recorded only (e.g. the baseline)
 
 
@@ -81,7 +82,7 @@ def replay(trace: Trace, cfg: RunConfig) -> list[str]:
 
 
 def _serve_and_play(stack: ExitStack, trace: Trace, cfg: RunConfig) -> list[str]:
-    port = _free_port()
+    port = cfg.port or _free_port()
     server = stack.enter_context(_server(cfg, port))
     base_url = f"http://127.0.0.1:{port}"
     _wait_ready(server, base_url, cfg.out / SERVER_LOG)
