@@ -18,7 +18,7 @@ curl localhost:8000/jobs/j1            # state, latency, on time
 curl localhost:8000/jobs/j1/result     # Markdown and blocks per page, once done
 ```
 
-The API is described at the top of `src/schedocr/server/app.py`. A job's deadline is its arrival + 10 s + 5 s per page. On the first SIGINT/SIGTERM the server stops taking jobs (`/ready` and new submissions answer 503), finishes those it has while still answering status and result requests, then exits; without `--out`, where results exist only in the server, it first waits (up to 60 s) until every ended job's result has been asked for. A second signal stops the HTTP side at once and the node finishes its jobs; a third aborts at once (the workers exit with the server). A Ctrl-C reaches only the server: workers and assembly processes ignore SIGINT.
+The API is described at the top of `src/schedocr/server/app.py`. A job's deadline is its arrival + 10 s + 5 s per page by default (`--slo-base-s`, `--slo-per-page-s`; why these numbers: D-04). On the first SIGINT/SIGTERM the server stops taking jobs (`/ready` and new submissions answer 503), finishes those it has while still answering status and result requests, then exits; without `--out`, where results exist only in the server, it first waits (up to 60 s) until every ended job's result has been asked for. A second signal stops the HTTP side at once and the node finishes its jobs; a third aborts at once (the workers exit with the server). A Ctrl-C reaches only the server: workers and assembly processes ignore SIGINT.
 
 Monitoring: `make monitoring` starts Prometheus, Loki and Grafana (§7.3).
 

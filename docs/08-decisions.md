@@ -22,6 +22,8 @@ Each entry: context, decision, consequences. Newest last.
 
 - **Context:** grouping all pages of a kind across jobs saves model switches but makes short jobs wait behind long ones.
 - **Decision:** EDF at task level with per-job deadline arrival + 10 s + 5 s × pages.
+- **Why these numbers:** no real service level was given, so the rule was chosen against the measured speed: P at 4 GiB finishes about 0.3 pages/s alone (E0 capacity), about 3.4 s of GPU per page, so 5 s per page leaves about 1.5× while the node keeps up; the 10 s base covers a short job's wait in the queues and a model load. Jobs then meet their deadline when the node is not overloaded and start missing it under load or at small budgets, where the systems compared differ. The same rule holds for every system and run.
+- **Consequences:** the rule is the server's default; `schedocr serve --slo-base-s --slo-per-page-s` sets another for a real service level (each run records its rule in `/info`, `slo`). Results depend on it: a looser rule raises every on-time rate.
 
 ### D-05 · 2026-12-15 · Per-input OOM recovery
 
