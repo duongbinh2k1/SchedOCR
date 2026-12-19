@@ -8,12 +8,13 @@ import random
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from schedocr.core.commands import Evict, Load, Run, RunDone
+from schedocr.core.commands import Evict, Run, RunDone
 from schedocr.core.contracts import Image
 from schedocr.core.ids import JobId, PageId, TaskId
 from schedocr.core.jobs import Job, Page, Task
 from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.pages import IMAGE_SUFFIXES, PageRef, render
+from schedocr.profiling.measure import load_model
 from schedocr.worker.worker import Worker
 from schedocr.workflow.base import NewTaskId, Workflow
 
@@ -94,7 +95,7 @@ def _expand(
 def _run_for_children(
     worker: Worker, workflow: Workflow, model: ModelKey, tasks: Sequence[Task], new_id: NewTaskId
 ) -> list[Task]:
-    worker.handle(Load(worker.worker_id, model))
+    load_model(worker, model)
     children: list[Task] = []
     childless = 0
     for task in tasks:

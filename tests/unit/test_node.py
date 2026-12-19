@@ -255,6 +255,63 @@ def test_pages_of_a_dead_assembly_process_are_assembled_again_once(tmp_path: Pat
     assert {e["job"] for e in read_events(log, Ev.JOB_FAILED)} == {"j1"}
 
 
+class PoolFuture(Future[Assembled]):
+    """Not done at the first look: the pool works when a page has been waiting a pass."""
+
+    def __init__(self, pool: DyingPool) -> None:
+        super().__init__()
+        self.pool = pool
+        self.looked = False
+
+    def done(self) -> bool:
+        if self.looked:
+            self.pool.work()
+        self.looked = True
+        return super().done()
+
+
+class DyingPool:
+    """Like a process pool: the pages in flight are assembled together, and if one of them
+    is a page of job ``poison``, the process dies and every page in flight fails with it."""
+
+    def __init__(self, poison: str) -> None:
+        self.assembler = fakes.FakeAssembler()
+        self.poison = poison
+        self.pending: list[tuple[PoolFuture, PageOutputs, bool]] = []
+
+    def warm_up(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+    def submit(self, page: PageOutputs, image: np.ndarray, final: bool) -> Future[Assembled]:
+        future = PoolFuture(self)
+        self.pending.append((future, page, final))
+        return future
+
+    def work(self) -> None:
+        batch, self.pending = self.pending, []
+        dies = any(page.page.job_id == self.poison for _, page, _ in batch)
+        for future, page, final in batch:
+            if dies:
+                future.set_exception(BrokenProcessPool("a process died"))
+            else:
+                image = np.zeros((1, 1, 3), dtype=np.uint8)
+                result = self.assembler.assemble(page, image, final=final)
+                future.set_result(Assembled(result, 1))
+
+
+def test_a_page_that_kills_its_assembly_process_fails_only_its_own_job(tmp_path: Path) -> None:
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    cat = load_catalog(catalog)
+    worker = Worker(WorkerId("w0"), fakes.FakeRuntime(), cat.models, PPStructureV3())
+    log = tmp_path / "events.jsonl"
+    finished = run(InProcessPool([worker]), catalog, log, jobs=3, assembly=DyingPool("j1"))
+    assert sorted(str(p.page.job_id) for p, _ in finished) == ["j0", "j0", "j2", "j2"]
+    assert {e["job"] for e in read_events(log, Ev.JOB_FAILED)} == {"j1"}
+
+
 class NeverAnswers(InProcessPool):
     def receive(self, timeout_ms: int) -> list[Result]:
         return []

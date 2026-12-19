@@ -12,14 +12,14 @@ from pathlib import Path
 
 from schedocr.config import defaults
 from schedocr.config.loader import Catalog, load_catalog, load_profiles, save_profiles
-from schedocr.core.commands import Evict, Load, Run
+from schedocr.core.commands import Evict, Run
 from schedocr.core.ids import WorkerId
 from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ModelProfile, ProfileSet
 from schedocr.core.units import GIB, MIB
 from schedocr.profiling.build import ModelReport, profile_model
 from schedocr.profiling.inputs import collect_tasks, page_paths
-from schedocr.profiling.measure import Profiler
+from schedocr.profiling.measure import Profiler, load_model
 from schedocr.runtime.base import Runtime, runtimes
 from schedocr.runtime.budget import BudgetSplit
 from schedocr.worker.worker import Worker
@@ -56,8 +56,11 @@ def run_session(cfg: SessionConfig) -> list[ModelReport]:
 
     With ``kinds``, only those kinds are measured again and replace theirs in the existing
     profile ``out``; its context, measured after every model ran, is kept."""
-    if cfg.kinds and not cfg.out.exists():
-        raise FileNotFoundError(f"{cfg.out}: profiling some kinds updates an existing profile")
+    if cfg.kinds:
+        if not cfg.out.exists():
+            raise FileNotFoundError(f"{cfg.out}: profiling some kinds updates an existing profile")
+        if (gpu := load_profiles(cfg.out).gpu) != cfg.gpu:
+            raise ValueError(f"{cfg.out} is for {gpu}, not {cfg.gpu}")
     catalog, workflow, runtime = _start(cfg)
     worker = Worker(WorkerId("profiler"), runtime, catalog.models, workflow)
     profiler = Profiler(worker, runtime)
@@ -112,9 +115,11 @@ def _update(
     samples = samples_path(out)
     lines = samples.read_text().splitlines() if samples.exists() else []
     other = [ln for ln in lines if ModelKey.parse(json.loads(ln)["model"]).kind not in kinds]
-    save_samples(reports, samples)
-    with samples.open("a", encoding="utf-8") as f:
+    partial = samples.with_suffix(".partial")
+    save_samples(reports, partial)
+    with partial.open("a", encoding="utf-8") as f:
         f.writelines(ln + "\n" for ln in other)
+    partial.replace(samples)  # the old samples stay whole until the new ones are
 
 
 def _start(cfg: SessionConfig) -> tuple[Catalog, Workflow, Runtime]:
@@ -156,7 +161,7 @@ def measure_context(cfg: SessionConfig) -> int:
         worker, workflow, catalog.use, page_paths(cfg.pages, cfg.seed), min_pages=1, min_per_kind=1
     )
     for kind, model in catalog.use.items():
-        worker.handle(Load(worker.worker_id, model))
+        load_model(worker, model)
         worker.handle(Run(worker.worker_id, model, (tasks[kind][0],)))
         worker.handle(Evict(worker.worker_id, model))
     return Profiler(worker, runtime).context_bytes()

@@ -122,3 +122,21 @@ def test_profiling_some_kinds_needs_a_profile_to_update(tmp_path: Path) -> None:
     )
     with pytest.raises(FileNotFoundError, match="updates an existing profile"):
         session.run_session(cfg)
+
+
+def test_profiling_some_kinds_keeps_to_the_profile_s_gpu(tmp_path: Path) -> None:
+    from schedocr.config.loader import save_profiles
+    from schedocr.profiling import session
+
+    out = tmp_path / "p.yaml"
+    save_profiles(ProfileSet("gpu A", 1, [profile(TaskKind.FORMULA)]), out, "first run")
+    cfg = session.SessionConfig(
+        catalog=fakes.fake_catalog(tmp_path / "models.yaml"),
+        pages=tmp_path,
+        out=out,
+        gpu="gpu B",
+        runtime="fake",
+        kinds=(TaskKind.FORMULA,),
+    )
+    with pytest.raises(ValueError, match="is for gpu A, not gpu B"):
+        session.run_session(cfg)

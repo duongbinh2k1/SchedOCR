@@ -99,9 +99,11 @@ class Planner:
         # tasks that were running when a worker died: run alone after that; a second death
         # fails their job (02-architecture §2.5)
         self._crashed: set[TaskId] = set()
-        # free memory at which loading a model ran out of memory: it is loaded again only
-        # with more room than that
-        self._load_floor: dict[ModelKey, int] = {}
+        # per worker, the free memory at which loading a model ran out of memory: it is
+        # loaded there again only with more room; an OOM with the worker empty may be
+        # transient and is retried once (§3.7). Forgotten when the worker restarts.
+        self._load_floor: dict[tuple[WorkerId, ModelKey], int] = {}
+        self._empty_load_oom: set[tuple[WorkerId, ModelKey]] = set()
         self._place(policies.placement.initial(self._placement_view()), 0)
 
     # --- inputs -------------------------------------------------------------------------
@@ -162,6 +164,9 @@ class Planner:
             raise ValueError(f"{worker_id} is alive")
         worker.alive = True
         worker.running = None
+        for key in [k for k in self._load_floor if k[0] == worker_id]:
+            del self._load_floor[key]
+        self._empty_load_oom = {k for k in self._empty_load_oom if k[0] != worker_id}
         self._emit(Ev.WORKER_RESTARTED, now_ns, worker=worker_id)
         self._place(self._coverage.restarted(worker_id, self._workers), now_ns)
 
@@ -280,9 +285,8 @@ class Planner:
 
     def _fits(self, worker: WorkerState, model: ModelKey) -> bool:
         free = worker.free_bytes()
-        return self._profiles[model].weights_bytes <= free and free > self._load_floor.get(
-            model, -1
-        )
+        floor = self._load_floor.get((worker.worker_id, model), -1)
+        return self._profiles[model].weights_bytes <= free and free > floor
 
     def _models_of(self, worker: WorkerState) -> list[ModelKey]:
         return [self._use[k] for k in sorted(worker.kinds)]
@@ -362,11 +366,19 @@ class Planner:
             self._book.requeue(result.tasks)
 
     def _load_oom(self, worker: WorkerState, result: LoadOom, now_ns: int) -> None:
-        """Loading needs more room than the worker had: the model is loaded again only with
-        more free memory, after evictions; if nothing can be evicted, its work fails here
-        like work whose model does not fit (§3.7)."""
+        """Loading needs more room than the worker had: the model is loaded there again only
+        with more free memory, after evictions. With the worker empty the OOM may be
+        transient: it is tried once more as it is; a second such OOM means the model cannot
+        load on this worker, and its work there fails like work whose model does not fit
+        (§3.7)."""
         room = worker.free_bytes()
-        self._load_floor[result.model] = max(self._load_floor.get(result.model, -1), room)
+        key = (worker.worker_id, result.model)
+        if room < worker.room_with_only(0):
+            self._load_floor[key] = max(self._load_floor.get(key, -1), room)
+        elif key in self._empty_load_oom:
+            self._load_floor[key] = room
+        else:
+            self._empty_load_oom.add(key)
         self._emit(
             Ev.OOM, now_ns, worker=worker.worker_id, model=str(result.model), size=0,
             room_bytes=room,
