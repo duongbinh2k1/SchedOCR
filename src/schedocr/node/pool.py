@@ -129,7 +129,11 @@ class ProcessPool:
         while self._starting:
             died += self.receive(READY_POLL_MS)
         failures = [f"{w} did not start: {why}" for w, why in self.started() if why is not None]
-        failures += [f"{r.worker} died while starting: {r}" for r in died]
+        failures += [
+            f"{r.worker} died before the others were ready: {r.reason}"
+            for r in died
+            if isinstance(r, WorkerDied)
+        ]
         if failures:
             self.close()
             raise RuntimeError("; ".join(failures))
@@ -291,4 +295,6 @@ def _stop(proc: BaseProcess) -> None:
         proc.join(timeout=5)
     if proc.is_alive():
         proc.kill()
-    proc.join()
+        proc.join(timeout=5)
+    if proc.is_alive():  # in an uninterruptible call: it goes when the call returns
+        log.error("%s did not exit after SIGKILL; going on without it", proc.name)

@@ -6,6 +6,8 @@ import itertools
 import time
 from pathlib import Path
 
+import pytest
+
 from schedocr.core.units import GIB, MIB
 from schedocr_bench.memory_check import DeviceWatch
 from schedocr_bench.verdict import problems
@@ -16,7 +18,7 @@ FAILED = "failed the memory check (memory.json)"
 def watch(tmp_path: Path, readings: list[int]) -> DeviceWatch:
     """A watch whose device reads ``readings`` in turn, then stays at the last."""
     values = itertools.chain(readings, itertools.repeat(readings[-1]))
-    return DeviceWatch(tmp_path, lambda: next(values), total_bytes=16 * GIB, every_s=0.001)
+    return DeviceWatch(tmp_path, lambda: next(values), 16 * GIB, read_busy=lambda: 0, every_s=0.001)
 
 
 def run_through(w: DeviceWatch, samples: int) -> None:
@@ -55,9 +57,22 @@ def test_a_gpu_run_without_a_check_is_not_reported(tmp_path: Path) -> None:
 
 
 def test_the_gpu_counts_as_free_by_what_processes_use(tmp_path: Path) -> None:
-    w = DeviceWatch(tmp_path, lambda: 1126 * MIB, 16 * GIB, every_s=0.001,
-                    read_busy=lambda: 2 * GIB)  # fmt: skip
+    w = DeviceWatch(tmp_path, lambda: 1126 * MIB, 16 * GIB, read_busy=lambda: 2 * GIB,
+                    every_s=0.001, free_wait_s=0.0)  # fmt: skip
     run_through(w, 3)
     check = w.check(1, 4 * GIB, {})
     assert check.busy_at_start_bytes == 2 * GIB and not check.free_at_start
     assert FAILED in problems(tmp_path)
+
+
+def test_a_run_waits_for_the_previous_one_to_free_the_gpu(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from schedocr_bench import memory_check
+
+    monkeypatch.setattr(memory_check, "FREE_POLL_S", 0.001)
+    busy = iter([3 * GIB, 2 * GIB, 900 * MIB])  # the last run's workers going away
+    w = DeviceWatch(tmp_path, lambda: GIB, 16 * GIB, read_busy=lambda: next(busy),
+                    every_s=0.001)  # fmt: skip
+    run_through(w, 3)
+    assert w.check(1, 4 * GIB, {}).free_at_start and FAILED not in problems(tmp_path)
