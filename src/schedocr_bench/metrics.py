@@ -145,11 +145,16 @@ def configuration(run: str) -> str:
     return re.sub(r"_r\d+$", "", run)
 
 
+Summary = tuple[float, float, float, int]  # mean, min, max, over how many repeats
+
+
 def summarize(
     runs: Mapping[str, RunMetrics],
-) -> dict[str, tuple[int, dict[str, tuple[float, float, float]]]]:
+) -> dict[str, tuple[int, dict[str, Summary]]]:
     """Per configuration: the number of repeats and, per field of SUMMARY_FIELDS, the mean,
-    min and max over them (04-experiments §4.1: mean and min-max over repeats)."""
+    min and max over them (04-experiments §4.1: mean and min-max over repeats). A repeat
+    where a field is NaN (no short job done, say) is left out of that field, and the count
+    says so; NaN if no repeat has it."""
     groups: dict[str, list[RunMetrics]] = {}
     for name, metrics in runs.items():
         groups.setdefault(configuration(name), []).append(metrics)
@@ -157,8 +162,11 @@ def summarize(
     for config, ms in groups.items():
         fields = {}
         for f in SUMMARY_FIELDS:
-            values = [float(getattr(m, f)) for m in ms]
-            fields[f] = (sum(values) / len(values), min(values), max(values))
+            values = [v for m in ms if not math.isnan(v := float(getattr(m, f)))]
+            if values:
+                fields[f] = (sum(values) / len(values), min(values), max(values), len(values))
+            else:
+                fields[f] = (math.nan, math.nan, math.nan, 0)
         out[config] = (len(ms), fields)
     return out
 

@@ -9,7 +9,13 @@ from types import SimpleNamespace
 import pytest
 
 from schedocr.core.units import GIB, MIB
-from schedocr_bench.client import MAX_ARRIVAL_LAG_MS, Played, Sent, report
+from schedocr_bench.client import (
+    MAX_ARRIVAL_LAG_MS,
+    MAX_ARRIVAL_LAG_P95_MS,
+    Played,
+    Sent,
+    report,
+)
 from schedocr_bench.memory_check import MemoryCheck
 from schedocr_bench.tracking import params_of
 from schedocr_bench.verdict import problems, write_verdict
@@ -47,10 +53,28 @@ def test_the_load_offered_is_judged_by_when_the_server_stamped_each_job() -> Non
     start = 5_000 * MS
     on_time = report(Played(start, sends), {"a": start + 3 * MS, "b": start + 104 * MS})
     assert on_time.ok and on_time.arrival_lag_max_ms == 4
-    late = report(Played(start, sends), {"a": start + 3 * MS, "b": start + 200 * MS})
+    late = report(Played(start, sends), {"a": start + 3 * MS, "b": start + 700 * MS})
     assert not late.ok and late.arrival_lag_max_ms > MAX_ARRIVAL_LAG_MS
     refused = report(Played(start, [*sends[:1], Sent("b", 0, 0, 0, 503)]), {"a": start})
     assert not refused.ok and refused.accepted == 1
+
+
+def test_one_late_job_does_not_throw_a_run_away_but_many_or_a_very_late_one_does() -> None:
+    # twenty jobs: a nearest-rank p99 is the slowest one
+    start = 5_000 * MS
+
+    def played(lags_ms: list[int]) -> tuple[Played, dict[str, int]]:
+        sends = [Sent(f"j{i}", i * 1000 * MS, i * 1000 * MS, i * 1000 * MS, 202) for i in range(20)]
+        return Played(start, sends), {
+            f"j{i}": start + i * 1000 * MS + lag * MS for i, lag in enumerate(lags_ms)
+        }
+
+    one_hiccup = report(*played([2] * 19 + [67]))
+    assert one_hiccup.ok and one_hiccup.arrival_lag_max_ms == 67
+    many_late = report(*played([2] * 18 + [int(MAX_ARRIVAL_LAG_P95_MS) + 10] * 2))
+    assert not many_late.ok and many_late.arrival_lag_p95_ms > MAX_ARRIVAL_LAG_P95_MS
+    one_very_late = report(*played([2] * 19 + [int(MAX_ARRIVAL_LAG_MS) + 1]))
+    assert not one_very_late.ok
 
 
 def test_a_run_s_configuration_becomes_flat_parameters() -> None:
@@ -84,6 +108,33 @@ def test_a_run_that_breaks_off_still_gets_a_verdict(
     found = replay_module.replay(None, cfg)  # type: ignore[arg-type]
     assert found[0].startswith("CRASHED: RuntimeError('the server was not ready')")
     assert json.loads((tmp_path / "run" / "verdict.json").read_text())["ok"] is False
+
+
+def test_a_run_on_a_busy_gpu_breaks_off_before_its_server_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from schedocr_bench import memory_check
+    from schedocr_bench import replay as replay_module
+    from schedocr_bench.memory_check import DeviceWatch
+
+    monkeypatch.setattr(memory_check, "FREE_POLL_S", 0.001)
+    busy = DeviceWatch(tmp_path, lambda: 3 * GIB, 16 * GIB, read_busy=lambda: 2 * GIB,
+                       every_s=0.001, free_wait_s=0.01)  # fmt: skip
+    monkeypatch.setattr(replay_module, "nvml_watch", lambda out, device: busy)
+    served: list[bool] = []
+
+    def serve(*_: object) -> list[str]:
+        served.append(True)
+        return []
+
+    monkeypatch.setattr(replay_module, "_serve_and_play", serve)
+    monkeypatch.setattr(replay_module, "_start_run", lambda trace, cfg: cfg.out.mkdir())
+    cfg = SimpleNamespace(
+        out=tmp_path / "run", watch_memory=True, node=SimpleNamespace(device_index=0)
+    )
+    found = replay_module.replay(None, cfg)  # type: ignore[arg-type]
+    assert found[0].startswith("CRASHED: GpuBusyError('the GPU is busy: processes use 2048 MiB")
+    assert not served  # no server was started on it
 
 
 def test_a_memory_check_without_its_samples_fails() -> None:

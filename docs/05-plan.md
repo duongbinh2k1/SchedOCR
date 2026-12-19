@@ -75,13 +75,12 @@ deploy/                  docker compose: Prometheus (alert rules), Loki + Alloy 
 - [x] E. Prometheus sink and Grafana dashboard; MLflow logging of runs
 - [x] F. Docs; GPU tests; a short parity run against the old numbers (D-23)
 - [x] G. Monitoring that keeps its history: Loki and Alloy for the logs, Prometheus alert rules, the dashboard by bottleneck (07-environment §7.3)
-- [ ] H. Profile again with the current tool; E0–E3 rerun (D-24)
+- [ ] H. Profile again with the current tool; E0–E3 rerun (D-24, D-25)
 
 ## 5.5. Designed but not done
 
 Kept here so that none of it is mistaken for done.
 
-- A tool aggregating repeats (04-experiments §4.1); `report` shows runs one by one.
 - Quality of P's output: not scored (the scorer was removed, D-15). P runs the same models with the same pre- and post-processing as B0, which matched the reference on 100 pages (D-11).
 - No comparison with an industrial serving system (PaddleX serving, D-12, removed in D-15).
 - A swapped model (another formula model or a second runtime) showing the planner adapts with only an adapter and a profile (C4; D-15).

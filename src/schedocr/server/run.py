@@ -131,7 +131,6 @@ def serve(cfg: ServeConfig) -> None:
 
 
 def _serve(cfg: ServeConfig) -> None:
-
     refs: dict[PageId, PageRef] = {}
     with ExitStack() as stack:
         # bound first: a port in use fails at once, not after the workers have warmed up
@@ -225,8 +224,9 @@ def _server_class() -> Any:
     class Server(uvicorn.Server):
         """On the first SIGINT or SIGTERM the node stops taking jobs and finishes those it
         has, while the HTTP side keeps answering (status, results); the server exits once
-        the node is done. A second signal stops the HTTP side at once; after that, a signal
-        aborts (the workers exit with the server).
+        the node is done. A second signal stops the HTTP side; a third stops it without
+        waiting for requests still open; once it has stopped, a signal aborts (the workers
+        exit with the server).
 
         The signal handler only notes the signal: the main thread may be anywhere, inside a
         write to stderr or holding the job queue's lock, so the work (a log line, closing
@@ -239,10 +239,12 @@ def _server_class() -> Any:
             self._draining = False
 
         def handle_exit(self, sig: int, frame: FrameType | None) -> None:
-            if self._signalled:
+            if self.should_exit:  # a third: uvicorn stops waiting for open connections
+                self.force_exit = True
+            elif self._signalled:
                 self.should_exit = True
-                return
-            self._signalled = True
+            else:
+                self._signalled = True
 
         async def on_tick(self, counter: int) -> bool:
             if self._signalled and not self._draining:

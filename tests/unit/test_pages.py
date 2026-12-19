@@ -85,3 +85,28 @@ def test_pages_are_read_ahead_only_up_to_the_limit_and_a_needed_page_does_not_wa
         images.get(page)
     images.close()
     assert sorted(reads) == ["p0", "p1", "p2", "p3", "p4"]  # each read once
+
+
+def test_a_page_whose_decoding_hangs_fails_instead_of_holding_up_the_node(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+    import time
+
+    from schedocr.node import images as module
+
+    monkeypatch.setattr(module, "READ_TIMEOUT_S", 0.2)
+    stuck = threading.Event()
+
+    def read(page: Page) -> np.ndarray:
+        stuck.wait(10)
+        return np.zeros((page.height, page.width, 3), np.uint8)
+
+    images = PageImages(read)
+    page = Page(PageId("j-p0"), JobId("j"), 0, 20, 10)
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        images.get(page)
+    images.close()  # not waiting for the decode either
+    assert time.monotonic() - started < 2
+    stuck.set()

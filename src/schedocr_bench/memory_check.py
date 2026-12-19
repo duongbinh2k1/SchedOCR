@@ -1,15 +1,18 @@
 """The memory check every result goes through (04-experiments §4.1).
 
-A thread samples device memory through the whole run, so the peak is the run's peak and
-not one reading after each batch. After the run:
+Before the run, the GPU must be free (memory used by processes <= BUSY_BYTES, the
+driver's reservation apart, as ``env-check`` reads it, two readings in a row): memory still
+held by an earlier run, or by another process, would count in the baseline and loosen the
+check. A run waits up to FREE_WAIT_S for it, else breaks off (GpuBusyError: CRASHED, run
+again) before its server starts; ``free_at_start`` in the check records it all the same.
+
+A thread then samples device memory through the whole run, so the peak is the run's peak
+and not one reading after each batch. After the run:
 
 - every worker stayed within its budget: on WSL2 the device reading is device-wide, so
   the check is on the sum, device peak - baseline <= workers x (budget + tolerance); each
   worker's allocator high-water mark is recorded beside it;
-- the whole GPU stayed below capacity - headroom;
-- the GPU was free when the run started (memory used by processes <= BUSY_BYTES, the
-  driver's reservation apart, as ``env-check`` reads it): memory still held by an earlier
-  run, or by another process, would count in the baseline and loosen the check.
+- the whole GPU stayed below capacity - headroom.
 
 A run that fails is kept on disk but marked, and ``report`` leaves it out.
 """

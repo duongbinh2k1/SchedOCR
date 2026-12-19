@@ -33,9 +33,6 @@ READY_POLL_MS = 200
 
 
 class WorkerPool(Protocol):
-    @property
-    def workers(self) -> Sequence[WorkerId]: ...
-
     def send(self, worker: WorkerId, request: Request) -> None:
         """Start a request; the worker must have replied to the previous one."""
         ...
@@ -72,6 +69,7 @@ class InProcessPool:
 
     @property
     def workers(self) -> Sequence[WorkerId]:
+        """Its workers (the node does not ask: the planner knows them)."""
         return list(self._workers)
 
     def send(self, worker: WorkerId, request: Request) -> None:
@@ -210,7 +208,13 @@ class ProcessPool:
 
     @property
     def workers(self) -> Sequence[WorkerId]:
-        return [w for w in self._socks if not self._socks[w].closed]  # not discarded
+        """The workers with a process, up or starting (not one that failed to start or
+        died and was not restarted); the node does not ask: the planner knows them."""
+        return [
+            w
+            for w, sock in self._socks.items()
+            if not sock.closed and (w in self._starting or self._procs[w].is_alive())
+        ]
 
     def send(self, worker: WorkerId, request: Request) -> None:
         if worker in self._busy:
@@ -221,7 +225,9 @@ class ProcessPool:
         except zmq.Again:
             proc = self._procs[worker]
             proc.join(timeout=1)
-            self._died.append(WorkerDied(worker, f"process gone (exit code {proc.exitcode})"))
+            self._died.append(
+                WorkerDied(worker, f"process gone (exit code {proc.exitcode})", sent=False)
+            )
             self._forget(worker)
             return
         self._busy.add(worker)

@@ -39,8 +39,8 @@ def problems(run: Path) -> list[str]:
     elif not client["ok"]:
         found.append(
             f"the client did not offer the trace's load: {client['accepted']} of "
-            f"{client['jobs']} jobs accepted, arrival lag p99 "
-            f"{client['arrival_lag_p99_ms']:.0f} ms"
+            f"{client['jobs']} jobs accepted, arrival lag p95 "
+            f"{client['arrival_lag_p95_ms']:.0f} ms, max {client['arrival_lag_max_ms']:.0f} ms"
         )
     return found
 

@@ -7,7 +7,7 @@ English everywhere: docs, code, comments, commit messages, event names.
 ## 6.2. Code
 
 - Python 3.11–3.12, type hints everywhere; `mypy --strict` on `src/`.
-- `ruff` for lint and format, line length 100. `make setup` installs pre-commit hooks that run ruff, ruff format and mypy from the project venv (same versions as `make lint`).
+- `ruff` for lint and format, line length 100. `make setup` installs pre-commit hooks that run ruff, ruff format and mypy from the project venv (same versions as `make lint`, which, like `make typecheck`, covers `src`, `tests` and `scripts`).
 - Dataclasses with `slots=True` for state; frozen where possible.
 - The planner is pure: no imports of Paddle, ZeroMQ, `time`, `os`, or file I/O (enforced by a test). Randomness, if any, comes from a seeded generator passed in.
 - Comments explain *why*; names explain *what*.

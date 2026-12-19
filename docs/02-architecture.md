@@ -101,6 +101,7 @@ src/schedocr/
                image and assembly pools, stall detection; build.py starts a node from its config
   profiling/   profiling tool: sweeps → profile YAML
   lifecycle.py child processes exit when their parent is gone
+  logs.py      one log format (ISO times) for the server and its child processes
   eventlog.py  JSONL event log writer and reader (event names live in core)
   pages.py     documents (PDF, images) to page sizes and BGR page images
   plugins.py   the built-in plugin modules, imported once by entry points

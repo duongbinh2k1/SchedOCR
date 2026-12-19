@@ -12,7 +12,7 @@ import fakes
 from schedocr.core.events import Ev
 from schedocr.core.ids import WorkerId
 from schedocr.eventlog import read_events
-from schedocr.node.assembly import ProcessAssembly
+from schedocr.node.assembly import ProcessAssembly, processes_of
 from schedocr.node.pool import ProcessPool
 from schedocr.worker.process import WorkerConfig
 
@@ -44,6 +44,8 @@ def test_warm_up_waits_for_a_slow_assembly_process(
     assembly = ProcessAssembly("ppstructure-fake", processes=2, plugins=("fakes", "slow_first"))
     try:
         assembly.warm_up()  # one process starts 3 s after the other
+        # the processes the cleanup stops are found
+        assert len([p for p in processes_of(assembly._pool) if p.is_alive()]) == 2
     finally:
         assembly.close()
 
@@ -96,6 +98,37 @@ def test_the_other_workers_go_on_while_one_restarts(tmp_path: Path) -> None:
         while p.starting and time.monotonic() < deadline:
             p.receive(100)
         assert p.started() == [(w0, None)]
+    finally:
+        p.close()
+
+
+def test_a_request_to_a_process_already_gone_is_reported_as_not_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import zmq
+
+    from schedocr.config.loader import load_catalog
+    from schedocr.core.commands import Load as LoadCommand
+    from schedocr.core.commands import WorkerDied
+    from schedocr.worker.protocol import Request
+
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    model = next(iter(load_catalog(catalog).use.values()))
+    w0 = WorkerId("w0")
+    p = pool(catalog, ["w0"])
+    try:
+        p._procs[w0].kill()
+        p._procs[w0].join()
+
+        def no_peer(*args: object, **kwargs: object) -> None:
+            raise zmq.Again()
+
+        monkeypatch.setattr(p._socks[w0], "send", no_peer)
+        p.send(w0, Request(LoadCommand(w0, model)))
+        replies = p.receive(100)
+        assert [(type(r), r.sent) for r in replies if isinstance(r, WorkerDied)] == [
+            (WorkerDied, False)
+        ]
     finally:
         p.close()
 
@@ -258,12 +291,12 @@ def test_ctrl_c_is_left_to_the_node(tmp_path: Path) -> None:
         assert worker is not None
         for pid in [
             worker,
-            *assembly._pool._processes,
+            *(proc.pid for proc in processes_of(assembly._pool) if proc.pid is not None),
         ]:  # what a terminal's Ctrl-C does to the process group
             os.kill(pid, signal.SIGINT)
         time.sleep(1)
         assert p._procs[WorkerId("w0")].is_alive()
-        assert all(proc.is_alive() for proc in assembly._pool._processes.values())
+        assert all(proc.is_alive() for proc in processes_of(assembly._pool))
     finally:
         assembly.close()
         p.close()
@@ -323,5 +356,16 @@ def test_a_worker_restarted_again_while_starting_comes_back_once(tmp_path: Path)
             p.receive(100)
             started += p.started()
         assert started == [(w0, None)] and p.workers == [w0]
+    finally:
+        p.close()
+
+
+def test_a_worker_whose_process_is_gone_is_no_longer_listed(tmp_path: Path) -> None:
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    p = pool(catalog, ["w0", "w1"])
+    try:
+        p._procs[WorkerId("w0")].kill()
+        p._procs[WorkerId("w0")].join()
+        assert p.workers == [WorkerId("w1")]  # left down, as after its last restart
     finally:
         p.close()

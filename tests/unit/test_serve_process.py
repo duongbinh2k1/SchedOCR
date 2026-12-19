@@ -29,11 +29,11 @@ def _free_port() -> int:
 
 
 def _start(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *extra: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *extra: str, workflow: str = "ppstructure-fake"
 ) -> tuple[subprocess.Popen[bytes], str]:
     path = [str(Path(fakes.__file__).parent), *filter(None, [os.environ.get("PYTHONPATH")])]
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join(path))
-    catalog = fakes.fake_catalog(tmp_path / "models.yaml", workflow="ppstructure-fake")
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml", workflow=workflow)
     profiles = tmp_path / "profile.yaml"
     save_profiles(ProfileSet("fake", 50, [profile(k, "fake") for k in TaskKind]), profiles, "t")
     port = _free_port()
@@ -87,18 +87,24 @@ def test_ctrl_c_drains_without_killing_the_workers(
     image = tmp_path / "a.png"
     cv2.imwrite(str(image), np.full((200, 300, 3), 255, np.uint8))
     events = tmp_path / "events.jsonl"
-    proc, url = _start(tmp_path, monkeypatch, "--events", str(events), "--out", str(tmp_path / "o"))
+    # its page takes 2 s to assemble: the job is still in flight when the signal comes
+    args = ("--events", str(events), "--out", str(tmp_path / "o"), "--plugin", "slow_assembly")
+    proc, url = _start(tmp_path, monkeypatch, *args, workflow="ppstructure-slow")
     try:
+        origin = httpx.get(f"{url}/info").json()["clock_origin_ns"]
         with image.open("rb") as f:
             r = httpx.post(f"{url}/jobs?id=j0", files={"file": ("a.png", f, "image/png")})
         assert r.status_code == 202
+        signalled_ns = time.monotonic_ns() - origin
         os.killpg(proc.pid, signal.SIGINT)  # a terminal's Ctrl-C: the whole process group
         assert proc.wait(30) == 0
     finally:
         if proc.poll() is None:
             proc.kill()
-    names = [json.loads(line)["ev"] for line in events.read_text().splitlines()]
-    assert "job_done" in names and "worker_died" not in names
+    lines = [json.loads(line) for line in events.read_text().splitlines()]
+    [done] = [e for e in lines if e["ev"] == "job_done"]
+    assert done["ts_ns"] > signalled_ns  # it was finished after the signal
+    assert not any(e["ev"] == "worker_died" for e in lines)
 
 
 def test_the_deadline_rule_can_be_set(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -8,7 +8,7 @@
 | [04-experiments.md](04-experiments.md) | Hypotheses, baselines, workloads, metrics, protocol | Before running an experiment |
 | [05-plan.md](05-plan.md) | Roadmap, milestones, checklist | Start of each week |
 | [06-conventions.md](06-conventions.md) | Code, units, logging, testing, git | Before committing |
-| [07-environment.md](07-environment.md) | Hardware, software versions, WSL2 notes | Setting up a machine |
+| [07-environment.md](07-environment.md) | Hardware, software, WSL2 notes; commands, the bench, monitoring | Setting up a machine |
 | [08-decisions.md](08-decisions.md) | Decision log | Changing direction |
 
 ## Glossary

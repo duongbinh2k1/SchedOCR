@@ -1,14 +1,19 @@
 """Properties of the planner over random runs on the real profile (03-design §3.4-3.10).
 
 Each run: random jobs and model outputs, each model's true activations 0.8-1.6x the profile
-(which the planner cannot see), 1 % transient run OOMs, 2 % load OOMs and a few worker
-deaths. Whatever happens: the planner's memory accounting stays within each budget, every
-job ends (done or failed), the planner never stalls with work it could run, and with OOM
-recovery no job fails for an input that alone fits the most room its worker can give.
+(which the planner cannot see), 1 % transient run OOMs, 2 % load OOMs, a few worker deaths
+in any command, commands dropped and jobs failed by the node, and assembly asking for more
+tasks. Whatever happens, by what the workers hold (from their results, not the planner's
+accounting): no load goes over a budget, nothing is loaded twice or run or evicted
+unloaded, and with memory-aware batching no batch is sent that its estimate says does not
+fit; every job ends (done or failed), the planner never stalls with work it could run, and
+with OOM recovery no job fails for an input that alone fits the most room its worker can
+give.
 """
 
 from __future__ import annotations
 
+import math
 import random
 from pathlib import Path
 
@@ -44,10 +49,11 @@ from schedocr.core.errors import ConfigError
 from schedocr.core.events import Ev
 from schedocr.core.ids import JobId, PageId, WorkerId
 from schedocr.core.jobs import Job, Page, Task
-from schedocr.core.kinds import TaskKind
+from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.units import GIB
 from schedocr.planner.planner import Planner, WorkerSpec
 from schedocr.planner.policies import make_policies, resolve_switches
+from schedocr.workflow.base import TaskRequest
 from schedocr.workflow.ppstructure.workflow import PPStructureV3
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -86,11 +92,10 @@ def simulate(
     seed: int, preset: str, switches: tuple[str, ...], budget_gib: float, workers: int
 ) -> list[str] | None:
     rng = random.Random(seed)
-    policies = make_policies(PROFILES, **resolve_switches(preset, list(switches)))
-    specs = [
-        WorkerSpec(WorkerId(f"w{i}"), int(budget_gib * GIB), PROFILES.context_bytes)
-        for i in range(workers)
-    ]
+    chosen = resolve_switches(preset, list(switches))
+    policies = make_policies(PROFILES, **chosen)
+    budget = int(budget_gib * GIB)
+    specs = [WorkerSpec(WorkerId(f"w{i}"), budget, PROFILES.context_bytes) for i in range(workers)]
     try:
         p = Planner(PPStructureV3(), PROFILES, USE, specs, policies)
     except ConfigError:
@@ -107,33 +112,70 @@ def simulate(
         pending.append(Job.arrive(job, pages, at))
     jobs = {job.job_id for job in pending}
     now, deaths = 0, 0
-    running: dict[WorkerId, tuple[int, Command, int]] = {}  # finish, command, free then
+    running: dict[WorkerId, tuple[int, Command]] = {}  # finish, command
+    # what each worker holds by the results it sent, apart from the planner's accounting
+    held: dict[WorkerId, set[ModelKey]] = {s.worker_id: set() for s in specs}
     ended: set[str] = set()
     failed: dict[str, str] = {}
     fits_alone: dict[int, bool] = {}  # task id -> its true need fits the most room
+    extended: set[PageId] = set()
+
+    def free(worker: WorkerId) -> int:
+        weights = sum(PROFILES[m].weights_bytes for m in held[worker])
+        return budget - PROFILES.context_bytes - weights
+
     for _ in range(MAX_STEPS):
         while pending and pending[0].arrival_ns <= now:
             p.submit(pending.pop(0), now)
+        acted = False  # the node did something that may give an idle worker work
         for c in p.step(now):
-            worker = p._workers[c.worker]
-            assert worker.free_bytes() >= 0, f"{c.worker} accounted over its budget"
             took = 10**6
             if isinstance(c, Load):
+                assert c.model not in held[c.worker], f"{c.model} loaded twice"
+                assert PROFILES[c.model].weights_bytes <= free(c.worker), "over the budget"
                 took = PROFILES[c.model].load_ns
+            elif isinstance(c, Evict):
+                assert c.model in held[c.worker], f"{c.model} evicted but not loaded"
             elif isinstance(c, Run):
+                assert c.model in held[c.worker], f"{c.model} run but not loaded"
                 prof = PROFILES[c.model]
                 px = prof.spec.resize.batch_px([(t.width, t.height) for t in c.tasks])
+                if chosen["batch"] == "memory" and len(c.tasks) > 1:
+                    scale = policies.oom.scale(c.model)
+                    estimate = math.ceil(prof.activation_bytes(len(c.tasks), px) * scale)
+                    assert estimate <= free(c.worker), "a batch expected not to fit"
+                if rng.random() < 0.005:  # every job of the batch failed before it was sent
+                    for job_id in {t.job_id for t in c.tasks}:
+                        p.fail_job(job_id, "dropped", now)
+                    p.command_dropped(c.worker)
+                    acted = True
+                    continue
                 took = prof.run_base_ns + int(
                     prof.run_per_item_ns * len(c.tasks) + prof.run_per_px_ns * px
                 )
-            running[c.worker] = (now + took, c, worker.free_bytes())
+            running[c.worker] = (now + took, c)
+        gave_up: set[JobId] = set()
         for page in p.take_ready():
-            p.complete_page(page.page.page_id, now)
+            page_id = page.page.page_id
+            acted = True
+            if page.page.job_id in gave_up:
+                continue  # another page of its job failed it in this pass (as the node does)
+            if rng.random() < 0.01:  # its assembly failed
+                p.fail_job(page.page.job_id, "assembly", now)
+                gave_up.add(page.page.job_id)
+            elif page_id not in extended and rng.random() < 0.05:  # assembly needs more
+                extended.add(page_id)
+                box = (0, 0, min(300, page.page.width), min(40, page.page.height))
+                p.extend_page(page_id, [TaskRequest(TaskKind.TEXT_REC, box)])
+            else:
+                p.complete_page(page_id, now)
         for e in p.take_events():
             if e.ev in (Ev.JOB_DONE, Ev.JOB_FAILED):
                 ended.add(e.fields["job"])
             if e.ev is Ev.JOB_FAILED:
                 failed[e.fields["job"]] = e.fields["reason"]
+        if not running and acted:
+            continue
         if not running:
             if pending:
                 now = pending[0].arrival_ns
@@ -141,25 +183,29 @@ def simulate(
             assert p.idle, f"stalled with work left: {p.describe()}"
             break
         worker_id = min(running, key=lambda w: running[w][0])
-        finish, c, room = running.pop(worker_id)
+        finish, c = running.pop(worker_id)
         now = max(now, finish)
         result: Result
-        if isinstance(c, Load):
+        if deaths < 3 and rng.random() < 0.003:
+            deaths += 1
+            result = WorkerDied(worker_id, "killed")
+            held[worker_id].clear()
+        elif isinstance(c, Load):
             ok = rng.random() >= 0.02
             result = Loaded(worker_id, c.model, 1, TIMING) if ok else LoadOom(worker_id, c.model)
+            if ok:
+                held[worker_id].add(c.model)
         elif isinstance(c, Evict):
             result = Evicted(worker_id, c.model, TIMING)
+            held[worker_id].discard(c.model)
         else:
             assert isinstance(c, Run)
             prof = PROFILES[c.model]
             px = prof.spec.resize.batch_px([(t.width, t.height) for t in c.tasks])
             need = prof.activation_bytes(len(c.tasks), px) * true_scale[c.model]
-            if deaths < 2 and rng.random() < 0.003:
-                deaths += 1
-                result = WorkerDied(worker_id, "killed")
-            elif need > room or rng.random() < 0.01:
+            if need > free(worker_id) or rng.random() < 0.01:
                 if len(c.tasks) == 1:
-                    most = p._workers[worker_id].room_with_only(prof.weights_bytes)
+                    most = budget - PROFILES.context_bytes - prof.weights_bytes
                     fits_alone[c.tasks[0].task_id] = need <= most
                 result = RunOom(worker_id, c.model, c.tasks)
             else:
@@ -171,11 +217,13 @@ def simulate(
     else:
         pytest.fail(f"no end after {MAX_STEPS} steps: {p.describe()}")
     assert ended == jobs, f"jobs that never ended: {jobs - ended}"
-    needless = [
-        reason
-        for reason in failed.values()
-        if "does not fit" in reason and fits_alone.get(int(reason.split()[0]), False)
-    ]
+    # "<task id> does not fit <worker>": an input that failed alone; "<model> does not
+    # fit": a model that cannot load (not an input's failure)
+    needless = []
+    for reason in failed.values():
+        first = reason.split()[0]
+        if "does not fit" in reason and first.isdigit() and fits_alone.get(int(first), False):
+            needless.append(reason)
     return needless
 
 

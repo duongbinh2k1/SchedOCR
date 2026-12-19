@@ -3,9 +3,11 @@ server is doing, then the client waits until every job has ended.
 
 Every send is logged with when it was due, sent and accepted. What counts is when the
 server stamped each job's arrival, against when it was due: that delay is added to every
-latency the run measures (and pushes the deadline later). A run where it is large (p99 over
-``MAX_ARRIVAL_LAG_MS``) did not offer the trace's load as the trace says and is not
-reported.
+latency the run measures (and pushes the deadline later). A run where it is large did not
+offer the trace's load as the trace says and is not reported: most jobs late (p95 over
+``MAX_ARRIVAL_LAG_P95_MS``), or any job very late (over ``MAX_ARRIVAL_LAG_MS``). With some
+twenty jobs a run, a p99 is the slowest job: one hiccup of a few tens of ms (a GIL pause)
+would throw a run away while its latencies, tens of seconds, barely change.
 """
 
 from __future__ import annotations
@@ -23,7 +25,8 @@ from schedocr_bench.metrics import percentile
 from schedocr_bench.trace import Trace, TraceJob
 
 CLIENT_FILE = "client.json"
-MAX_ARRIVAL_LAG_MS = 50.0
+MAX_ARRIVAL_LAG_P95_MS = 50.0
+MAX_ARRIVAL_LAG_MS = 500.0  # any one job
 POLL_S = 0.5
 SLEEP_STEP_S = 0.05
 TIMEOUT_S = 600.0
@@ -60,8 +63,8 @@ class Played:
 class ClientReport:
     jobs: int
     accepted: int
-    send_lag_p99_ms: float  # the client's own lateness in sending
-    arrival_lag_p99_ms: float  # server stamp - due: what the run's latencies include
+    send_lag_p95_ms: float  # the client's own lateness in sending
+    arrival_lag_p95_ms: float  # server stamp - due: what the run's latencies include
     arrival_lag_max_ms: float
     ok: bool
 
@@ -145,14 +148,17 @@ def report(played: Played, arrivals: Mapping[str, int]) -> ClientReport:
         (arrivals[s.job] - played.start_ns - s.due_ns) / 1e6 for s in sends if s.job in arrivals
     ]
     accepted = sum(s.status == 202 for s in sends)
-    p99 = percentile(lags, 99) if lags else 0.0
+    p95 = percentile(lags, 95) if lags else 0.0
+    most = max(lags, default=0.0)
     return ClientReport(
         jobs=len(sends),
         accepted=accepted,
-        send_lag_p99_ms=percentile(send_lags, 99) if send_lags else 0.0,
-        arrival_lag_p99_ms=p99,
-        arrival_lag_max_ms=max(lags, default=0.0),
-        ok=accepted == len(sends) == len(lags) and p99 <= MAX_ARRIVAL_LAG_MS,
+        send_lag_p95_ms=percentile(send_lags, 95) if send_lags else 0.0,
+        arrival_lag_p95_ms=p95,
+        arrival_lag_max_ms=most,
+        ok=accepted == len(sends) == len(lags)
+        and p95 <= MAX_ARRIVAL_LAG_P95_MS
+        and most <= MAX_ARRIVAL_LAG_MS,
     )
 
 

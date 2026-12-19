@@ -11,8 +11,8 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 
 
-# what a run is made of, from the repository root (docs, tests and deploy/ are not)
-# the same paths as CODE in scripts/lib.sh
+# what a run is made of, from the repository root (docs, tests and deploy/ are not); also
+# scripts/lib.sh's list (it reads this line)
 CODE = (":/src", ":/configs", ":/scripts", ":/pyproject.toml")
 
 

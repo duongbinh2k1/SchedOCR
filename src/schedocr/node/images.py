@@ -18,6 +18,9 @@ from schedocr.core.jobs import Page
 
 READ_THREADS = 4
 READ_AHEAD = 16  # pages decoded before a worker needs them
+# a page not decoded by then fails its job: the loop waits for it, and a decoder that hangs
+# would hold up every worker (the loop's stall check cannot run meanwhile)
+READ_TIMEOUT_S = 300.0
 
 
 class PageImages:
@@ -50,7 +53,7 @@ class PageImages:
             self._images[page.page_id] = self._now.submit(self._checked, page)
         self._ahead.discard(page.page_id)
         self._fill()
-        return self._images[page.page_id].result()
+        return self._images[page.page_id].result(timeout=READ_TIMEOUT_S)
 
     def release(self, page_id: PageId) -> None:
         self._waiting.pop(page_id, None)
@@ -61,8 +64,9 @@ class PageImages:
         self._fill()
 
     def close(self) -> None:
-        self._pool.shutdown(cancel_futures=True)
-        self._now.shutdown(cancel_futures=True)
+        # no waiting for a decode under way (it may hang): its result is not needed
+        self._pool.shutdown(wait=False, cancel_futures=True)
+        self._now.shutdown(wait=False, cancel_futures=True)
 
     def _fill(self) -> None:
         while self._waiting and len(self._ahead) < self._read_ahead:

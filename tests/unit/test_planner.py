@@ -524,6 +524,28 @@ def test_a_dead_worker_s_kinds_move_to_a_live_one_and_every_job_finishes(
     assert sum(e.ev is Ev.JOB_DONE for e in events) == 3  # the crashed batch ran again, once
 
 
+def test_a_command_that_never_reached_its_worker_does_not_make_its_tasks_suspects() -> None:
+    # the pool found the process gone when it sent the command: nothing of it ran, so a
+    # later real crash is the tasks' first, not their second
+    p = planner("P", workers=2)
+    p.submit(job("j", pages=1, size=10), 0)
+    deaths = 0
+    for now in range(1, 400):
+        for cmd in p.step(now):
+            if isinstance(cmd, Run) and deaths < 2:
+                deaths += 1
+                p.on_result(WorkerDied(cmd.worker, "gone", sent=deaths == 2), now)
+                p.worker_restarted(cmd.worker, now)
+            else:
+                p.on_result(execute(cmd), now)
+        complete_ready(p, now)
+        if p.idle:
+            break
+    events = p.take_events()
+    assert deaths == 2
+    assert [e.fields["job"] for e in events if e.ev is Ev.JOB_DONE] == ["j"]
+
+
 def test_a_task_that_crashes_a_worker_twice_fails_its_job_only() -> None:
     p = planner("P", workers=2)
     p.submit(job("bad", pages=1, size=10), 0)
@@ -720,3 +742,14 @@ def test_a_batch_oom_is_judged_against_the_most_room_the_model_can_have(
     assert most_room == worker.room_with_only(PROFILES[USE[TaskKind.LAYOUT]].weights_bytes)
     assert room < most_room  # other models held the rest: no ceiling from this OOM
     assert USE[TaskKind.LAYOUT] not in p._policies.oom.ceilings  # type: ignore[attr-defined]
+
+
+def test_the_workers_of_a_node_share_one_budget() -> None:
+    # an input's OOM floor is learned against the most room of the worker it failed on
+    specs = [
+        WorkerSpec(WorkerId("w0"), 1000, PROFILES.context_bytes),
+        WorkerSpec(WorkerId("w1"), 2000, PROFILES.context_bytes),
+    ]
+    policies = make_policies(PROFILES, **BASELINES["P"])
+    with pytest.raises(ConfigError, match="one budget"):
+        Planner(PPStructureV3(), PROFILES, USE, specs, policies)
