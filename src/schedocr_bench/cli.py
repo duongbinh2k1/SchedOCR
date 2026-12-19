@@ -108,6 +108,8 @@ def replay(
     arrived = [e["ts_ns"] for e in read_events(events, Ev.JOB_ARRIVED)]
     on_time = sum(e["on_time"] for e in done)
     span = "did not end"
+    if ends:
+        span = "no job arrived"
     if ends and arrived:
         span = f"{(ends[0]['ts_ns'] - min(arrived)) / 1e9:.1f} s from the first arrival"
     typer.echo(

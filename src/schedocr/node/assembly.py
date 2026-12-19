@@ -112,7 +112,7 @@ class ProcessAssembly:
     def _stop(self) -> None:
         """Stop the processes without waiting on one that is stuck in a page: closing after an
         error (a hung assembler stalls the run) must not hang in turn."""
-        processes = list((self._pool._processes or {}).values())  # None once broken
+        processes = list((self._pool._processes or {}).values())  # None once shut down
         self._pool.shutdown(wait=False, cancel_futures=True)
         give_up = time.monotonic() + STOP_TIMEOUT_S
         for proc in processes:

@@ -597,3 +597,17 @@ def test_a_command_the_node_did_not_send_frees_its_worker() -> None:
     p.command_dropped(cmd.worker)
     p.submit(job("j3"), 2)
     assert p.step(2), "the worker takes the next work"
+
+
+@pytest.mark.parametrize("box", [(-1, 0, 5, 5), (0, 0, 10**6, 5), (5, 5, 5, 9)])
+def test_assembly_may_only_ask_for_boxes_inside_the_page(box: tuple[int, int, int, int]) -> None:
+    p = planner()
+    p.submit(job("a"), 0)
+    now, ready = 0, list[PageOutputs]()
+    while not ready:
+        now += 10
+        for cmd in p.step(now):
+            p.on_result(execute(cmd), now)
+        ready = p.take_ready()
+    with pytest.raises(ValueError, match="bad task request"):
+        p.extend_page(ready[0].page.page_id, [TaskRequest(TaskKind.TEXT_REC, box)], now)

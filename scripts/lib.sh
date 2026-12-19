@@ -7,8 +7,9 @@
 #   - each run starts its own server (`schedocr serve`) and replays the trace against it over
 #     HTTP; results go to results/runs/<experiment>/<configuration>_r<k>;
 #   - a run that has a verdict.json ended (reported or not) and is not run again, unless it
-#     broke off (CRASHED) or RETRY_UNREPORTED=1 and it is not reported (then it is kept under
-#     .unreported/); a run left half done is cleared and run again, so an interrupted script
+#     broke off (CRASHED), RETRY_UNREPORTED=1 and it is not reported (then it is kept under
+#     .unreported/), or another command made it, on another trace say (kept under
+#     .superseded/); a run left half done is cleared and run again, so an interrupted script
 #     can simply be restarted;
 #   - a stored trace must be what the generator makes now, or the script stops;
 #   - at the end, `schedocr-bench report` over the experiment's runs goes to
@@ -71,7 +72,12 @@ same_command() {
   python3 - "$@" <<'PY'
 import json, sys
 config, now = sys.argv[1] + "/config.json", sys.argv[2:]
-argv = json.load(open(config))["argv"]
+try:
+    argv = json.load(open(config))["argv"]
+except (OSError, ValueError, KeyError):
+    sys.exit(1)  # no record of its command: not the same
+if "replay" not in argv:
+    sys.exit(1)
 then = argv[argv.index("replay"):]
 then = then[: then.index("--out")] + then[then.index("--out") + 2 :] if "--out" in then else then
 sys.exit(0 if then == now[now.index("replay"):] else 1)
@@ -94,6 +100,7 @@ run() {
     return
   fi
   if [ -n "$DRY" ]; then
+    if [ -z "$same" ]; then echo "  (another command made $out: it would be moved aside)"; fi
     echo "  $* --out $out"
     return
   fi

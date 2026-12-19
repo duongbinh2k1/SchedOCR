@@ -237,3 +237,35 @@ def test_every_dataset_page_is_within_the_intake_limits() -> None:
     pages = load_pages(DATASET)
     assert max(len(p.image.encode()) for p in pages) <= intake.MAX_NAME_BYTES
     assert max(p.width * p.height for p in pages) <= intake.MAX_PAGE_PIXELS
+
+
+def test_a_failed_job_is_heard_of_once_its_status_is_asked_for() -> None:
+    store = JobStore()
+    for n in range(2):
+        job = Job.arrive(JobId(f"j{n}"), (Page(PageId(f"j{n}-p0"), JobId(f"j{n}"), 0, 1, 1),), 0)
+        store.add(job)
+    store.on_event(Event(Ev.JOB_DONE, 0, {"job": "j0", "latency_ns": 1, "on_time": True}))
+    store.on_event(Event(Ev.JOB_FAILED, 0, {"job": "j1", "latency_ns": 1, "reason": "x"}))
+    assert store.unclaimed() == 2
+    store.status("j0", 0)
+    store.status("j1", 0)
+    assert store.unclaimed() == 1  # j0's documents are still to be fetched
+    store.result("j0", 0)
+    assert store.unclaimed() == 0
+
+
+def test_after_uvicorn_stops_one_more_signal_aborts() -> None:
+    import signal
+
+    from schedocr.server import run
+
+    server = run._server_class()(__import__("uvicorn").Config(app=None), lambda: None)
+    before = signal.getsignal(signal.SIGINT)
+    try:
+        with server.capture_signals():
+            assert signal.getsignal(signal.SIGINT) == server.handle_exit
+        assert signal.getsignal(signal.SIGINT) is run._abort
+        assert signal.getsignal(signal.SIGTERM) is run._abort
+    finally:
+        for s in run.STOP_SIGNALS:
+            signal.signal(s, before)
