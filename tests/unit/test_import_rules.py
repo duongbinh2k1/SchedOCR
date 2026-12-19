@@ -33,8 +33,15 @@ def _imports(path: Path) -> list[str]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             names += [a.name for a in node.names]
-        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-            names.append(node.module)
+        elif isinstance(node, ast.ImportFrom):
+            # the package uses absolute imports only, so a relative one is reported as such
+            module = node.module or ""
+            if node.level:
+                names.append("." * node.level + module)
+            else:
+                names.append(module)
+                # ``from schedocr import node`` imports schedocr.node
+                names += [f"{module}.{a.name}" for a in node.names if module == "schedocr"]
     return names
 
 
@@ -90,6 +97,9 @@ def test_nothing_below_the_node_imports_it() -> None:
         if path.relative_to(SRC).parts[0] in ABOVE_NODE:
             continue
         for name in _imports(path):
-            if name.startswith(("schedocr.node", "schedocr.server")):
+            if name.startswith(".") or name.split(".")[:2] in (
+                ["schedocr", "node"],
+                ["schedocr", "server"],
+            ):
                 bad.append(f"{path.relative_to(SRC)}: {name}")
     assert not bad, "imports from above:\n" + "\n".join(bad)

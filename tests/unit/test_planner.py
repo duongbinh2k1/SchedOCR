@@ -152,10 +152,14 @@ def test_fixed_batches_make_room_for_an_input_that_failed_alone() -> None:
 
 
 def _run_with_load_ooms(
-    p: Planner, fails: Callable[[set[ModelKey]], bool], now: int = 0
+    p: Planner,
+    fails: Callable[[set[ModelKey]], bool],
+    now: int = 0,
+    worker: WorkerId | None = None,
 ) -> list[Event]:
-    """Drive ``p`` from ``now``; loading formula runs out of memory when ``fails(resident)``."""
-    resident: set[ModelKey] = set()
+    """Drive ``p`` from ``now``; loading formula (on ``worker``, default any) runs out of
+    memory when ``fails(models resident on that worker)``."""
+    resident: dict[WorkerId, set[ModelKey]] = {}
     while not p.idle:
         now += 10
         commands = p.step(now)
@@ -163,13 +167,15 @@ def _run_with_load_ooms(
             break
         assert commands, "the planner stalled"
         for cmd in commands:
-            if isinstance(cmd, Load) and cmd.model.kind is TaskKind.FORMULA and fails(resident):
+            here = resident.setdefault(cmd.worker, set())
+            oom = isinstance(cmd, Load) and cmd.model.kind is TaskKind.FORMULA
+            if oom and worker in (None, cmd.worker) and fails(here):
                 p.on_result(LoadOom(cmd.worker, cmd.model), now)
                 continue
             if isinstance(cmd, Load):
-                resident.add(cmd.model)
+                here.add(cmd.model)
             elif isinstance(cmd, Evict):
-                resident.discard(cmd.model)
+                here.discard(cmd.model)
             p.on_result(execute(cmd), now)
         complete_ready(p, now)
         assert now < 200_000
@@ -204,6 +210,26 @@ def test_a_load_that_runs_out_of_memory_on_an_empty_worker_is_tried_once_more() 
     events = _run_with_load_ooms(p, lambda resident: not resident and next(failures, False))
     assert [e.fields["size"] for e in events if e.ev is Ev.OOM] == [0]
     assert {e.fields["job"] for e in events if e.ev is Ev.JOB_DONE} == {"j0", "j1", "j2"}
+
+
+def test_a_load_that_succeeds_resets_the_once_more_allowance() -> None:
+    p = planner(budget=PROFILES.context_bytes + 150)  # one model at a time: loads are empty
+    p.submit(job("a"), 0)
+    first = iter([True])
+    _run_with_load_ooms(p, lambda resident: not resident and next(first, False))
+    p.submit(job("b"), 100_000)
+    later = iter([True])  # hours later, one more transient OOM
+    events = _run_with_load_ooms(p, lambda r: not r and next(later, False), now=100_000)
+    assert [e.fields["job"] for e in events if e.ev is Ev.JOB_DONE] == ["b"]
+
+
+def test_work_a_worker_cannot_load_waits_for_another_that_can() -> None:
+    p = planner(budget=PROFILES.context_bytes + 150, workers=2)  # one model at a time
+    for i in range(30):
+        p.submit(job(f"j{i}"), i)
+    events = _run_with_load_ooms(p, lambda resident: True, worker=W0)
+    assert [e for e in events if e.ev is Ev.JOB_FAILED] == []
+    assert len([e for e in events if e.ev is Ev.JOB_DONE]) == 30
 
 
 def test_a_restarted_worker_may_load_a_model_that_did_not_load_before() -> None:

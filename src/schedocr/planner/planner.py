@@ -121,6 +121,9 @@ class Planner:
                 # is unreliable (NVML lags on WSL2); the reported bytes go to the log only
                 worker.resident[result.model] = self._profiles[result.model].weights_bytes
                 worker.last_used_ns[result.model] = now_ns
+                # it loaded: an earlier load OOM here says nothing about the next load
+                self._load_floor.pop((worker.worker_id, result.model), None)
+                self._empty_load_oom.discard((worker.worker_id, result.model))
                 self._emit(
                     Ev.LOAD,
                     now_ns,
@@ -259,7 +262,9 @@ class Planner:
         heads = {
             k: key
             for k in self._book.kinds_ready()
-            if k in worker.kinds and (key := self._book.head_key(k)) is not None
+            if k in worker.kinds
+            and not self._left_to_others(worker, k)
+            and (key := self._book.head_key(k)) is not None
         }
         if not heads:
             return None
@@ -282,6 +287,21 @@ class Planner:
                 keys += [self._book.order_key(t) for t in w.running.tasks
                          if self._book.live(t.task_id)]  # fmt: skip
         return min(keys, default=None)
+
+    def _cannot_load(self, worker: WorkerState, model: ModelKey) -> bool:
+        """Loading ``model`` ran out of memory twice with the worker empty."""
+        return self._load_floor.get((worker.worker_id, model), -1) >= worker.room_with_only(0)
+
+    def _left_to_others(self, worker: WorkerState, kind: TaskKind) -> bool:
+        """The kind's model cannot load here, but another live worker of the kind may load
+        it: the work waits for that worker instead of failing here."""
+        model = self._use[kind]
+        if not self._cannot_load(worker, model):
+            return False
+        return any(
+            w is not worker and w.alive and kind in w.kinds and not self._cannot_load(w, model)
+            for w in self._workers.values()
+        )
 
     def _fits(self, worker: WorkerState, model: ModelKey) -> bool:
         free = worker.free_bytes()
