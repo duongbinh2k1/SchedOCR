@@ -293,6 +293,8 @@ def serve(
 ) -> None:
     """Serve parsing jobs over HTTP until interrupted (see server/app.py for the API)."""
 
+    import math
+
     from schedocr.core.jobs import Slo
     from schedocr.core.units import NS_PER_S
     from schedocr.lifecycle import exit_with_parent as watch_parent
@@ -316,8 +318,8 @@ def serve(
         runtime=runtime,
         plugins=plugin,
     )
-    if slo_base_s < 0 or slo_per_page_s <= 0:
-        raise typer.BadParameter("--slo-base-s must be >= 0 and --slo-per-page-s > 0")
+    if not (0 <= slo_base_s < math.inf and 0 < slo_per_page_s < math.inf):
+        raise typer.BadParameter("--slo-base-s must be >= 0 and --slo-per-page-s > 0, finite")
     slo = Slo(round(slo_base_s * NS_PER_S), round(slo_per_page_s * NS_PER_S))
     run_server(
         ServeConfig(node, host, port, spool=spool, out=out, events=events, run_id=run_id, slo=slo)

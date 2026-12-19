@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from types import FrameType
-from typing import Any, TextIO
+from typing import TYPE_CHECKING, Any, TextIO
 
 from schedocr import __version__
 from schedocr.core.events import Ev, Event
@@ -38,6 +38,10 @@ from schedocr.server.intake import Intake
 from schedocr.server.jobs import JobStore, QueuedJobs
 from schedocr.server.metrics import PrometheusSink
 from schedocr.workflow.base import PageDocument, PageOutputs
+
+if TYPE_CHECKING:
+    import uvicorn
+    from starlette.types import ASGIApp
 
 log = logging.getLogger(__name__)
 access_log = logging.getLogger("schedocr.access")
@@ -89,6 +93,14 @@ class NotableEvents:
         pass
 
 
+def uvicorn_config(app: ASGIApp) -> uvicorn.Config:
+    """uvicorn without its own logging setup (``log_config=None``): its loggers go through
+    ``setup_logging``'s, in the same format; warnings and errors only."""
+    import uvicorn
+
+    return uvicorn.Config(app, log_level="warning", log_config=None)
+
+
 def setup_logging(stream: TextIO | None = None) -> None:
     """The server's log, uvicorn's included, to ``stream`` (stderr). Each line: an ISO 8601
     time with its offset (a log shipper takes it as is), level, logger (the access log is
@@ -126,7 +138,6 @@ def serve(cfg: ServeConfig) -> None:
 
 
 def _serve(cfg: ServeConfig) -> None:
-    import uvicorn
 
     refs: dict[PageId, PageRef] = {}
     with ExitStack() as stack:
@@ -167,9 +178,7 @@ def _serve(cfg: ServeConfig) -> None:
             metrics=metrics.scrape,
             on_request=_observer(metrics),
         )
-        server = _server_class()(
-            uvicorn.Config(app, log_level="warning", log_config=None), queue.close
-        )
+        server = _server_class()(uvicorn_config(app), queue.close)
 
         def loop() -> None:
             serving.set()

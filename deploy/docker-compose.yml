@@ -5,22 +5,32 @@
 #   Prometheus http://localhost:9090 (alerts: /alerts), scrapes host.docker.internal:8000
 #   Loki       logs shipped by Alloy from results/runs/ (bench runs) and logs/ (serve);
 #              `make monitoring` makes both folders first (else Docker makes them, as root)
+# The stack runs on its own, apart from any server: it restarts with Docker and keeps its
+# history in named volumes (metrics and logs 90 days) until `docker compose down -v`.
 services:
   prometheus:
     image: prom/prometheus:v2.55.1
+    restart: unless-stopped
     ports: ["9090:9090"]
     extra_hosts: ["host.docker.internal:host-gateway"]  # Docker Engine on Linux
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=90d
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
   loki:
     image: grafana/loki:3.3.2
+    restart: unless-stopped
     command: ["-config.file=/etc/loki/loki.yml"]
     volumes:
       - ./loki/loki.yml:/etc/loki/loki.yml:ro
       - loki-data:/loki
   alloy:
     image: grafana/alloy:v1.5.1
+    restart: unless-stopped
     command: ["run", "--storage.path=/var/lib/alloy/data", "/etc/alloy/config.alloy"]
     volumes:
       - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
@@ -30,6 +40,7 @@ services:
     depends_on: [loki]
   grafana:
     image: grafana/grafana:11.3.0
+    restart: unless-stopped
     ports: ["3000:3000"]
     environment:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
@@ -37,7 +48,10 @@ services:
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
     depends_on: [prometheus, loki]
 volumes:
+  prometheus-data:
+  grafana-data:
   loki-data:
   alloy-data:

@@ -314,8 +314,10 @@ class Node:
         self._shipping.finished(page_id)
 
     def _report_queues(self, now: int, *, force: bool = False) -> None:
-        """What waits where: tasks per kind for the GPU, pages for assembly (in it, and
-        waiting for it). Only when it changed, and at most once per ``QUEUES_EVERY_NS``."""
+        """What waits where: tasks per kind for the GPU; pages handed to assembly (being
+        assembled, or queued for a free process) and pages held back from it (one assembled
+        alone after its process died). Only when it changed, and at most once per
+        ``QUEUES_EVERY_NS``."""
         if not force and now - self._queues_at < QUEUES_EVERY_NS:
             return
         queues = {
