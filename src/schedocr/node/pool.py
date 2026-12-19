@@ -125,12 +125,14 @@ class ProcessPool:
         self._started: list[tuple[WorkerId, str | None]] = []
         for worker in self._configs:
             self._spawn(worker)
+        died: list[Result] = []  # a worker that was ready, and died before the others were
         while self._starting:
-            self.receive(READY_POLL_MS)
-        for worker, failure in self.started():
-            if failure is not None:
-                self.close()
-                raise RuntimeError(f"{worker} did not start: {failure}")
+            died += self.receive(READY_POLL_MS)
+        failures = [f"{w} did not start: {why}" for w, why in self.started() if why is not None]
+        failures += [f"{r.worker} died while starting: {r}" for r in died]
+        if failures:
+            self.close()
+            raise RuntimeError("; ".join(failures))
 
     def _spawn(self, worker: WorkerId) -> None:
         sock = self._ctx.socket(zmq.REQ)
@@ -161,7 +163,10 @@ class ProcessPool:
             elif (time.monotonic() - since) * 1000 >= READY_TIMEOUT_MS:
                 self._start_failed(worker, "timed out")
             elif worker not in self._pinged and self._socks[worker].poll(0, zmq.POLLOUT):
-                self._socks[worker].send(encode(Ping()), zmq.NOBLOCK)
+                try:
+                    self._socks[worker].send(encode(Ping()), zmq.NOBLOCK)
+                except zmq.Again:
+                    continue  # it went away again: the process check above finds out
                 self._pinged.add(worker)
 
     def _start_done(self, worker: WorkerId, failure: str | None) -> None:
@@ -175,12 +180,13 @@ class ProcessPool:
         self._discard(worker)
 
     def restart(self, worker: WorkerId) -> None:
+        _stop(self._procs[worker])  # first: it may hold device memory the new one needs
         self._forget(worker)
-        old = self._procs[worker]
-        if old.is_alive():
-            old.terminate()
-        old.join(timeout=5)
         self._socks[worker].close()
+        # a start of this worker not yet taken by started() is the old process's, now gone
+        self._starting.pop(worker, None)
+        self._pinged.discard(worker)
+        self._started = [(w, why) for w, why in self._started if w != worker]
         self._spawn(worker)
 
     @property
@@ -194,11 +200,8 @@ class ProcessPool:
     def _discard(self, worker: WorkerId) -> None:
         """A worker that failed to start: gone for good, its process stopped (it may hold
         device memory) and its socket closed."""
+        _stop(self._procs[worker])
         self._forget(worker)
-        proc = self._procs[worker]
-        if proc.is_alive():
-            proc.terminate()
-        proc.join(timeout=5)
         self._socks[worker].close()
 
     @property
@@ -265,11 +268,7 @@ class ProcessPool:
             proc.join(timeout=STOP_TIMEOUT_MS / 1000 if worker in stopping else 0)
             if proc.is_alive():
                 log.warning("%s did not stop; terminating it", proc.name)
-                proc.terminate()
-                proc.join(timeout=5)
-                if proc.is_alive():  # stuck in a driver call, say
-                    proc.kill()
-                    proc.join()
+                _stop(proc)
         for sock in self._socks.values():
             sock.close()
         self._ctx.term()
@@ -282,3 +281,14 @@ class ProcessPool:
             self._poller.unregister(sock)
             del self._by_sock[sock]
         self._procs[worker].join(timeout=5)
+
+
+def _stop(proc: BaseProcess) -> None:
+    """Stop a process for good: terminated, killed if it does not exit (stuck in a driver
+    call, say)."""
+    if proc.is_alive():
+        proc.terminate()
+        proc.join(timeout=5)
+    if proc.is_alive():
+        proc.kill()
+    proc.join()

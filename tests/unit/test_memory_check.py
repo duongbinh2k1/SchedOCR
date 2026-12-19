@@ -52,3 +52,12 @@ def test_a_gpu_run_without_a_check_is_not_reported(tmp_path: Path) -> None:
     assert "no memory check" in problems(tmp_path)
     (tmp_path / "config.json").write_text('{"watch_memory": false}')
     assert "no memory check" not in problems(tmp_path)
+
+
+def test_the_gpu_counts_as_free_by_what_processes_use(tmp_path: Path) -> None:
+    w = DeviceWatch(tmp_path, lambda: 1126 * MIB, 16 * GIB, every_s=0.001,
+                    read_busy=lambda: 2 * GIB)  # fmt: skip
+    run_through(w, 3)
+    check = w.check(1, 4 * GIB, {})
+    assert check.busy_at_start_bytes == 2 * GIB and not check.free_at_start
+    assert FAILED in problems(tmp_path)

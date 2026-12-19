@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from schedocr.core.units import GIB
+from schedocr.core.units import GIB, MIB
 from schedocr_bench.client import MAX_ARRIVAL_LAG_MS, Played, Sent, report
 from schedocr_bench.memory_check import MemoryCheck
 from schedocr_bench.tracking import params_of
@@ -96,8 +96,12 @@ def test_a_memory_check_without_its_samples_fails() -> None:
 
 def test_a_run_started_on_a_busy_gpu_fails_the_memory_check() -> None:
     # 3 GiB held by something else when the run started: within budget only thanks to it
-    busy = MemoryCheck(1, 4 * GIB, 3 * GIB, 7 * GIB, 16 * GIB, {}, 5000, 100.0)
+    busy = MemoryCheck(1, 4 * GIB, 3 * GIB, 7 * GIB, 16 * GIB, {}, 5000, 100.0, None, 3 * GIB)
     assert busy.within_budget and not busy.free_at_start and not busy.ok
+    # an idle desktop: NVML's total use (1.1 GiB, the driver's reservation included) is
+    # above 1 GiB, what processes use (0.9 GiB) is not
+    idle = MemoryCheck(1, 4 * GIB, 1126 * MIB, 5 * GIB, 16 * GIB, {}, 5000, 100.0, None, 900 * MIB)
+    assert idle.ok
 
 
 def test_a_taken_port_breaks_the_run_off_before_any_server_starts(

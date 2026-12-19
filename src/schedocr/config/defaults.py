@@ -5,5 +5,5 @@ from __future__ import annotations
 from pathlib import Path
 
 CATALOG = Path("configs/models.yaml")
-PROFILE = Path("configs/profiles/rtx5060ti_20261216.yaml")
+PROFILE = Path("configs/profiles/rtx5060ti_20261219.yaml")
 MODEL_DIR = Path("models")  # downloaded model weights

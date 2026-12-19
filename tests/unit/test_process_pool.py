@@ -304,3 +304,24 @@ def test_closing_does_not_wait_for_a_busy_worker(tmp_path: Path) -> None:
     started = time.monotonic()
     p.close()
     assert time.monotonic() - started < 10  # not the 30 s a worker told to stop gets
+
+
+def test_a_worker_restarted_again_while_starting_comes_back_once(tmp_path: Path) -> None:
+    import time
+
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    w0 = WorkerId("w0")
+    p = pool(catalog, ["w0"])
+    try:
+        p._procs[w0].kill()
+        p._procs[w0].join()
+        p.restart(w0)
+        p.restart(w0)  # died again before it was ready
+        deadline = time.monotonic() + 60
+        started: list[tuple[WorkerId, str | None]] = []
+        while (p.starting or not started) and time.monotonic() < deadline:
+            p.receive(100)
+            started += p.started()
+        assert started == [(w0, None)] and p.workers == [w0]
+    finally:
+        p.close()

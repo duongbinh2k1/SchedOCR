@@ -1,5 +1,5 @@
 gpu: RTX 5060 Ti 16GB
-context_bytes: 214929408
+context_bytes: 226332672
 source: 'schedocr profile: 40 pages from images, seed 0'
 models:
 - model: formula/pp-formulanet-plus-l
@@ -7,34 +7,34 @@ models:
     max_batch: 8
     autoregressive: true
     resize: {}
-  weights_bytes: 822411264
-  load_ns: 7741119426
-  evict_ns: 133903142
+  weights_bytes: 828375040
+  load_ns: 7490651960
+  evict_ns: 143558698
   activation:
-    base_bytes: 8337862
-    per_item_bytes: 375479100.6551812
-    per_px_bytes: 8.165836334228516e-06
+    base_bytes: 6676415
+    per_item_bytes: 376256670.55665714
+    per_px_bytes: 1.8575748205184937
   run:
-    base_ns: 10809218
-    per_item_ns: 103361219.1255416
+    base_ns: 42528310
+    per_item_ns: 102358544.3511737
     per_px_ns: 0.0
-    per_out_ns: 6295682.564293072
+    per_out_ns: 7026229.393055931
 - model: layout/pp-doclayout-plus-l
   spec:
     max_batch: 2
     autoregressive: false
     resize: {}
-  weights_bytes: 163577856
-  load_ns: 1635089024
-  evict_ns: 106648250
+  weights_bytes: 165675008
+  load_ns: 1730820269
+  evict_ns: 113647776
   activation:
-    base_bytes: 2082595
-    per_item_bytes: 260061405.0589532
+    base_bytes: 1143002
+    per_item_bytes: 261000998.0684682
     per_px_bytes: 0.0
   run:
-    base_ns: 8302722
-    per_item_ns: 35425098.75576464
-    per_px_ns: 0.7116345092654228
+    base_ns: 10692625
+    per_item_ns: 32195980.66378455
+    per_px_ns: 0.8071400821208954
     per_out_ns: 0.0
 - model: table/slanet-plus
   spec:
@@ -42,34 +42,34 @@ models:
     autoregressive: true
     resize: {}
   weights_bytes: 8388608
-  load_ns: 732643708
-  evict_ns: 94748245
+  load_ns: 768801366
+  evict_ns: 98638063
   activation:
-    base_bytes: 37838872
+    base_bytes: 38324869
     per_item_bytes: 0.0
     per_px_bytes: 0.0
   run:
-    base_ns: 8194851
-    per_item_ns: 8194850.797170207
+    base_ns: 7851445
+    per_item_ns: 7851445.055651911
     per_px_ns: 0.0
-    per_out_ns: 1237448.6877363073
+    per_out_ns: 1199080.4348649085
 - model: text_det/pp-ocrv5-server-det-1280
   spec:
     max_batch: 1
     autoregressive: false
     resize:
       max_side: 1280
-  weights_bytes: 109051904
-  load_ns: 947977325
-  evict_ns: 95761266
+  weights_bytes: 111149056
+  load_ns: 960826199
+  evict_ns: 104200407
   activation:
     base_bytes: 0
     per_item_bytes: 0.0
-    per_px_bytes: 1400.532765990539
+    per_px_bytes: 1402.7242024681257
   run:
-    base_ns: 96311111
+    base_ns: 105900975
     per_item_ns: 0.0
-    per_px_ns: 12.476345847267002
+    per_px_ns: 4.69162334174442
     per_out_ns: 0.0
 - model: text_rec/pp-ocrv5-server-rec-fp16
   spec:
@@ -79,15 +79,15 @@ models:
       height: 48
       min_width: 320
       max_width: 3200
-  weights_bytes: 65011712
-  load_ns: 2083212390
-  evict_ns: 98504710
+  weights_bytes: 71303168
+  load_ns: 2120894585
+  evict_ns: 96607918
   activation:
-    base_bytes: 1008047
+    base_bytes: 1151400
     per_item_bytes: 0.0
-    per_px_bytes: 777.9044277955934
+    per_px_bytes: 786.6059349405156
   run:
-    base_ns: 25844504
+    base_ns: 24637647
     per_item_ns: 0.0
-    per_px_ns: 109.6490986957584
+    per_px_ns: 108.86802321851457
     per_out_ns: 0.0
