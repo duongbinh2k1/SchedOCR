@@ -70,8 +70,9 @@ make_trace() {
 }
 
 # same_command dir command...: whether the run in dir was made by this command (from
-# "replay" on: trace, preset, budget, switches) on the commit checked out now, so a run on
-# another trace, or of other code, is not reused.
+# "replay" on: trace, preset, budget, switches) on the code checked out now (src/, configs/,
+# scripts/, pyproject.toml; commits that change only docs do not count), so a
+# run on another trace, or of other code, is not reused.
 same_command() {
   python3 - "$(git rev-parse HEAD)" "$@" <<'PY'
 import json, sys
@@ -81,8 +82,14 @@ try:
     argv = recorded["argv"]
 except (OSError, ValueError, KeyError):
     sys.exit(1)  # no record of its command: not the same
-if recorded.get("commit") != head:
-    sys.exit(1)
+import subprocess
+CODE = ["src", "configs", "scripts", "pyproject.toml"]
+commit = recorded.get("commit")
+if commit != head:
+    if not commit or subprocess.run(
+        ["git", "diff", "--quiet", commit, head, "--", *CODE], capture_output=True
+    ).returncode != 0:
+        sys.exit(1)  # other code, or a commit this checkout does not have
 if "replay" not in argv:
     sys.exit(1)
 def setting(args):  # what makes the run: neither where it goes nor the server's port
