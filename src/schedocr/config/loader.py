@@ -149,7 +149,7 @@ def _profile(m: Mapping[str, Any]) -> ModelProfile:
 
 
 def _read(path: Path) -> Mapping[str, Any]:
-    raw = yaml.safe_load(path.read_text())
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(raw, Mapping):
         raise ConfigError(f"{path}: expected a mapping at the top level")
     return raw

@@ -8,7 +8,7 @@ source "$(dirname "$0")/lib.sh"
 budget=${1:-4}
 
 say "budget check"
-do_or_print make check-budget
+do_or_print make check-budget BUDGET_GIB="$budget"
 
 say "smoke run: 5 one-page jobs, P, ${budget} GiB; must finish with no failed job"
 smoke=$(trace_file "$TRACES/e0_smoke.jsonl" --mix mixed --each-page-once --limit 5 \

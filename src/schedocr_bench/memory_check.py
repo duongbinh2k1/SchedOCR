@@ -6,7 +6,9 @@ not one reading after each batch. After the run:
 - every worker stayed within its budget: on WSL2 the device reading is device-wide, so
   the check is on the sum, device peak - baseline <= workers x (budget + tolerance); each
   worker's allocator high-water mark is recorded beside it;
-- the whole GPU stayed below capacity - headroom.
+- the whole GPU stayed below capacity - headroom;
+- the GPU was free when the run started (baseline <= BUSY_BYTES): memory still held by an
+  earlier run, or by another process, would count in the baseline and loosen the check.
 
 A run that fails is kept on disk but marked, and ``report`` leaves it out.
 """
@@ -24,7 +26,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any
 
-from schedocr.runtime.checks import BUDGET_TOLERANCE_BYTES, HEADROOM_BYTES
+from schedocr.runtime.checks import BUDGET_TOLERANCE_BYTES, BUSY_BYTES, HEADROOM_BYTES
 
 SAMPLE_EVERY_S = 0.02
 # A watch that took fewer samples than this share of what its duration allows saw too little
@@ -60,8 +62,12 @@ class MemoryCheck:
         return self.device_peak_bytes <= self.device_total_bytes - HEADROOM_BYTES
 
     @property
+    def free_at_start(self) -> bool:
+        return self.baseline_bytes <= BUSY_BYTES
+
+    @property
     def ok(self) -> bool:
-        return self.sampled and self.within_budget and self.headroom_kept
+        return self.sampled and self.within_budget and self.headroom_kept and self.free_at_start
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -69,6 +75,7 @@ class MemoryCheck:
             "sampled": self.sampled,
             "within_budget": self.within_budget,
             "headroom_kept": self.headroom_kept,
+            "free_at_start": self.free_at_start,
             "ok": self.ok,
         }
 

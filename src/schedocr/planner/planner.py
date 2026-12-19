@@ -131,7 +131,7 @@ class Planner:
                     now_ns,
                     worker=worker.worker_id,
                     model=str(result.model),
-                    bytes=result.weights_bytes,
+                    weights_bytes=result.weights_bytes,
                     time_ns=result.timing.wall_ns,
                 )
             case LoadOom():
@@ -385,14 +385,14 @@ class Planner:
             room_bytes=room,
         )
         oom = self._policies.oom
+        most_room = self._most_room(worker, self._profiles[result.model].weights_bytes)
         if len(result.tasks) > 1:
-            oom.batch_failed(result.model, result.tasks, room)
+            oom.batch_failed(result.model, result.tasks, room, most_room)
             self._book.requeue(result.tasks)
             return
         task = result.tasks[0]
-        if not self._book.has_job(task.job_id):
+        if not self._book.live(task.task_id):  # its job failed meanwhile (its id may be back)
             return
-        most_room = self._most_room(worker, self._profiles[result.model].weights_bytes)
         if oom.input_failed(task.task_id, room, most_room):
             self._book.fail(task.job_id, f"{task.task_id} does not fit {worker.worker_id}", now_ns)
         else:

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
@@ -38,10 +39,13 @@ class RunMetrics:
     short_job_p95_s: float  # latency of jobs of <= SHORT_JOB_PAGES pages
     long_job_s_per_page: float  # median latency per page of longer jobs
     batches: int
-    ooms: int  # out of memory: batches and model loads (an oom event of size 0)
+    ooms: int  # batches that ran out of memory
+    load_ooms: int  # model loads that ran out of memory (an oom event of size 0)
     loads: int
     evictions: int
-    peak_bytes: Mapping[str, int]  # per worker: largest device reading after a batch
+    # per worker: largest device reading after a batch, above the worker's baseline (device-wide
+    # on WSL2: with several workers it includes the others' memory; see reserved_peak_bytes)
+    peak_bytes: Mapping[str, int]
     reserved_peak_bytes: Mapping[str, int]  # per worker: the allocator's high-water mark
 
     def as_dict(self) -> dict[str, Any]:
@@ -70,6 +74,8 @@ def compute(events: Iterable[Mapping[str, Any]]) -> RunMetrics:
         ev, ts = e["ev"], e["ts_ns"]
         counts[ev] += 1
         match ev:
+            case Ev.OOM if e["size"] == 0:
+                counts["load_oom"] += 1
             case Ev.JOB_ARRIVED:
                 arrived[e["job"]] = e
                 at = e["arrival_ns"]
@@ -119,12 +125,42 @@ def compute(events: Iterable[Mapping[str, Any]]) -> RunMetrics:
         short_job_p95_s=percentile(short, 95),
         long_job_s_per_page=percentile(long_per_page, 50),
         batches=counts[Ev.BATCH_DONE],
-        ooms=counts[Ev.OOM],
+        ooms=counts[Ev.OOM] - counts["load_oom"],
+        load_ooms=counts["load_oom"],
         loads=counts[Ev.LOAD],
         evictions=counts[Ev.EVICT],
         peak_bytes=peaks,
         reserved_peak_bytes=reserved,
     )
+
+
+SUMMARY_FIELDS = (
+    "on_time_rate", "short_on_time_rate", "long_on_time_rate", "jobs_failed", "goodput_pages_s",
+    "throughput_pages_s", "page_p95_s", "short_job_p95_s", "ooms", "load_ooms", "loads",
+)  # fmt: skip
+
+
+def configuration(run: str) -> str:
+    """The configuration a run directory is a repeat of: its name without ``_r<k>``."""
+    return re.sub(r"_r\d+$", "", run)
+
+
+def summarize(
+    runs: Mapping[str, RunMetrics],
+) -> dict[str, tuple[int, dict[str, tuple[float, float, float]]]]:
+    """Per configuration: the number of repeats and, per field of SUMMARY_FIELDS, the mean,
+    min and max over them (04-experiments §4.1: mean and min-max over repeats)."""
+    groups: dict[str, list[RunMetrics]] = {}
+    for name, metrics in runs.items():
+        groups.setdefault(configuration(name), []).append(metrics)
+    out = {}
+    for config, ms in groups.items():
+        fields = {}
+        for f in SUMMARY_FIELDS:
+            values = [float(getattr(m, f)) for m in ms]
+            fields[f] = (sum(values) / len(values), min(values), max(values))
+        out[config] = (len(ms), fields)
+    return out
 
 
 def run_metrics(run: Path) -> RunMetrics:

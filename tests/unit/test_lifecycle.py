@@ -49,3 +49,15 @@ def test_a_child_exits_when_its_node_is_killed(tmp_path: Path) -> None:
     while alive(child) and time.monotonic() < deadline:
         time.sleep(0.05)
     assert not alive(child)
+
+
+def test_a_child_process_logs_in_the_server_s_format() -> None:
+    import re
+
+    code = (
+        "import logging; from schedocr.lifecycle import start_child; start_child(); "
+        "logging.getLogger('schedocr.worker').warning('gone')"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    iso = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}[+-]\d\d:\d\d"
+    assert re.fullmatch(rf"{iso} WARNING schedocr\.worker gone\n", done.stderr)

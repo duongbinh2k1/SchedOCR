@@ -136,9 +136,9 @@ def _update(
     kinds = {p.model.kind for p in profiles}
     old = load_profiles(out)
     kept = [p for p in old if p.model.kind not in kinds]
-    old_source = str(yaml.safe_load(out.read_text()).get("source", ""))
+    old_source = str(yaml.safe_load(out.read_text(encoding="utf-8")).get("source", ""))
     samples = samples_path(out)
-    lines = samples.read_text().splitlines() if samples.exists() else []
+    lines = samples.read_text(encoding="utf-8").splitlines() if samples.exists() else []
     # read and checked before anything is written
     other = [ln for ln in lines if ModelKey.parse(json.loads(ln)["model"]).kind not in kinds]
     names = ", ".join(sorted(k.value for k in kinds))
@@ -209,6 +209,6 @@ def set_context(profile: Path, context: int) -> None:
     import yaml
 
     profiles = load_profiles(profile)
-    source = str(yaml.safe_load(profile.read_text()).get("source", ""))
+    source = str(yaml.safe_load(profile.read_text(encoding="utf-8")).get("source", ""))
     source += f"; context re-measured after every model ran ({context} B)"
     save_profiles(ProfileSet(profiles.gpu, context, list(profiles)), profile, source)

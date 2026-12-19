@@ -94,6 +94,12 @@ def test_a_memory_check_without_its_samples_fails() -> None:
     assert MemoryCheck(1, 4 * GIB, 0, GIB, 16 * GIB, {}, 5000, 100.0).ok
 
 
+def test_a_run_started_on_a_busy_gpu_fails_the_memory_check() -> None:
+    # 3 GiB held by something else when the run started: within budget only thanks to it
+    busy = MemoryCheck(1, 4 * GIB, 3 * GIB, 7 * GIB, 16 * GIB, {}, 5000, 100.0)
+    assert busy.within_budget and not busy.free_at_start and not busy.ok
+
+
 def test_a_taken_port_breaks_the_run_off_before_any_server_starts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

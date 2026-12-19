@@ -39,7 +39,8 @@ class WorkerConfig:
 
 
 def serve(cfg: WorkerConfig, endpoint: str) -> None:
-    """Answer the node at ``endpoint`` (e.g. tcp://127.0.0.1:5555) until told to stop."""
+    """Answer the node at ``endpoint`` (an ipc:// socket in a private directory) until
+    told to stop."""
     import zmq
 
     from schedocr.config.loader import load_catalog

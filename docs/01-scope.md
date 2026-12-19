@@ -42,7 +42,7 @@ Build a serving system that keeps per-job deadlines under load, within a fixed V
 - Simulators: every number comes from real runs.
 - Model tiers or quality-for-speed trade-offs: the model set is fixed (PP-StructureV3 defaults; text recognition in FP16, formula in FP32).
 - Training or fine-tuning models.
-- Admission control and overload (built and dropped, D-21).
+- Admission control and overload handling (refusing or shedding jobs; built and dropped, D-21). E3 still runs above one worker's capacity, to measure, not to handle it.
 - Several GPUs or machines: one GPU only (a dispatcher across nodes was built and dropped, D-20).
 - Generic high availability (leader election, consensus, durable queues).
 - VLM-based parsers.

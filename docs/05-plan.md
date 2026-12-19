@@ -65,7 +65,7 @@ src/schedocr/            the product; never imports schedocr_bench
 src/schedocr_bench/      research only: dataset, trace, client (open-loop HTTP load), harness
                          (memory watch, spawns serve per run), metrics, memory check,
                          provenance, MLflow logging, report; cli: schedocr-bench
-deploy/                  docker compose: Prometheus + Grafana with a dashboard
+deploy/                  docker compose: Prometheus (alert rules), Loki + Alloy (logs), Grafana
 ```
 
 - [x] A. Clean in place: dead code, error types, dependencies, logging (script traps and provenance go with D, test helpers with B)
@@ -73,7 +73,9 @@ deploy/                  docker compose: Prometheus + Grafana with a dashboard
 - [x] C. Job sources and sinks in the node loop, `node/build.py`, `schedocr_bench` package, `parse`
 - [x] D. `serve` (deadline stamped on receipt), bench client and harness (one server per run), in-process replay removed after a parity check
 - [x] E. Prometheus sink and Grafana dashboard; MLflow logging of runs
-- [ ] F. Docs; GPU tests; a short parity run against the old numbers; E0–E3 rerun
+- [x] F. Docs; GPU tests; a short parity run against the old numbers (D-23)
+- [x] G. Monitoring that keeps its history: Loki and Alloy for the logs, Prometheus alert rules, the dashboard by bottleneck (07-environment §7.3)
+- [ ] H. Profile again with the current tool; E0–E3 rerun (D-24)
 
 ## 5.5. Designed but not done
 

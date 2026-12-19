@@ -19,7 +19,6 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from types import FrameType
 from typing import TYPE_CHECKING, Any, TextIO
@@ -28,7 +27,9 @@ from schedocr import __version__
 from schedocr.core.events import Ev, Event
 from schedocr.core.ids import PageId
 from schedocr.core.jobs import DEFAULT_SLO, Slo
+from schedocr.core.units import GIB
 from schedocr.eventlog import EventLog
+from schedocr.logs import log_to
 from schedocr.node.build import NodeConfig, RunningNode, start_node
 from schedocr.node.output import DocumentWriter
 from schedocr.node.sinks import LogSink, NodeSink
@@ -63,12 +64,6 @@ class ServeConfig:
     # without ``out``, results exist only here: after the node drains, HTTP stays up until
     # every ended job's result was asked for, a second signal, or this many seconds
     result_wait_s: float = 60.0
-
-
-class _IsoTimeFormatter(logging.Formatter):
-    def formatTime(self, record: logging.LogRecord, datefmt: str | None = None) -> str:  # noqa: N802
-        when = datetime.fromtimestamp(record.created).astimezone()
-        return when.isoformat(timespec="milliseconds")
 
 
 class NotableEvents:
@@ -106,9 +101,7 @@ def setup_logging(stream: TextIO | None = None) -> None:
     time with its offset (a log shipper takes it as is), level, logger (the access log is
     ``schedocr.access``), message. Worker and assembly processes, and libraries that print,
     write to the same stderr: redirect it to keep everything (07-environment §7.3)."""
-    handler = logging.StreamHandler(stream)
-    handler.setFormatter(_IsoTimeFormatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
-    logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
+    log_to(stream)
     for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):  # as configured elsewhere
         logger = logging.getLogger(name)
         logger.handlers.clear()
@@ -161,6 +154,12 @@ def _serve(cfg: ServeConfig) -> None:
             models=[str(m) for m in node.catalog.use.values()],
             worker_ids=node.workers,
             assembly_processes=cfg.node.assembly_processes,
+            run={
+                "run": cfg.run_id,
+                "switches": ",".join(f"{k}={v}" for k, v in cfg.node.switches.items()),
+                "budget_gib": f"{cfg.node.budget_bytes / GIB:g}",
+                "workers": str(cfg.node.workers),
+            },
         )
         sinks.append(metrics)
         sinks.append(NotableEvents())

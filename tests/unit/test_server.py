@@ -108,12 +108,15 @@ def test_prometheus_counts_what_the_events_say() -> None:
     from schedocr.server.metrics import PrometheusSink
 
     fresh = PrometheusSink(
-        workers=1, budget_bytes=1, device_index=99, models=["layout/m"], worker_ids=["w0"]
-    )
+        workers=1, budget_bytes=1, device_index=99, models=["layout/m"], worker_ids=["w0"],
+        run={"run": "P_4g_r1", "workers": "1"},
+    )  # fmt: skip
     text = fresh.scrape()[0].decode()
     for line in [  # there before anything happened
+        'schedocr_run_info{run="P_4g_r1",workers="1"} 1.0',
         'schedocr_jobs_finished_total{outcome="done"} 0.0',
-        'schedocr_ooms_total{model="layout/m"} 0.0',
+        'schedocr_ooms_total{model="layout/m",stage="run"} 0.0',
+        'schedocr_ooms_total{model="layout/m",stage="load"} 0.0',
         'schedocr_model_loads_total{model="layout/m"} 0.0',
         'schedocr_worker_busy_seconds_total{activity="batch",worker="w0"} 0.0',
     ]:
@@ -138,6 +141,8 @@ def test_prometheus_counts_what_the_events_say() -> None:
             },
         ),
         (Ev.OOM, {"worker": "w0", "model": "layout/m", "size": 3}),
+        (Ev.OOM, {"worker": "w0", "model": "layout/m", "size": 0}),
+        (Ev.OOM, {"worker": "w0", "model": "layout/m", "size": 0}),
         (Ev.JOB_DONE, {"job": "a", "latency_ns": 3 * NS_PER_S, "on_time": True}),
         (Ev.JOB_FAILED, {"job": "b", "latency_ns": NS_PER_S, "reason": "x"}),
     ]
@@ -151,7 +156,8 @@ def test_prometheus_counts_what_the_events_say() -> None:
         "schedocr_jobs_in_flight 0.0",
         'schedocr_job_latency_seconds_count{size="short"} 1.0',
         'schedocr_batch_items_total{model="layout/m"} 3.0',
-        'schedocr_ooms_total{model="layout/m"} 1.0',
+        'schedocr_ooms_total{model="layout/m",stage="run"} 1.0',
+        'schedocr_ooms_total{model="layout/m",stage="load"} 2.0',
         'schedocr_worker_allocator_peak_bytes{worker="w0"} 5.0',
         "schedocr_workers 2.0",
         'schedocr_worker_busy_seconds_total{activity="batch",worker="w0"} 1.0',

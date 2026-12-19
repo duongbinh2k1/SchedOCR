@@ -81,8 +81,11 @@ class OomHandling(Protocol):
 
     def batch_done(self, model: ModelKey, n: int) -> None: ...
 
-    def batch_failed(self, model: ModelKey, tasks: Sequence[Task], room: int) -> None:
-        """A batch of several inputs ran out of memory with ``room`` free (it is requeued)."""
+    def batch_failed(
+        self, model: ModelKey, tasks: Sequence[Task], room: int, most_room: int
+    ) -> None:
+        """A batch of several inputs ran out of memory with ``room`` free (it is requeued;
+        ``most_room``: the most the worker can ever free for the model)."""
         ...
 
     def input_failed(self, task: TaskId, room: int, most_room: int) -> bool:
@@ -114,7 +117,9 @@ class BasicOom:
     def batch_done(self, model: ModelKey, n: int) -> None:
         pass
 
-    def batch_failed(self, model: ModelKey, tasks: Sequence[Task], room: int) -> None:
+    def batch_failed(
+        self, model: ModelKey, tasks: Sequence[Task], room: int, most_room: int
+    ) -> None:
         # with several workers, a large batch sent earlier may fail after a smaller one: the
         # cap only ever goes down
         n = len(tasks)
@@ -135,15 +140,15 @@ SCALE_STEP = 2.0  # ... but one failure at most doubles the model's activation s
 
 @dataclass(slots=True)
 class RecoverOom:
-    """§3.7: the batch cap halves on OOM and grows back by one per success at the cap, never
-    again to a size that failed. A failed batch also scales up the model's activation
-    estimate so that it would not have been chosen (activations of decoders grow with
-    their outputs, which the profile does not see). An input that fails alone gets a
-    memory floor (the room it failed with, grown x1.25 on repeat, capped below the most room
-    the worker can give it) and is retried. An OOM with all the room
-    the worker can give may be transient (the worker frees its cache after an OOM): the
-    input is retried once more at that room, and its job fails on a second such OOM, or
-    after MAX_INPUT_OOMS failures alone in any case."""
+    """§3.7: the batch cap halves on OOM and grows back by one per success at the cap,
+    never again to a size that failed with all the room the worker can give. A failed batch
+    also scales up the model's activation estimate so that it would not have been chosen
+    (activations of decoders grow with their outputs, which the profile does not see). An
+    input that fails alone gets a memory floor (the room it failed with, grown x1.25 on
+    repeat, capped below the most room the worker can give it) and is retried. An OOM with
+    all the room the worker can give may be transient (the worker frees its cache after an
+    OOM): the input is retried once more at that room, and its job fails on a second such
+    OOM, or after MAX_INPUT_OOMS failures alone in any case."""
 
     profiles: ProfileSet
     caps: dict[ModelKey, int] = field(default_factory=dict)
@@ -168,9 +173,15 @@ class RecoverOom:
             ceiling = self.ceilings.get(model, self.profiles[model].spec.max_batch)
             self.caps[model] = min(cap + 1, ceiling)
 
-    def batch_failed(self, model: ModelKey, tasks: Sequence[Task], room: int) -> None:
+    def batch_failed(
+        self, model: ModelKey, tasks: Sequence[Task], room: int, most_room: int
+    ) -> None:
         n = len(tasks)
-        ceiling = self.ceilings[model] = min(self.ceilings.get(model, n), n - 1)
+        # a ceiling only from a failure with all the room the worker can give: with less, the
+        # batch may fit once other models leave (the scale below keeps it from that room)
+        ceiling = self.ceilings.get(model, n)
+        if room >= most_room:
+            ceiling = self.ceilings[model] = min(ceiling, n - 1)
         # a large batch sent earlier (another worker) may fail after a smaller one: the cap
         # never rises on a failure, nor above the ceiling
         self.caps[model] = max(1, min(self.caps.get(model, n), n // 2, ceiling))

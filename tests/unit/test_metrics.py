@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from schedocr_bench.metrics import compute, percentile
+from schedocr_bench.metrics import compute, configuration, percentile, summarize
 
 S = 1_000_000_000
 
@@ -37,6 +37,25 @@ def test_on_time_rates_count_every_arrived_job() -> None:
     assert m.short_on_time_rate == pytest.approx(1 / 3)
     assert m.long_on_time_rate == pytest.approx(1 / 2)
     assert m.goodput_pages_s == pytest.approx(11 / 40)
+
+
+def test_batch_and_load_ooms_are_counted_apart() -> None:
+    oom = {"ev": "oom", "ts_ns": 0, "worker": "w0", "model": "m", "room_bytes": 0}
+    m = compute([{**oom, "size": 4}, {**oom, "size": 1}, {**oom, "size": 0}])
+    assert (m.ooms, m.load_ooms) == (2, 1)
+
+
+def test_repeats_are_summarized_per_configuration() -> None:
+    def metrics(job_done: bool) -> object:
+        return compute([arrived("a", 1, 0), arrived("b", 1, 0),
+                        done("a", 1, 1, True), done("b", 2, 2, job_done)])  # fmt: skip
+
+    runs = {"P_4g_r1": metrics(True), "P_4g_r2": metrics(False), "B0_4g_r1": metrics(True)}
+    summary = summarize(runs)  # type: ignore[arg-type]
+    assert configuration("P_4g_r12") == "P_4g"
+    n, fields = summary["P_4g"]
+    assert n == 2 and fields["on_time_rate"] == pytest.approx((0.75, 0.5, 1.0))
+    assert summary["B0_4g"][0] == 1
 
 
 def test_percentile_is_nearest_rank() -> None:

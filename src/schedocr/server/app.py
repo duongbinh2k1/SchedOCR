@@ -8,8 +8,9 @@
     GET    /jobs              how many jobs are queued, running, done, failed
     GET    /jobs/{id}         a job's state, latency, on time, seconds to its deadline
     GET    /jobs/{id}/result  its documents once done (409 not yet; 410 it failed)
-    DELETE /jobs/{id}         forget an ended job and its documents (the server also keeps
-                              only the last 10 000 ended jobs)
+    DELETE /jobs/{id}         forget an ended job and the documents held in memory (files
+                              under --out stay; the server keeps only the last 10 000
+                              ended jobs in memory anyway)
     GET    /ready             200 while the node takes jobs, else 503 (draining); while the
                               node warms up, connections wait
     GET    /info              what the node runs: workflow, models, policies, budget

@@ -12,6 +12,8 @@ Keep to the scope in `docs/01-scope.md`; do not add what §1.5 there rules out (
 - `docs/03-design.md` – planner algorithms, worker protocol, events.
 - `docs/04-experiments.md` – hypotheses, baselines, workloads, metrics, protocol.
 - `docs/05-plan.md` – roadmap and checklist.
+- `docs/06-conventions.md` – code and documentation conventions.
+- `docs/07-environment.md` – machine, commands, the bench, monitoring.
 - `docs/08-decisions.md` – decision log; add an entry for every significant decision.
 
 ## Rules
@@ -27,4 +29,4 @@ Keep to the scope in `docs/01-scope.md`; do not add what §1.5 there rules out (
 
 ## Commands
 
-`make setup`, `make setup-paddle`, `make lint`, `make test`, `make check-budget`, `make env-check`.
+`make setup`, `make setup-paddle`, `make lint`, `make typecheck`, `make test`, `make test-slow`, `make test-gpu`, `make env-check`, `make check-budget`, `make monitoring`, `make mlflow-log`; experiments: `scripts/e0.sh` … `scripts/e3.sh` (04-experiments §4.7).

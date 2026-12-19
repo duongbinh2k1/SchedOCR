@@ -27,7 +27,7 @@ def problems(run: Path) -> list[str]:
     elif truncated(events):
         found.append("the event log is cut short")
     config = _json(run / "config.json") or {}
-    watched = config.get("watch_memory", config.get("runtime") != "fake")
+    watched = config.get("watch_memory", True)
     memory = _json(run / MEMORY_FILE)
     if watched and memory is None:
         found.append("no memory check")
