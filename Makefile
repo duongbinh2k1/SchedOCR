@@ -47,7 +47,8 @@ BUDGET_GIB ?= 4
 check-budget: env-check  ## Paddle's allocator stops within a worker budget
 	$(PY) -m schedocr.cli check-budget --budget-gib $(BUDGET_GIB)
 
-monitoring:     ## Prometheus (:9090) and Grafana (:3000) for `schedocr serve` on :8000
+monitoring:     ## Prometheus (:9090), Loki and Grafana (:3000) for `schedocr serve` on :8000
+	mkdir -p results/runs logs  # Alloy reads logs from both
 	docker compose -f deploy/docker-compose.yml up -d
 
 # MLflow in its own environment: it would change packages Paddle depends on.

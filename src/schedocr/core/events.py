@@ -28,6 +28,7 @@ class Ev(StrEnum):
     WORKER_DIED = "worker_died"
     WORKER_RESTARTED = "worker_restarted"
     STALLED = "stalled"
+    QUEUES = "queues"
 
 
 @dataclass(frozen=True, slots=True)

@@ -286,18 +286,20 @@ def serve(
     exit_with_parent: Annotated[
         bool, typer.Option(help="Exit when the process that started this one is gone.")
     ] = False,
+    log_file: Annotated[
+        Path | None, typer.Option(help="Also append the log here (e.g. for Loki: logs/).")
+    ] = None,
 ) -> None:
     """Serve parsing jobs over HTTP until interrupted (see server/app.py for the API)."""
-    import logging
 
     from schedocr.lifecycle import exit_with_parent as watch_parent
-    from schedocr.server.run import ServeConfig
+    from schedocr.server.run import ServeConfig, setup_logging
 
     if exit_with_parent:
         watch_parent()
     from schedocr.server.run import serve as run_server
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    setup_logging(log_file)
     node = _node_config(
         catalog=catalog,
         profile=profile,

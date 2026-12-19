@@ -17,11 +17,15 @@
 
 A job's arrival time is taken when its request comes in, before its body is read: upload
 time counts against its deadline as it would for any client.
+
+Every request is passed, once answered, to ``on_request`` (``Answered``).
 """
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from starlette.applications import Starlette
@@ -30,6 +34,7 @@ from starlette.datastructures import UploadFile
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from schedocr.core.units import NS_PER_S, Clock
 from schedocr.server.intake import Intake, RejectedError, Upload
@@ -41,6 +46,20 @@ MAX_FILES = 1000
 MAX_UPLOAD_BYTES = 1 << 30
 
 
+@dataclass(frozen=True, slots=True)
+class Answered:
+    """A request the server answered."""
+
+    route: str  # the template, e.g. /jobs/{job}; "unmatched" if no route took it
+    method: str
+    path: str
+    status: int
+    seconds: float  # to the last byte sent
+
+
+OnRequest = Callable[[Answered], None]
+
+
 def make_app(
     intake: Intake,
     store: JobStore,
@@ -48,7 +67,8 @@ def make_app(
     ready: Callable[[], bool],
     info: Mapping[str, Any],
     metrics: Callable[[], tuple[bytes, str]] | None = None,
-) -> Starlette:
+    on_request: OnRequest | None = None,
+) -> ASGIApp:
     async def submit(request: Request) -> Response:
         arrival_ns = clock()  # before anything is read
         job_id = request.query_params.get("id")
@@ -120,7 +140,7 @@ def make_app(
         body, content_type = metrics()
         return Response(body, media_type=content_type)
 
-    return Starlette(
+    app = Starlette(
         routes=[
             Route("/jobs", submit, methods=["POST"]),
             Route("/jobs", counts, methods=["GET"]),
@@ -132,6 +152,36 @@ def make_app(
             Route("/metrics", prometheus),
         ]
     )
+    return app if on_request is None else _Observed(app, on_request)
+
+
+class _Observed:
+    """Times each HTTP request to its last byte and reports it with its route template (not
+    the path: a job id in a metric label would make a series per job)."""
+
+    def __init__(self, app: ASGIApp, on_request: OnRequest) -> None:
+        self._app = app
+        self._on_request = on_request
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+        start = time.perf_counter()
+        status = 500  # unless a response starts
+
+        async def sending(message: Message) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+            await send(message)
+
+        try:
+            await self._app(scope, receive, sending)
+        finally:
+            route = getattr(scope.get("route"), "path", None) or "unmatched"
+            seconds = time.perf_counter() - start
+            self._on_request(Answered(route, scope["method"], scope["path"], status, seconds))
 
 
 def _error(status: int, message: str) -> JSONResponse:

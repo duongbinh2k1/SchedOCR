@@ -19,11 +19,13 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from types import FrameType
 from typing import Any
 
 from schedocr import __version__
+from schedocr.core.events import Ev, Event
 from schedocr.core.ids import PageId
 from schedocr.core.jobs import DEFAULT_SLO, Slo
 from schedocr.eventlog import EventLog
@@ -31,12 +33,14 @@ from schedocr.node.build import NodeConfig, RunningNode, start_node
 from schedocr.node.output import DocumentWriter
 from schedocr.node.sinks import LogSink, NodeSink
 from schedocr.pages import PageRef, render
-from schedocr.server.app import make_app
+from schedocr.server.app import Answered, make_app
 from schedocr.server.intake import Intake
 from schedocr.server.jobs import JobStore, QueuedJobs
 from schedocr.server.metrics import PrometheusSink
+from schedocr.workflow.base import PageDocument, PageOutputs
 
 log = logging.getLogger(__name__)
+access_log = logging.getLogger("schedocr.access")
 
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 
@@ -55,6 +59,61 @@ class ServeConfig:
     # without ``out``, results exist only here: after the node drains, HTTP stays up until
     # every ended job's result was asked for, a second signal, or this many seconds
     result_wait_s: float = 60.0
+
+
+class _IsoTimeFormatter(logging.Formatter):
+    def formatTime(self, record: logging.LogRecord, datefmt: str | None = None) -> str:  # noqa: N802
+        when = datetime.fromtimestamp(record.created).astimezone()
+        return when.isoformat(timespec="milliseconds")
+
+
+class NotableEvents:
+    """A node sink: the events an operator should see in the server's log (every event is
+    in the event log, ``--events``)."""
+
+    def on_event(self, event: Event) -> None:
+        f = event.fields
+        match event.ev:
+            case Ev.JOB_FAILED:
+                log.warning("job %s failed: %s", f["job"], f["reason"])
+            case Ev.WORKER_DIED:
+                log.warning("worker %s died: %s", f["worker"], f["reason"])
+            case Ev.WORKER_RESTARTED:
+                log.info("worker %s started again", f["worker"])
+            case Ev.STALLED:
+                log.error("the node made no progress: %s", f["state"])
+            case _:
+                pass
+
+    def on_page(self, page: PageOutputs, doc: PageDocument) -> None:
+        pass
+
+
+def setup_logging(log_file: Path | None = None) -> None:
+    """The server's log to stderr and, if given, appended to ``log_file``. Each line: an ISO
+    8601 time with its offset (a log shipper takes it as is), level, logger (the access log
+    is ``schedocr.access``), message."""
+    handlers: list[logging.Handler] = [logging.StreamHandler()]
+    if log_file is not None:
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        handlers.append(logging.FileHandler(log_file, encoding="utf-8"))
+    formatter = _IsoTimeFormatter("%(asctime)s %(levelname)s %(name)s %(message)s")
+    for handler in handlers:
+        handler.setFormatter(formatter)
+    logging.basicConfig(level=logging.INFO, handlers=handlers, force=True)
+
+
+def _observer(metrics: PrometheusSink) -> Callable[[Answered], None]:
+    """Each answered request into the metrics, and one line of the access log, except for
+    Prometheus' and the readiness probe's (they come every few seconds, about no job)."""
+
+    def answered(a: Answered) -> None:
+        metrics.on_request(a)
+        if a.route not in ("/metrics", "/ready"):
+            level = logging.WARNING if a.status >= 500 else logging.INFO
+            access_log.log(level, "%s %s %d %.1f ms", a.method, a.path, a.status, a.seconds * 1000)
+
+    return answered
 
 
 def serve(cfg: ServeConfig) -> None:
@@ -86,6 +145,7 @@ def _serve(cfg: ServeConfig) -> None:
             sinks.append(LogSink(stack.enter_context(EventLog(cfg.events, cfg.run_id))))
         metrics = PrometheusSink(cfg.node.workers, cfg.node.budget_bytes, cfg.node.device_index)
         sinks.append(metrics)
+        sinks.append(NotableEvents())
         sinks.append(intake)  # last: a finished job's files go once every sink is done
 
         epoch = time.monotonic_ns()  # the node's time 0: arrivals are stamped against it
@@ -98,6 +158,7 @@ def _serve(cfg: ServeConfig) -> None:
             ready=lambda: serving.is_set() and not queue.closed and not failure,
             info={**_info(cfg, node), "clock_origin_ns": epoch},
             metrics=metrics.scrape,
+            on_request=_observer(metrics),
         )
         server = _server_class()(uvicorn.Config(app, log_level="warning"), queue.close)
 

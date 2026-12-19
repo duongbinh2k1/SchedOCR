@@ -427,3 +427,43 @@ def test_scheduled_jobs_come_in_time_order() -> None:
     assert [j.job_id for j in source.poll(15)] == ["a"]
     assert [j.job_id for j in source.poll(25)] == ["b"]
     assert source.finished and source.wait_ms(30) == NOTHING_DUE_MS
+
+
+def test_queue_lengths_are_reported_when_they_change_and_at_most_so_often(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from schedocr.node import loop
+
+    every = 2_000_000  # 20 clock readings
+    monkeypatch.setattr(loop, "QUEUES_EVERY_NS", every)
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    cat = load_catalog(catalog)
+    worker = Worker(WorkerId("w0"), fakes.FakeRuntime(), cat.models, PPStructureV3())
+    run(InProcessPool([worker]), catalog, tmp_path / "events.jsonl")
+    queues = list(read_events(tmp_path / "events.jsonl", Ev.QUEUES))
+    shown = [{k: q[k] for k in ("tasks", "assembling", "to_assemble")} for q in queues]
+    assert len(shown) > 2
+    assert any(s["tasks"]["layout"] > 0 for s in shown)  # tasks did wait
+    assert all(a != b for a, b in itertools.pairwise(shown))  # only changes
+    gaps = [b["ts_ns"] - a["ts_ns"] for a, b in itertools.pairwise(queues[:-1])]  # last: forced
+    assert all(gap >= every for gap in gaps)
+    # the last, at the end of the run: nothing waits
+    assert shown[-1] == {
+        "tasks": dict.fromkeys(shown[-1]["tasks"], 0),
+        "assembling": 0,
+        "to_assemble": 0,
+    }
+
+
+def test_the_queues_at_the_end_of_a_run_are_reported_however_recent_the_last(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from schedocr.node import loop
+
+    monkeypatch.setattr(loop, "QUEUES_EVERY_NS", 10**15)  # never again after the first
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    cat = load_catalog(catalog)
+    worker = Worker(WorkerId("w0"), fakes.FakeRuntime(), cat.models, PPStructureV3())
+    run(InProcessPool([worker]), catalog, tmp_path / "events.jsonl")
+    _first, last = read_events(tmp_path / "events.jsonl", Ev.QUEUES)
+    assert last["assembling"] == last["to_assemble"] == 0 and not any(last["tasks"].values())

@@ -1,0 +1,66 @@
+// Ships the logs of SchedOCR to Loki:
+//   /logs/results/runs/<experiment>/<run>/{server.log,events.jsonl}   bench runs
+//   /logs/serve/{server.log,events.jsonl}                             `schedocr serve
+//       --log-file logs/server.log --events logs/events.jsonl` (repository's logs/)
+// Labels: stream (server | events), run (<experiment>/<run>, or serve), and for events ev.
+
+local.file_match "schedocr" {
+  path_targets = [
+    {"__path__" = "/logs/**/server.log", "stream" = "server"},
+    {"__path__" = "/logs/**/events.jsonl", "stream" = "events"},
+  ]
+  sync_period = "10s"
+}
+
+discovery.relabel "schedocr" {
+  targets = local.file_match.schedocr.targets
+  rule {
+    source_labels = ["__path__"]
+    regex         = "/logs/(?:results/runs/)?(.+)/[^/]+"
+    target_label  = "run"
+  }
+}
+
+loki.source.file "schedocr" {
+  targets    = discovery.relabel.schedocr.output
+  forward_to = [loki.process.schedocr.receiver]
+}
+
+loki.process "schedocr" {
+  // server log: a line starts with its ISO 8601 time; lines that do not (a traceback,
+  // output of a library) belong to the line before
+  stage.match {
+    selector = "{stream=\"server\"}"
+    stage.multiline {
+      firstline     = "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}"
+      max_wait_time = "3s"
+    }
+    stage.regex {
+      expression = "^(?P<time>\\S+) (?P<level>[A-Z]+) "
+    }
+    stage.timestamp {
+      source = "time"
+      format = "RFC3339"
+    }
+    stage.labels {
+      values = {level = ""}
+    }
+  }
+  // event log: its times count from the run's start, so a line keeps the time it was read
+  stage.match {
+    selector = "{stream=\"events\"}"
+    stage.json {
+      expressions = {ev = ""}
+    }
+    stage.labels {
+      values = {ev = ""}
+    }
+  }
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

@@ -23,3 +23,4 @@ CLAUDE.local.md
 mlruns/
 mlartifacts/
 mlflow.db
+/logs/
