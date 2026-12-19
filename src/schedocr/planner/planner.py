@@ -291,11 +291,12 @@ class Planner:
                          if self._book.live(t.task_id)]  # fmt: skip
         return min(keys, default=None)
 
-    def _most_room(self, worker: WorkerState) -> int:
-        """The most free memory a load on the worker can ever get: all of it once everything
-        is evicted, or, if nothing is ever evicted (residency ``all``), what is free now."""
+    def _most_room(self, worker: WorkerState, weights_bytes: int = 0) -> int:
+        """The most free memory the worker can ever give a load (or, with the resident model's
+        ``weights_bytes``, a batch of it): all of it once every other model is evicted, or, if
+        nothing is ever evicted (residency ``all``), what is free now."""
         if self._policies.residency.evicts:
-            return worker.room_with_only(0)
+            return worker.room_with_only(weights_bytes)
         return worker.free_bytes()
 
     def _cannot_load(self, worker: WorkerState, model: ModelKey) -> bool:
@@ -389,8 +390,8 @@ class Planner:
         task = result.tasks[0]
         if not self._book.has_job(task.job_id):
             return
-        empty_room = worker.room_with_only(self._profiles[result.model].weights_bytes)
-        if oom.input_failed(task.task_id, room, empty_room):
+        most_room = self._most_room(worker, self._profiles[result.model].weights_bytes)
+        if oom.input_failed(task.task_id, room, most_room):
             self._book.fail(task.job_id, f"{task.task_id} does not fit {worker.worker_id}", now_ns)
         else:
             self._book.requeue(result.tasks)

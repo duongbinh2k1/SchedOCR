@@ -76,8 +76,8 @@ Memory comes from NVML (Paddle's counters miss predictor memory); readings settl
 `oom=basic` (B0, B1): a batch OOM requeues the batch and halves the model's batch cap for the rest of the run (it never rises: with several workers, a large batch sent earlier can fail after a smaller one); a single-input OOM fails its job. `oom=recover` (P):
 
 - Batch OOM (n > 1): requeue all tasks; the cap becomes n / 2 (never higher than it was, nor than the ceiling) and grows back by one per batch that succeeds at the cap, never again to n or more (the ceiling). The model's activation scale becomes at least 1.1 × free memory / estimate of the failed batch, so memory-aware batching would not choose that batch again: a decoder's activations grow with its outputs, which the profile does not see (formula batches of 4 failed on a 4 GiB worker that the profile said holds 7).
-- Single-input OOM: record the free memory as that input's floor (grown ×1.25 on repeat, capped below an empty worker's room) and requeue it. Whatever the batching, the planner does not run an input again until it has more free memory than its floor: it evicts first, and runs it anyway only when nothing can be evicted.
-- An OOM with all the room the worker can give (an empty worker's room) may be transient, since the worker frees its allocator cache after an OOM: the input is retried once more; a second such OOM fails its job, with the reason in the event log. The run continues. An input that runs out of memory alone 8 times (`MAX_INPUT_OOMS`) fails its job in any case, so no input can hold a worker forever.
+- Single-input OOM: record the free memory as that input's floor (grown ×1.25 on repeat, capped below the most room the worker can give it) and requeue it. Whatever the batching, the planner does not run an input again until it has more free memory than its floor: it evicts first, and runs it anyway only when nothing can be evicted.
+- An OOM with all the room the worker can give (with every other model evicted, or, under residency `all`, what is free) may be transient, since the worker frees its allocator cache after an OOM: the input is retried once more; a second such OOM fails its job, with the reason in the event log. The run continues. An input that runs out of memory alone 8 times (`MAX_INPUT_OOMS`) fails its job in any case, so no input can hold a worker forever.
 - Load OOM (the weights, or the warm-up input run right after them; any `oom` policy): the adapter lets go of what it loaded and the worker replies `LoadOom`. Below the most room the worker can ever give a load (everything evicted; with residency `all`, which never evicts, what is free now), the planner records the free memory as the model's load floor on that worker and loads it there again only with more free memory. At that most room the OOM may be transient and the load is tried once more (again if that most room grows later, but not at a smaller one); a second such OOM means the model cannot load on that worker. Its work then waits for another live worker of the kind that can still load it; with none, it fails like work whose model does not fit. A successful load or a restart forgets the worker's floor for the model. Logged as an `oom` event of size 0.
 - All pages of a job are registered before any of its tasks are queued, so failing a job mid-submit cannot orphan pages.
 
@@ -204,8 +204,8 @@ PP-StructureV3's assembler (`workflow/ppstructure/assemble.py`) reuses PaddleX 3
 | `run_start` / `run_end` | (the run's clock starts and stops) |
 | `job_arrived` | job, pages, arrival (when it was accepted), deadline |
 | `load` / `evict` | worker, model, time (load also bytes) |
-| `batch_start` / `batch_done` | worker, model, size, free bytes (start); wall, compute and input time, peak bytes, reserved peak bytes, max output (done) |
-| `oom` | worker, model, size (0: a load), free bytes |
+| `batch_start` / `batch_done` | worker, model, size as planned (a run the node drops or trims because a job failed meanwhile has no `batch_done`, or a smaller one), free bytes `room_bytes` (start); wall, compute and input time, peak bytes, reserved peak bytes, max output (done) |
+| `oom` | worker, model, size (0: a load), free bytes `room_bytes` |
 | `placement` | kinds per worker |
 | `assembly` | page, attempt, assembly time, tasks requested |
 | `page_done` | page, job, latency |

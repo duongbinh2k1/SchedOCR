@@ -105,8 +105,11 @@ def replay(
     done = list(read_events(events, Ev.JOB_DONE))
     failed = list(read_events(events, Ev.JOB_FAILED))
     ends = list(read_events(events, Ev.RUN_END))
+    arrived = [e["ts_ns"] for e in read_events(events, Ev.JOB_ARRIVED)]
     on_time = sum(e["on_time"] for e in done)
-    span = f"{ends[0]['ts_ns'] / 1e9:.1f} s" if ends else "did not end"
+    span = "did not end"
+    if ends and arrived:
+        span = f"{(ends[0]['ts_ns'] - min(arrived)) / 1e9:.1f} s from the first arrival"
     typer.echo(
         f"{len(done)} jobs done ({on_time} on time), {len(failed)} failed, {span}; results in {out}"
     )

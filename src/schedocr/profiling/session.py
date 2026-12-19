@@ -6,7 +6,7 @@ from __future__ import annotations
 import importlib
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -14,6 +14,7 @@ from schedocr.config import defaults
 from schedocr.config.loader import Catalog, load_catalog, load_profiles, save_profiles
 from schedocr.core.commands import Evict, Run
 from schedocr.core.ids import WorkerId
+from schedocr.core.jobs import Task
 from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ModelProfile, ProfileSet
 from schedocr.core.units import GIB, MIB
@@ -74,6 +75,7 @@ def run_session(cfg: SessionConfig) -> list[ModelReport]:
         min_per_kind=cfg.min_per_kind,
     )
     log.info("inputs from %d pages: %s", pages, {k.value: len(v) for k, v in tasks.items()})
+    _check_inputs(tasks, cfg.kinds or tuple(workflow.kinds), pages)
 
     profiles: list[ModelProfile] = []
     reports: list[ModelReport] = []
@@ -91,9 +93,33 @@ def run_session(cfg: SessionConfig) -> list[ModelReport]:
     # Only now has every model run: library handles and workspaces they create stay with
     # the worker after eviction and belong to its fixed cost.
     context = profiler.context_bytes()
-    save_profiles(ProfileSet(cfg.gpu, context, profiles), cfg.out, source)
-    save_samples(reports, samples_path(cfg.out))
+    _save(ProfileSet(cfg.gpu, context, profiles), cfg.out, source, reports)
     return reports
+
+
+def _check_inputs(
+    tasks: Mapping[TaskKind, Sequence[Task]], kinds: Iterable[TaskKind], pages: int
+) -> None:
+    if missing := sorted(k.value for k in kinds if not tasks.get(k)):
+        raise ValueError(f"no input for {', '.join(missing)} in {pages} pages: give more pages")
+
+
+def _save(
+    profiles: ProfileSet,
+    out: Path,
+    source: str,
+    reports: Sequence[ModelReport],
+    other: Sequence[str] = (),
+) -> None:
+    """The profile and its raw samples (plus ``other`` sample lines kept from before): both
+    written whole first, then put in place one right after the other."""
+    samples = samples_path(out)
+    partial = samples.with_name(samples.name + ".partial")
+    save_samples(reports, partial)
+    with partial.open("a", encoding="utf-8") as f:
+        f.writelines(ln + "\n" for ln in other)
+    save_profiles(profiles, out, source)
+    partial.replace(samples)
 
 
 def _update(
@@ -111,17 +137,13 @@ def _update(
     # read and checked before anything is written
     other = [ln for ln in lines if ModelKey.parse(json.loads(ln)["model"]).kind not in kinds]
     names = ", ".join(sorted(k.value for k in kinds))
-    # both files written whole first, then put in place one right after the other
-    partial = samples.with_name(samples.name + ".partial")
-    save_samples(reports, partial)
-    with partial.open("a", encoding="utf-8") as f:
-        f.writelines(ln + "\n" for ln in other)
-    save_profiles(
+    _save(
         ProfileSet(old.gpu, old.context_bytes, [*kept, *profiles]),
         out,
         f"{old_source}; {names} re-profiled ({source})",
+        reports,
+        other,
     )
-    partial.replace(samples)
 
 
 def _start(cfg: SessionConfig) -> tuple[Catalog, Workflow, Runtime]:
@@ -159,14 +181,22 @@ def measure_context(cfg: SessionConfig) -> int:
     evicted, then the memory the worker still holds. Must run in a fresh process."""
     catalog, workflow, runtime = _start(cfg)
     worker = Worker(WorkerId("profiler"), runtime, catalog.models, workflow)
-    tasks, _ = collect_tasks(
+    tasks, pages = collect_tasks(
         worker, workflow, catalog.use, page_paths(cfg.pages, cfg.seed), min_pages=1, min_per_kind=1
     )
+    _check_inputs(tasks, catalog.use, pages)
     for kind, model in catalog.use.items():
         load_model(worker, model)
         worker.handle(Run(worker.worker_id, model, (tasks[kind][0],)))
         worker.handle(Evict(worker.worker_id, model))
     return Profiler(worker, runtime).context_bytes()
+
+
+def check_context_target(profile: Path) -> None:
+    """Fail before measuring if the profile whose context is to be replaced cannot be read."""
+    if not profile.exists():
+        raise FileNotFoundError(f"{profile}: --context-only updates an existing profile")
+    load_profiles(profile)
 
 
 def set_context(profile: Path, context: int) -> None:

@@ -22,7 +22,7 @@ from schedocr.core.ids import WorkerId
 from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ProfileSet
 from schedocr.planner.planner import Planner, WorkerSpec
-from schedocr.planner.policies import BASELINES, make_policies
+from schedocr.planner.policies import BASELINES, MAX_INPUT_OOMS, make_policies
 from schedocr.workflow.base import PageOutputs, TaskRequest
 from schedocr.workflow.ppstructure.workflow import PPStructureV3
 
@@ -282,6 +282,32 @@ def test_with_every_model_resident_more_room_later_earns_another_try() -> None:
     worker.resident = {}  # more room
     assert p._fits(worker, model)
     assert load_oom() and not load_oom()  # once more at the new most room, then not
+
+
+@pytest.mark.parametrize("residency", ["all", "lookahead"])
+def test_an_input_that_never_fits_fails_after_two_ooms_with_the_most_room(residency: str) -> None:
+    # with residency "all" the most room is what is free, not what an empty worker would have
+    policies = make_policies(PROFILES, **{**BASELINES["P"], "residency": residency})
+    worker = WorkerSpec(W0, PROFILES.context_bytes + 2000, PROFILES.context_bytes)
+    p = Planner(PPStructureV3(), PROFILES, USE, [worker], policies)
+    p.submit(job("a"), 0)
+    ooms = now = 0
+    while not p.idle:
+        now += 10
+        commands = p.step(now)
+        assert commands, "the planner stalled"
+        for cmd in commands:
+            if isinstance(cmd, Run) and cmd.model.kind is TaskKind.FORMULA:
+                ooms += 1
+                p.on_result(RunOom(cmd.worker, cmd.model, cmd.tasks[:1]), now)
+                continue
+            p.on_result(execute(cmd), now)
+        complete_ready(p, now)
+    events = p.take_events()
+    assert [e.fields["job"] for e in events if e.ev is Ev.JOB_FAILED] == ["a"]
+    rooms = [e.fields["room_bytes"] for e in events if e.ev is Ev.OOM]
+    assert len(rooms) == ooms < MAX_INPUT_OOMS
+    assert rooms.count(max(rooms)) == 2  # twice with the most room, then the job fails
 
 
 def test_a_backlog_of_work_that_cannot_run_fails_without_deep_recursion() -> None:

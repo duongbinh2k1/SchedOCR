@@ -65,15 +65,30 @@ make_trace() {
   trace_file "$TRACES/$1.jsonl" --mix "$2" --pages-per-s "$3" --seed "$4" --jobs "${5:-$JOBS}"
 }
 
+# same_command dir command...: whether the run in dir was made by this command (from
+# "replay" on: trace, preset, budget, switches), so a run on another trace is not reused.
+same_command() {
+  python3 - "$@" <<'PY'
+import json, sys
+config, now = sys.argv[1] + "/config.json", sys.argv[2:]
+argv = json.load(open(config))["argv"]
+then = argv[argv.index("replay"):]
+then = then[: then.index("--out")] + then[then.index("--out") + 2 :] if "--out" in then else then
+sys.exit(0 if then == now[now.index("replay"):] else 1)
+PY
+}
+
 # run experiment config repeat command...: one run into results/runs/<experiment>/<config>_r<k>.
 # The command gets --out appended. A failure is reported and the script goes on. A run with
-# a verdict is done, unless it broke off (CRASHED), or RETRY_UNREPORTED=1 and it is not
-# reported; such a run is moved to results/runs/<experiment>/.unreported/ before the rerun,
-# so the reason it was left out can still be checked.
+# a verdict made by the same command is done, unless it broke off (CRASHED), or
+# RETRY_UNREPORTED=1 and it is not reported. Otherwise an ended run is moved aside before
+# the rerun, so it can still be checked: to results/runs/<experiment>/.unreported/ if it
+# was not reported, to .superseded/ if another command (another trace, say) made it.
 run() {
-  local exp=$1 out=$RUNS/$1/$2_r$3
+  local exp=$1 out=$RUNS/$1/$2_r$3 same=1
   shift 3
-  if [ -f "$out/verdict.json" ] && ! grep -q '"CRASHED' "$out/verdict.json" &&
+  if [ -f "$out/verdict.json" ] && ! same_command "$out" "$@"; then same=; fi
+  if [ -n "$same" ] && [ -f "$out/verdict.json" ] && ! grep -q '"CRASHED' "$out/verdict.json" &&
     { [ -z "${RETRY_UNREPORTED:-}" ] || grep -q '"ok": true' "$out/verdict.json"; }; then
     say "$out: done already"
     return
@@ -83,9 +98,10 @@ run() {
     return
   fi
   if [ -f "$out/verdict.json" ] && ! grep -q '"CRASHED' "$out/verdict.json"; then
-    # an ended run that was not reported is kept, out of the experiment's runs
-    local kept
-    kept=$RUNS/$exp/.unreported/$(basename "$out").$(date +%Y%m%dT%H%M%S)
+    # an ended run is kept, out of the experiment's runs
+    local kept aside=.unreported
+    if [ -z "$same" ]; then aside=.superseded; fi
+    kept=$RUNS/$exp/$aside/$(basename "$out").$(date +%Y%m%dT%H%M%S)
     mkdir -p "$(dirname "$kept")"
     mv "$out" "$kept"
     if [ -f "$out.log" ]; then mv "$out.log" "$kept/run.log"; fi

@@ -165,7 +165,8 @@ class JobBook:
         tasks = []
         for r in requests:
             x0, y0, x1, y1 = r.box
-            if r.kind not in self._workflow.kinds or x1 <= x0 or y1 <= y0:
+            inside = 0 <= x0 < x1 <= page.page.width and 0 <= y0 < y1 <= page.page.height
+            if r.kind not in self._workflow.kinds or not inside:
                 raise ValueError(f"{page_id}: bad task request {r}")
             tasks.append(
                 Task(
