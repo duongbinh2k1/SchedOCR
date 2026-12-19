@@ -16,8 +16,8 @@ class MemoryStats:
     # worker, the reading after each batch
     peak_bytes: int
     limit_bytes: int | None  # the allocator limit in force; None: unlimited
-    # the allocator's own high-water mark since the last reset_peak(): exact, and per process
-    # even where the device reading is device-wide (WSL2)
+    # the allocator's own high-water mark since the last reset_peak(): exact and per process
+    # even where the device reading is device-wide (WSL2), but only what the allocator holds
     reserved_peak_bytes: int = 0
 
 

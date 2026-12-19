@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Annotated
 import typer
 
 from schedocr.config import defaults
-from schedocr.core.units import gib_to_bytes
 
 if TYPE_CHECKING:
     from schedocr_bench.replay import RunConfig
@@ -62,10 +61,10 @@ def replay(
     out: Annotated[Path, typer.Option(help="Result directory.")],
     budget_gib: Annotated[float, typer.Option(help="VRAM budget per worker.")] = 4.0,
     workers: int = 1,
-    baseline: Annotated[str, typer.Option(help="B0, B1 or P.")] = "B1",
+    policy: Annotated[str, typer.Option(help="Policy preset: B0, B1 or P.")] = "P",
     set_: Annotated[
         list[str] | None,
-        typer.Option("--set", help="Override one policy switch of the baseline: switch=value."),
+        typer.Option("--set", help="Override one switch of the preset: switch=value."),
     ] = None,
     pages_root: Path = DATASET / "images",
     catalog: Path = defaults.CATALOG,
@@ -79,6 +78,7 @@ def replay(
 
     from schedocr.core.events import Ev
     from schedocr.eventlog import read_events
+    from schedocr_bench.metrics import compute
     from schedocr_bench.replay import replay
     from schedocr_bench.trace import read_trace
 
@@ -91,7 +91,7 @@ def replay(
         profile=profile,
         budget_gib=budget_gib,
         workers=workers,
-        baseline=baseline,
+        policy=policy,
         set_=set_,
         assembly_processes=assembly_processes,
         device=device,
@@ -102,18 +102,13 @@ def replay(
     if not events.exists():
         typer.echo(f"no event log: {'; '.join(problems)}", err=True)
         raise typer.Exit(1)
-    done = list(read_events(events, Ev.JOB_DONE))
-    failed = list(read_events(events, Ev.JOB_FAILED))
-    ends = list(read_events(events, Ev.RUN_END))
-    arrived = [e["ts_ns"] for e in read_events(events, Ev.JOB_ARRIVED)]
-    on_time = sum(e["on_time"] for e in done)
-    span = "did not end"
-    if ends:
-        span = "no job arrived"
-    if ends and arrived:
-        span = f"{(ends[0]['ts_ns'] - min(arrived)) / 1e9:.1f} s from the first arrival"
+    m = compute(read_events(events))
+    ended = any(True for _ in read_events(events, Ev.RUN_END))
+    span = f"{m.span_s:.1f} s from the first arrival" if ended else "did not end"
+    on_time = round(m.on_time_rate * m.jobs) if m.jobs else 0
     typer.echo(
-        f"{len(done)} jobs done ({on_time} on time), {len(failed)} failed, {span}; results in {out}"
+        f"{m.jobs_done} jobs done ({on_time} on time), {m.jobs_failed} failed, {span}; "
+        f"results in {out}"
     )
     if problems:
         typer.echo(f"not reported: {'; '.join(problems)}")
@@ -127,36 +122,35 @@ def _run_config(
     profile: Path,
     budget_gib: float,
     workers: int,
-    baseline: str,
+    policy: str,
     set_: list[str] | None,
     assembly_processes: int,
     device: int,
     overwrite: bool,
 ) -> RunConfig:
-    """A run's configuration: a baseline's policy switches, with ``--set`` overrides."""
+    """A run's configuration: a preset's policy switches, with ``--set`` overrides."""
     from schedocr.node.build import NodeConfig
-    from schedocr.planner.policies import resolve_switches
     from schedocr_bench.replay import RunConfig
 
     try:
-        switches = resolve_switches(baseline, set_ or ())
+        node = NodeConfig.from_policy(
+            policy,
+            set_ or (),
+            catalog=catalog,
+            profile=profile,
+            budget_gib=budget_gib,
+            workers=workers,
+            assembly_processes=assembly_processes,
+            device_index=device,
+        )
     except ValueError as e:
         raise typer.BadParameter(str(e)) from None
-    node = NodeConfig(
-        catalog=catalog,
-        profile=profile,
-        budget_bytes=gib_to_bytes(budget_gib),
-        workers=workers,
-        switches=switches,
-        assembly_processes=assembly_processes,
-        device_index=device,
-    )
     return RunConfig(
         node=node,
         out=out,
         pages_root=pages_root,
         run_id=out.name,
-        extra={"baseline": baseline},
+        extra={"policy": policy},
         overwrite=overwrite,
     )
 

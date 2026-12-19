@@ -1,5 +1,5 @@
 """Which kinds each worker may run (03-design §3.10). Placement is decided once, at start;
-a dead worker's kinds are covered by the live ones (the planner does that)."""
+a dead worker's kinds are covered by the live ones (planner/coverage.py)."""
 
 from __future__ import annotations
 

@@ -16,7 +16,7 @@ for r in $(seq 1 "$REPEATS"); do
   for budget in "${budgets[@]}"; do
     for system in B0 B1 P; do
       run e1 "${system}_${budget}g" "$r" "${BENCH[@]}" replay "$trace" \
-        --baseline "$system" --budget-gib "$budget"
+        --policy "$system" --budget-gib "$budget"
     done
   done
 done

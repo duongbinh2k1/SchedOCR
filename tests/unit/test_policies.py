@@ -79,7 +79,11 @@ def test_a_failed_batch_scales_the_activation_estimate() -> None:
     oom = RecoverOom(PROFILES)
     batch = [task(i) for i in range(4)]  # estimate 10 + 8 + 0.5 x 400 = 218 bytes
     oom.batch_failed(REC, batch, room=1000)
-    assert oom.scale(REC) == pytest.approx(1.1 * 1000 / 218)
+    assert oom.scale(REC) == 2.0  # one failure at most doubles it
+    oom.batch_failed(REC, batch, room=1000)
+    assert oom.scale(REC) == 4.0
+    oom.batch_failed(REC, batch, room=1000)
+    assert oom.scale(REC) == pytest.approx(1.1 * 1000 / 218)  # enough not to choose it again
     # the same batch is no longer expected to fit that room
     learned = RecoverOom(PROFILES, scales=dict(oom.scales))  # the scale alone, no cap
     assert len(MemoryAwareBatch(PROFILES).select(REC, batch, room=1000, oom=learned)) < 4

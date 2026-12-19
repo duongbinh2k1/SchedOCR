@@ -2,13 +2,9 @@
 
 from __future__ import annotations
 
-import pytest
-
-from schedocr.core.errors import ConfigError
 from schedocr.core.ids import WorkerId
 from schedocr.core.kinds import TaskKind
 from schedocr.planner.coverage import Coverage
-from schedocr.planner.planner import WorkerSpec
 from schedocr.planner.state import WorkerState
 
 L, D, R, F, T = (TaskKind.LAYOUT, TaskKind.TEXT_DET, TaskKind.TEXT_REC, TaskKind.FORMULA,
@@ -59,9 +55,3 @@ def test_with_no_live_worker_nothing_moves() -> None:
     ws = workers(a=ALL)
     ws[A].alive = False
     assert Coverage(ALL).cover(ws) == {}
-
-
-@pytest.mark.parametrize("overhead", [-1, 1000, 2000])
-def test_a_worker_s_overhead_must_fit_its_budget(overhead: int) -> None:
-    with pytest.raises(ConfigError):
-        WorkerSpec(A, 1000, overhead)

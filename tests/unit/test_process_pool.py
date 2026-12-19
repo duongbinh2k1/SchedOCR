@@ -252,3 +252,19 @@ def test_closing_does_not_wait_for_a_hung_assembly() -> None:
     finally:
         for proc in stuck:  # so a failure here does not hang the test run
             proc.kill()
+
+
+def test_closing_does_not_wait_for_a_busy_worker(tmp_path: Path) -> None:
+    import time
+
+    from schedocr.config.loader import load_catalog
+    from schedocr.core.commands import Load
+    from schedocr.worker.protocol import Request
+
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    model = next(iter(load_catalog(catalog).use.values()))
+    p = pool(catalog, ["w0"])
+    p.send(WorkerId("w0"), Request(Load(WorkerId("w0"), model)))  # its reply never read
+    started = time.monotonic()
+    p.close()
+    assert time.monotonic() - started < 10  # not the 30 s a worker told to stop gets

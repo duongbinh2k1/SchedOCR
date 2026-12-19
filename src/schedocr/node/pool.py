@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import multiprocessing as mp
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from multiprocessing.process import BaseProcess
 from typing import Protocol
 
@@ -51,11 +51,8 @@ class WorkerPool(Protocol):
 class InProcessPool:
     """Runs each request at once; the reply is ready on the next ``receive``."""
 
-    def __init__(
-        self, workers: Sequence[Worker], make: Callable[[WorkerId], Worker] | None = None
-    ) -> None:
+    def __init__(self, workers: Sequence[Worker]) -> None:
         self._workers = {w.worker_id: w for w in workers}
-        self._make = make  # builds a replacement for a dead worker, if restarts are wanted
         self._replies: list[Result] = []
 
     @property
@@ -75,10 +72,7 @@ class InProcessPool:
         return replies
 
     def restart(self, worker: WorkerId) -> bool:
-        if self._make is None:
-            return False
-        self._workers[worker] = self._make(worker)
-        return True
+        return False  # an in-process worker that died took the process with it
 
     def close(self) -> None:
         pass
@@ -174,7 +168,7 @@ class ProcessPool:
 
     @property
     def workers(self) -> Sequence[WorkerId]:
-        return list(self._socks)
+        return [w for w in self._socks if not self._socks[w].closed]  # not discarded
 
     def send(self, worker: WorkerId, request: Request) -> None:
         if worker in self._busy:
@@ -210,6 +204,7 @@ class ProcessPool:
         return replies
 
     def close(self) -> None:
+        stopping: set[WorkerId] = set()  # told to stop: given time to exit
         for worker, sock in list(self._socks.items()):
             if sock.closed or worker in self._busy or not self._procs[worker].is_alive():
                 continue
@@ -219,10 +214,12 @@ class ProcessPool:
                 sock.send(encode(Stop()), zmq.NOBLOCK)
             except zmq.ZMQError:
                 continue
+            stopping.add(worker)
             if sock.poll(STOP_TIMEOUT_MS):
                 sock.recv()
-        for proc in self._procs.values():
-            proc.join(timeout=STOP_TIMEOUT_MS / 1000)
+        for worker, proc in self._procs.items():
+            # a busy worker, or one that never connected, is not waited for
+            proc.join(timeout=STOP_TIMEOUT_MS / 1000 if worker in stopping else 0)
             if proc.is_alive():
                 log.warning("%s did not stop; terminating it", proc.name)
                 proc.terminate()

@@ -18,6 +18,7 @@ from schedocr.core.contracts import Image
 from schedocr.core.ids import WorkerId
 from schedocr.core.jobs import Page
 from schedocr.core.profile import ProfileSet
+from schedocr.core.units import gib_to_bytes
 from schedocr.node.assembly import ProcessAssembly
 from schedocr.node.images import PageImages
 from schedocr.node.loop import Node
@@ -25,13 +26,13 @@ from schedocr.node.pool import ProcessPool
 from schedocr.node.sinks import NodeSink
 from schedocr.node.sources import JobSource
 from schedocr.planner.planner import Planner, WorkerSpec
-from schedocr.planner.policies import BASELINES, make_policies
+from schedocr.planner.policies import BASELINES, make_policies, resolve_switches
 from schedocr.plugins import load_builtin
 from schedocr.runtime.budget import BudgetSplit, outside_allocator
 from schedocr.worker.process import WorkerConfig
 from schedocr.workflow.base import workflows
 
-# The policies a node runs with unless told otherwise: the planner's full set (04 §4.2).
+# The policies a node runs with unless told otherwise: the planner's full set (04 §4.3).
 DEFAULT_POLICY = "P"
 
 
@@ -48,6 +49,37 @@ class NodeConfig:
     model_dir: Path = defaults.MODEL_DIR
     runtime: str = "paddle"
     plugins: tuple[str, ...] = ()  # extra plugin modules for workers and assembly (tests)
+
+    @classmethod
+    def from_policy(
+        cls,
+        policy: str,
+        overrides: Sequence[str] = (),
+        *,
+        catalog: Path,
+        profile: Path,
+        budget_gib: float,
+        workers: int = 1,
+        assembly_processes: int = 2,
+        device_index: int = 0,
+        model_dir: Path = defaults.MODEL_DIR,
+        runtime: str = "paddle",
+        plugins: Sequence[str] = (),
+    ) -> NodeConfig:
+        """The configuration both command lines build: a preset's switches with
+        ``switch=value`` overrides (ValueError if either is unknown), a budget in GiB."""
+        return cls(
+            catalog=catalog,
+            profile=profile,
+            budget_bytes=gib_to_bytes(budget_gib),
+            workers=workers,
+            switches=resolve_switches(policy, overrides),
+            assembly_processes=assembly_processes,
+            device_index=device_index,
+            model_dir=model_dir,
+            runtime=runtime,
+            plugins=tuple(plugins),
+        )
 
 
 def make_planner(
@@ -74,13 +106,11 @@ class RunningNode:
 
     def __init__(
         self,
-        config: NodeConfig,
         catalog: Catalog,
         profiles: ProfileSet,
         budget: BudgetSplit,
         node: Node,
     ):
-        self.config = config
         self.catalog = catalog
         self.profiles = profiles
         self.budget = budget  # each worker's, as applied
@@ -131,4 +161,4 @@ def start_node(cfg: NodeConfig, read: Callable[[Page], Image]) -> Iterator[Runni
         images = PageImages(read)
         stack.callback(images.close)
         assembly.warm_up()
-        yield RunningNode(cfg, catalog, profiles, budget, Node(planner, pool, images, assembly))
+        yield RunningNode(catalog, profiles, budget, Node(planner, pool, images, assembly))

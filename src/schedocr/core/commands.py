@@ -44,7 +44,7 @@ class Timing:
 class Loaded:
     worker: WorkerId
     model: ModelKey
-    weights_bytes: int  # allocator growth caused by the load
+    weights_bytes: int  # device reading growth over the load (device-wide on WSL2)
     timing: Timing
 
 
@@ -61,7 +61,9 @@ class RunDone:
     model: ModelKey
     outputs: dict[TaskId, TaskOutput]
     timing: Timing
-    peak_bytes: int  # device memory above the worker's baseline, read once after the run
+    # device memory above the worker's baseline, read once after the run (device-wide on
+    # WSL2: with several workers it includes theirs)
+    peak_bytes: int
     reserved_peak_bytes: int = 0  # the allocator's high-water mark during the run
 
 

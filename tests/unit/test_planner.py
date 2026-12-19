@@ -397,7 +397,7 @@ def test_assembly_can_ask_for_more_tasks_on_a_page() -> None:
         ready = p.take_ready()
     [page] = ready
     request = TaskRequest(TaskKind.TEXT_REC, (5, 5, 25, 15), {"assembly": True})
-    p.extend_page(page.page.page_id, [request], now)
+    p.extend_page(page.page.page_id, [request])
     assert not p.idle
     [run] = p.step(now)
     assert isinstance(run, Run) and run.tasks[0].box == (5, 5, 25, 15)
@@ -417,7 +417,7 @@ def test_only_ready_pages_can_be_extended_or_completed() -> None:
     with pytest.raises(ValueError, match="not ready"):
         p.complete_page(page_id, 0)
     with pytest.raises(ValueError, match="not ready"):
-        p.extend_page(page_id, [TaskRequest(TaskKind.TEXT_REC, (0, 0, 1, 1))], 0)
+        p.extend_page(page_id, [TaskRequest(TaskKind.TEXT_REC, (0, 0, 1, 1))])
 
 
 def test_memory_accounting_uses_profiled_weights_not_the_reported_ones() -> None:
@@ -610,4 +610,32 @@ def test_assembly_may_only_ask_for_boxes_inside_the_page(box: tuple[int, int, in
             p.on_result(execute(cmd), now)
         ready = p.take_ready()
     with pytest.raises(ValueError, match="bad task request"):
-        p.extend_page(ready[0].page.page_id, [TaskRequest(TaskKind.TEXT_REC, box)], now)
+        p.extend_page(ready[0].page.page_id, [TaskRequest(TaskKind.TEXT_REC, box)])
+
+
+def test_a_model_that_cannot_load_anywhere_does_not_evict_the_others_first() -> None:
+    p = planner()  # one worker, room for every model
+    evicted: list[int] = []
+    now = 0
+    for i in range(3):  # one job after another
+        evicted.append(0)
+        p.submit(job(f"j{i}"), now)
+        while not p.idle:
+            now += 10
+            for cmd in p.step(now):
+                if isinstance(cmd, Load) and cmd.model.kind is TaskKind.FORMULA:
+                    p.on_result(LoadOom(cmd.worker, cmd.model), now)
+                    continue
+                evicted[-1] += isinstance(cmd, Evict)
+                p.on_result(execute(cmd), now)
+            complete_ready(p, now)
+    failed = [e.fields["job"] for e in p.take_events() if e.ev is Ev.JOB_FAILED]
+    assert failed == ["j0", "j1", "j2"]
+    # j0 evicts to learn the model fails to load even alone; then no more room is made for it
+    assert evicted[0] > 0 and evicted[1:] == [0, 0]
+
+
+@pytest.mark.parametrize("overhead", [-1, 1000, 2000])
+def test_a_worker_s_overhead_must_fit_its_budget(overhead: int) -> None:
+    with pytest.raises(ConfigError):
+        WorkerSpec(W0, 1000, overhead)

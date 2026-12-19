@@ -54,8 +54,20 @@ def test_the_load_offered_is_judged_by_when_the_server_stamped_each_job() -> Non
 
 
 def test_a_run_s_configuration_becomes_flat_parameters() -> None:
-    config = {"workers": 2, "switches": {"order": "edf"}, "argv": ["x"], "trace": {"seed": 1}}
-    assert params_of(config) == {"workers": "2", "switches.order": "edf", "trace.seed": "1"}
+    config = {
+        "workers": 2,
+        "switches": {"order": "edf"},
+        "argv": ["cli.py", "replay", "t.jsonl", "--out", "o"],
+        "trace": {"seed": 1},
+        "server": {"clock_origin_ns": 5, "allocator_limit_bytes": 7},
+    }
+    assert params_of(config) == {
+        "workers": "2",
+        "switches.order": "edf",
+        "trace.seed": "1",
+        "trace.file": "t.jsonl",
+        "server.allocator_limit_bytes": "7",
+    }
 
 
 def test_a_run_that_breaks_off_still_gets_a_verdict(

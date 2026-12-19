@@ -130,6 +130,7 @@ class BasicOom:
 FLOOR_GROWTH = 1.25
 MAX_INPUT_OOMS = 8  # an input that ran out of memory alone this often fails its job anyway
 SCALE_MARGIN = 1.1  # a batch that failed with room r is next estimated at 1.1 x r
+SCALE_STEP = 2.0  # ... but one failure at most doubles the model's activation scale
 
 
 @dataclass(slots=True)
@@ -177,7 +178,10 @@ class RecoverOom:
         px = profile.spec.resize.batch_px([(t.width, t.height) for t in tasks])
         estimate = profile.activation_bytes(n, px)
         if estimate > 0:
-            self.scales[model] = max(self.scale(model), SCALE_MARGIN * room / estimate)
+            # at most SCALE_STEP times per failure: a small batch that failed with much room
+            # (a transient OOM, say) must not make every later batch of the model look huge
+            old = self.scale(model)
+            self.scales[model] = max(old, min(SCALE_MARGIN * room / estimate, SCALE_STEP * old))
 
     def input_failed(self, task: TaskId, room: int, most_room: int) -> bool:
         self.failures[task] = self.failures.get(task, 0) + 1
@@ -268,6 +272,8 @@ class MemoryAwareBatch:
         head = candidates[0]
         if need([head]) > room:
             return []
+        if oom.floor(head.task_id):
+            return [head]  # an input with a floor runs alone
         target = likeness(head)
         position = {t.task_id: i for i, t in enumerate(candidates)}
         mates = sorted(
@@ -281,8 +287,6 @@ class MemoryAwareBatch:
             # an input with a floor runs alone
             if not oom.floor(mate.task_id) and need([*batch, mate]) <= room:
                 batch.append(mate)
-        if oom.floor(head.task_id):
-            return [head]
         return batch
 
 

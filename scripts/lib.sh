@@ -8,7 +8,7 @@
 #     HTTP; results go to results/runs/<experiment>/<configuration>_r<k>;
 #   - a run that has a verdict.json ended (reported or not) and is not run again, unless it
 #     broke off (CRASHED), RETRY_UNREPORTED=1 and it is not reported (then it is kept under
-#     .unreported/), or another command made it, on another trace say (kept under
+#     .unreported/), or another command or commit made it, another trace say (kept under
 #     .superseded/); a run left half done is cleared and run again, so an interrupted script
 #     can simply be restarted;
 #   - a stored trace must be what the generator makes now, or the script stops;
@@ -17,6 +17,7 @@
 # DRY=1 prints the commands instead of running them.
 
 set -euo pipefail
+shopt -s inherit_errexit  # a failure inside $(...) stops the script too
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 export LD_LIBRARY_PATH=/usr/lib/wsl/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
@@ -67,15 +68,19 @@ make_trace() {
 }
 
 # same_command dir command...: whether the run in dir was made by this command (from
-# "replay" on: trace, preset, budget, switches), so a run on another trace is not reused.
+# "replay" on: trace, preset, budget, switches) on the commit checked out now, so a run on
+# another trace, or of other code, is not reused.
 same_command() {
-  python3 - "$@" <<'PY'
+  python3 - "$(git rev-parse HEAD)" "$@" <<'PY'
 import json, sys
-config, now = sys.argv[1] + "/config.json", sys.argv[2:]
+head, config, now = sys.argv[1], sys.argv[2] + "/config.json", sys.argv[3:]
 try:
-    argv = json.load(open(config))["argv"]
+    recorded = json.load(open(config))
+    argv = recorded["argv"]
 except (OSError, ValueError, KeyError):
     sys.exit(1)  # no record of its command: not the same
+if recorded.get("commit") != head:
+    sys.exit(1)
 if "replay" not in argv:
     sys.exit(1)
 then = argv[argv.index("replay"):]
@@ -86,10 +91,10 @@ PY
 
 # run experiment config repeat command...: one run into results/runs/<experiment>/<config>_r<k>.
 # The command gets --out appended. A failure is reported and the script goes on. A run with
-# a verdict made by the same command is done, unless it broke off (CRASHED), or
+# a verdict made by the same command on the same commit is done, unless it broke off (CRASHED), or
 # RETRY_UNREPORTED=1 and it is not reported. Otherwise an ended run is moved aside before
 # the rerun, so it can still be checked: to results/runs/<experiment>/.unreported/ if it
-# was not reported, to .superseded/ if another command (another trace, say) made it.
+# was not reported, to .superseded/ if another command (another trace, say) or commit made it.
 run() {
   local exp=$1 out=$RUNS/$1/$2_r$3 same=1
   shift 3
@@ -100,7 +105,7 @@ run() {
     return
   fi
   if [ -n "$DRY" ]; then
-    if [ -z "$same" ]; then echo "  (another command made $out: it would be moved aside)"; fi
+    if [ -z "$same" ]; then echo "  (another command or commit made $out: it would be moved aside)"; fi
     echo "  $* --out $out"
     return
   fi

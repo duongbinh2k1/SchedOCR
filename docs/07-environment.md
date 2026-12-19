@@ -26,13 +26,13 @@ Running experiments (`schedocr-bench`, a separate package that drives the produc
 
 ```bash
 schedocr-bench trace results/traces/mixed_l025.jsonl --jobs 30 --pages-per-s 0.25 --mix mixed
-schedocr-bench replay results/traces/mixed_l025.jsonl --out results/runs/mixed_b1_4g --baseline B1 --budget-gib 4
-schedocr-bench replay results/traces/mixed_l025.jsonl --out results/runs/mixed_p_4g --baseline P --budget-gib 4
+schedocr-bench replay results/traces/mixed_l025.jsonl --out results/runs/mixed_b1_4g --policy B1 --budget-gib 4
+schedocr-bench replay results/traces/mixed_l025.jsonl --out results/runs/mixed_p_4g --policy P --budget-gib 4
 schedocr-bench report results/runs/mixed_b1_4g results/runs/mixed_p_4g
 make mlflow-log && make mlflow-ui      # every run under results/runs into MLflow, then browse it on :5000
 ```
 
-A trace is JSON lines (a `meta` header, then one job per line with its arrival time and pages, paths relative to `--pages-root`). `--each-page-once [--limit N]` makes a trace of one-page jobs. `replay` starts `schedocr serve` on a free port with the run's configuration, waits for `/ready`, sends every job at its time (open loop), waits until all have ended, then stops the server. A result directory holds one run: `config.json` (resolved configuration and trace header), `events.jsonl`, `pages/<job>/*.md` (named after the source image), `documents.jsonl`, `client.jsonl`/`client.json`, `memory.json`, `server.log` and `verdict.json`; `replay` refuses a directory that already holds a run unless `--overwrite`. `--baseline` sets every policy switch (`B0`, `B1`, `P`); `--set switch=value` overrides one (e.g. `--set order=fifo` for an ablation, `--set placement=fixed`). `report` computes the metrics of 04-experiments §4.5 from the event log and writes `metrics.json`. MLflow runs in its own environment (`uv run --with mlflow`), since it would change packages Paddle depends on; its store is `results/mlflow.db`.
+A trace is JSON lines (a `meta` header, then one job per line with its arrival time and pages, paths relative to `--pages-root`). `--each-page-once [--limit N]` makes a trace of one-page jobs. `replay` starts `schedocr serve` on a free port with the run's configuration, waits for `/ready`, sends every job at its time (open loop), waits until all have ended, then stops the server. A result directory holds one run: `config.json` (resolved configuration and trace header), `events.jsonl`, `pages/<job>/*.md` (named after the source image), `documents.jsonl`, `client.jsonl`/`client.json`, `memory.json`, `server.log` and `verdict.json`; `replay` refuses a directory that already holds a run unless `--overwrite`. `--policy` sets every policy switch (`B0`, `B1`, `P`); `--set switch=value` overrides one (e.g. `--set order=fifo` for an ablation, `--set placement=fixed`). `report` computes the metrics of 04-experiments §4.5 from the event log and writes `metrics.json`. MLflow runs in its own environment (`uv run --with mlflow`), since it would change packages Paddle depends on; its store is `results/mlflow.db`.
 
 ## 7.2. WSL2 limits
 

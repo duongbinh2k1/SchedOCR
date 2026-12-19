@@ -17,8 +17,9 @@ from schedocr.core.jobs import Job
 from schedocr.core.units import NS_PER_S
 from schedocr.workflow.base import PageDocument, PageOutputs
 
-# How often the node loop looks for new jobs while it has nothing else to do: the most a job
-# waits between being accepted and reaching the planner.
+# How often the node loop looks for new jobs while it has nothing else to do: the most an
+# accepted job waits to reach the planner while the loop is idle (longer while the loop is
+# busy, e.g. decoding an image or restarting a worker).
 QUEUE_POLL_MS = 5
 
 

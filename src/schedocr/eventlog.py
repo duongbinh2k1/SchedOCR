@@ -12,7 +12,8 @@ from schedocr.core.events import Ev, Event
 
 
 class EventLog:
-    """Appends events of one run to ``path``; use as a context manager."""
+    """Writes the events of one run to ``path`` (replacing what it held: one log, one run);
+    use as a context manager."""
 
     def __init__(self, path: Path, run_id: str) -> None:
         self.path = path
@@ -21,7 +22,7 @@ class EventLog:
 
     def __enter__(self) -> EventLog:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._file = self.path.open("a", encoding="utf-8")
+        self._file = self.path.open("w", encoding="utf-8")
         return self
 
     def __exit__(
