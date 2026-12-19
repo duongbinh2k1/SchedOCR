@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -43,6 +44,7 @@ class FakeRuntime:
         self.used = 0
         self.peak = 0
         self.releases = 0
+        self.released_while_handling = False  # an exception (and its frames) still alive
         self.budget: BudgetSplit | None = None
 
     @property
@@ -62,6 +64,7 @@ class FakeRuntime:
 
     def release(self) -> None:
         self.releases += 1
+        self.released_while_handling |= sys.exc_info()[1] is not None
 
 
 @adapters.register("fake-formula")

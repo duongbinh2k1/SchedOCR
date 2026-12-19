@@ -24,7 +24,7 @@ from schedocr.core.commands import (
     RunOom,
     Timing,
 )
-from schedocr.core.contracts import Image, TaskInput
+from schedocr.core.contracts import Image, TaskInput, TaskOutput
 from schedocr.core.errors import OutOfMemory
 from schedocr.core.ids import PageId, WorkerId
 from schedocr.core.kinds import ModelKey
@@ -102,6 +102,12 @@ class Worker:
         try:
             adapter.load(self._runtime)
         except OutOfMemory:  # the adapter has let go of what it had loaded
+            failed = True
+        else:
+            failed = False
+        if failed:
+            # released only now: until the except block ends, the exception's traceback
+            # still holds the frames, and with them the half-built model
             self._runtime.release()
             return LoadOom(self.worker_id, cmd.model)
         self._loaded[cmd.model] = adapter
@@ -126,9 +132,11 @@ class Worker:
         self._runtime.reset_peak()
         compute_start = self._clock()
         try:
-            outputs = adapter.run(inputs)
+            outputs: list[TaskOutput] | None = adapter.run(inputs)
         except OutOfMemory:
-            self._runtime.release()
+            outputs = None
+        if outputs is None:
+            self._runtime.release()  # after the except block, as in _load
             return RunOom(self.worker_id, cmd.model, cmd.tasks)
         end = self._clock()
         if len(outputs) != len(cmd.tasks):
