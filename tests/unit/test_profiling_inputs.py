@@ -7,6 +7,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import pytest
 
 import fakes
 from schedocr.config.loader import load_catalog
@@ -49,3 +50,26 @@ def test_tasks_of_every_kind_are_collected(tmp_path: Path) -> None:
     assert worker.runs.count(TaskKind.LAYOUT) == 4 and worker.runs.count(TaskKind.TEXT_DET) == 4
     assert worker.runs.count(TaskKind.FORMULA) == LEAF_AFTER
     assert worker.runs.count(TaskKind.TEXT_REC) == LEAF_AFTER
+
+
+def test_a_profiling_session_loads_its_plugins_and_builds_their_runtime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import importlib
+
+    from schedocr.profiling import session
+
+    imported: list[str] = []
+    real = importlib.import_module
+    monkeypatch.setattr(session.importlib, "import_module", lambda m: imported.append(m) or real(m))
+    cfg = session.SessionConfig(
+        catalog=fakes.fake_catalog(tmp_path / "models.yaml"),
+        pages=tmp_path,
+        out=tmp_path / "p.yaml",
+        gpu="none",
+        runtime="fake",
+        plugins=("fakes",),
+    )
+    _, _, runtime = session._start(cfg)
+    assert imported[-1] == "fakes" and isinstance(runtime, fakes.FakeRuntime)
+    assert runtime.budget is not None  # configured before any model loads
