@@ -60,7 +60,7 @@ One script per experiment, `scripts/e0.sh` … `scripts/e3.sh`, all built on `sc
 - run E0 first; it prints the capacity that the others take as an argument;
 - traces are made by the script from a fixed seed, so a rerun sees the same input;
 - one run of every configuration; `REPEATS=n` runs each n times, repeat by repeat, so drift spreads over all configurations;
-- results go to `results/runs/<experiment>/<configuration>_r<k>`, the summary to `results/<experiment>.txt`; a finished run is not run again unless another command (another trace, say) or another commit made it (it is moved to `.superseded/`), and a half-done one is cleared, so a stopped script is simply restarted;
+- results go to `results/runs/<experiment>/<configuration>_r<k>`, the summary to `results/<experiment>.txt`; a finished run is not run again unless another command (another trace, say) or other code made it (a commit that changes `src/`, `configs/`, `scripts/` or `pyproject.toml`, or uncommitted changes; it is moved to `.superseded/`; a commit of docs alone keeps the runs), and a half-done one is cleared, so a stopped script is simply restarted;
 - `RETRY_UNREPORTED=1` runs again every run that ended without being reported; the old run is moved to `results/runs/<experiment>/.unreported/`, so the reason it was left out can still be checked;
 - `PORT=8000` has every run's server listen on port 8000, where `make monitoring` (Prometheus, Grafana) looks; it changes nothing else in a run;
 - `DRY=1` prints the commands without running anything.
