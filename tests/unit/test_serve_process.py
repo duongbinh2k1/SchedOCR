@@ -99,3 +99,20 @@ def test_ctrl_c_drains_without_killing_the_workers(
             proc.kill()
     names = [json.loads(line)["ev"] for line in events.read_text().splitlines()]
     assert "job_done" in names and "worker_died" not in names
+
+
+def test_the_deadline_rule_can_be_set(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    image = tmp_path / "a.png"
+    cv2.imwrite(str(image), np.full((200, 300, 3), 255, np.uint8))
+    slo = ("--slo-base-s", "2", "--slo-per-page-s", "1.5", "--out", str(tmp_path / "o"))
+    proc, url = _start(tmp_path, monkeypatch, *slo)
+    try:
+        assert httpx.get(f"{url}/info").json()["slo"] == {"base_s": 2.0, "per_page_s": 1.5}
+        with image.open("rb") as f:
+            r = httpx.post(f"{url}/jobs?id=j0", files={"file": ("a.png", f, "image/png")})
+        assert r.json()["deadline_in_s"] == 3.5  # 2 + 1.5 x 1 page
+        proc.send_signal(signal.SIGTERM)
+        assert proc.wait(30) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()

@@ -289,9 +289,15 @@ def serve(
     log_file: Annotated[
         Path | None, typer.Option(help="Also append the log here (e.g. for Loki: logs/).")
     ] = None,
+    slo_base_s: Annotated[
+        float, typer.Option(help="A job's deadline: arrival + this + --slo-per-page-s x pages.")
+    ] = 10.0,
+    slo_per_page_s: Annotated[float, typer.Option(help="Deadline allowance per page.")] = 5.0,
 ) -> None:
     """Serve parsing jobs over HTTP until interrupted (see server/app.py for the API)."""
 
+    from schedocr.core.jobs import Slo
+    from schedocr.core.units import NS_PER_S
     from schedocr.lifecycle import exit_with_parent as watch_parent
     from schedocr.server.run import ServeConfig, setup_logging
 
@@ -313,7 +319,12 @@ def serve(
         runtime=runtime,
         plugins=plugin,
     )
-    run_server(ServeConfig(node, host, port, spool=spool, out=out, events=events, run_id=run_id))
+    if slo_base_s < 0 or slo_per_page_s <= 0:
+        raise typer.BadParameter("--slo-base-s must be >= 0 and --slo-per-page-s > 0")
+    slo = Slo(round(slo_base_s * NS_PER_S), round(slo_per_page_s * NS_PER_S))
+    run_server(
+        ServeConfig(node, host, port, spool=spool, out=out, events=events, run_id=run_id, slo=slo)
+    )
 
 
 if __name__ == "__main__":
