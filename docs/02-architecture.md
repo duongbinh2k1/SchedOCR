@@ -72,8 +72,8 @@ page ─┬─► layout ──► regions ─┬─► table crops ──► ta
 ## 2.5. Failure handling on one node
 
 - **OOM in a batch:** the worker reports it and the tasks are requeued (not counted as a retry). With OOM recovery (P) the planner halves the batch cap for that model; a single input that runs out of memory alone gets a memory floor and runs again only with more room; its job fails, with a reason, once the input cannot fit an empty worker or has failed alone 8 times. With basic OOM handling (B0, B1) a single input that runs out of memory fails its job.
-- **OOM while loading a model:** the worker reports it with nothing of the model left loaded; the planner loads it again only with more free memory, evicting first, and fails the work if nothing can be evicted.
-- **Assembly process crash:** the assemblies that process pool held fail with it; each page is assembled once more in fresh processes (started without a warm-up, so those pages pay the assembler's import), and a page whose assembly dies a second time fails its job.
+- **OOM while loading a model:** the worker reports it with nothing of the model left loaded; the planner loads it again only with more free memory, evicting first; on an empty worker it tries once more, and a second failure there fails the work of that kind on that worker until it restarts.
+- **Assembly process crash:** the assemblies that process pool held fail with it; each of those pages is assembled once more alone, one after another, with nothing else in flight, in fresh processes (started without a warm-up, so they pay the assembler's import), and a page whose assembly dies a second time fails its job.
 - **Worker crash** (e.g. an unrecoverable CUDA error): the node restarts the worker (at most 3 times in any hour; past that it stays down and its kinds move to live workers); its in-flight tasks are requeued once, then run alone, and a second crash fails their job.
 - **Stall detection:** if nothing progresses for a fixed time while work is pending, the node dumps the planner state and stops the run with an error, instead of hanging.
 
@@ -116,4 +116,4 @@ tests/
 configs/       models.yaml, profiles/
 ```
 
-Dependency rule: `core` imports nothing from the package; `planner` imports only `core` and the pure part of `workflow`; nothing below `node` imports `node`. `planner`, `core` and the pure part of `workflow` must not import a runtime, ZeroMQ, `time` or do I/O; a unit test enforces that part.
+Dependency rule: `core` imports nothing from the package; `planner` imports only `core` and the pure part of `workflow`; only `node`, `server` and `cli.py` import `node` or `server` (a unit test checks both). `planner`, `core` and the pure part of `workflow` must not import a runtime, ZeroMQ, `time` or do I/O; a unit test enforces that part.

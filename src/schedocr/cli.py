@@ -97,7 +97,8 @@ def profile(
         bool, typer.Option(help="Only re-measure the worker's fixed cost of an existing profile.")
     ] = False,
 ) -> None:
-    """Measure every model the catalog uses and write a profile."""
+    """Measure every model the catalog uses and write a profile (with --kind: measure those
+    kinds again and update them in the existing profile)."""
     import logging
     import multiprocessing as mp
 

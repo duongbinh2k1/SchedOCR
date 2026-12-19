@@ -23,6 +23,14 @@ from schedocr.worker.worker import Worker
 SETTLE_S = 0.5
 
 
+def load_model(worker: Worker, model: ModelKey) -> Loaded:
+    """Load ``model``; profiling has no use for a model that does not load."""
+    loaded = worker.handle(Load(worker.worker_id, model))
+    if not isinstance(loaded, Loaded):
+        raise RuntimeError(f"{model} does not load within the profiling budget")
+    return loaded
+
+
 @dataclass(frozen=True, slots=True)
 class LoadSample:
     load_ns: int
@@ -63,9 +71,7 @@ class Profiler:
         samples = []
         for _ in range(repeats):
             before = self.settled_used()
-            loaded = self._worker.handle(Load(self._worker.worker_id, model))
-            if not isinstance(loaded, Loaded):
-                raise RuntimeError(f"{model} does not load within the profiling budget")
+            loaded = load_model(self._worker, model)
             weights = self.settled_used() - before
             evicted = self._worker.handle(Evict(self._worker.worker_id, model))
             assert isinstance(evicted, Evicted)

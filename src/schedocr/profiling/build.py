@@ -6,14 +6,14 @@ import statistics
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from schedocr.core.commands import Evict, Load
+from schedocr.core.commands import Evict
 from schedocr.core.jobs import Task
 from schedocr.core.kinds import ModelKey
 from schedocr.core.profile import ModelProfile
 from schedocr.core.spec import AdapterSpec
 from schedocr.profiling.fit import CostFit, fit_cost, pick_max_batch
 from schedocr.profiling.inputs import batches
-from schedocr.profiling.measure import LoadSample, Profiler, RunSample
+from schedocr.profiling.measure import LoadSample, Profiler, RunSample, load_model
 from schedocr.worker.worker import Worker
 
 BATCH_SIZES = (1, 2, 4, 8, 16, 32)
@@ -47,7 +47,7 @@ def profile_model(
     """Load/evict cycles, then a sweep of batch sizes up to the adapter's ``max_batch`` over
     ``tasks``; the profile's ``max_batch`` is the largest size that still pays off."""
     loads = profiler.load_cycles(model, load_repeats)
-    worker.handle(Load(worker.worker_id, model))
+    load_model(worker, model)
     spec = worker.spec(model)
     sizes = [n for n in BATCH_SIZES if n <= spec.max_batch]
     samples = profiler.run_samples(model, batches(tasks, sizes, batches_total), spec, run_repeats)

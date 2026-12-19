@@ -78,6 +78,7 @@ class _Assembling:
     page: PageOutputs
     attempt: int
     future: Future[Assembled]
+    alone: bool = False  # its process died once: nothing else is assembled meanwhile
 
 
 class Node:
@@ -99,8 +100,11 @@ class Node:
         self._pages: dict[PageId, Page] = {}
         self._attempts: dict[PageId, int] = {}
         self._assembling: list[_Assembling] = []
-        # pages whose assembly process died once: a second death fails their job
+        # pages whose assembly process died once: assembled again alone, and a second
+        # death fails their job
         self._assembly_crashed: set[PageId] = set()
+        self._to_assemble: list[tuple[PageOutputs, int]] = []  # ready, with their attempt
+        self._suspects: list[tuple[PageOutputs, int]] = []  # to assemble again, one by one
         self._start = 0
         self._restarts: dict[WorkerId, list[int]] = {}  # when each worker was restarted
         self._progress_ns = 0  # when something last happened
@@ -207,47 +211,60 @@ class Node:
         for page in self._planner.take_ready():
             if not self._live(page.page):
                 continue  # its job failed
-            image = self._image(page.page)
-            if image is None:
-                continue
             attempt = self._attempts.get(page.page.page_id, 0) + 1
             self._attempts[page.page.page_id] = attempt
-            future = self._assembly.submit(page, image, final=attempt >= MAX_ASSEMBLY_ATTEMPTS)
-            self._assembling.append(_Assembling(page, attempt, future))
+            self._to_assemble.append((page, attempt))
+        self._start_assemblies()
+
+    def _start_assemblies(self) -> None:
+        """Hand ready pages to assembly. A page whose process died is assembled again alone,
+        once the others in flight have finished, and nothing else starts until it is done:
+        if it kills its process again, no other page dies with it (as for workers, §2.5)."""
+        if any(item.alone for item in self._assembling):
+            return
+        while self._suspects and not self._assembling:
+            self._start_assembly(*self._suspects.pop(0), alone=True)
+        if self._suspects or any(item.alone for item in self._assembling):
+            return
+        ready, self._to_assemble = self._to_assemble, []
+        for page, attempt in ready:
+            self._start_assembly(page, attempt, alone=False)
+
+    def _start_assembly(self, page: PageOutputs, attempt: int, *, alone: bool) -> None:
+        if not self._live(page.page):
+            return  # its job failed while the page waited
+        image = self._image(page.page)
+        if image is None:
+            return
+        future = self._assembly.submit(page, image, final=attempt >= MAX_ASSEMBLY_ATTEMPTS)
+        self._assembling.append(_Assembling(page, attempt, future, alone))
 
     def _collect_assembled(self) -> None:
-        still = []
-        for item in self._assembling:
-            if not item.future.done():
-                still.append(item)
-                continue
-            again = self._assembled(item)
-            if again is not None:
-                still.append(again)
+        done: list[_Assembling] = []
+        still: list[_Assembling] = []
+        for item in self._assembling:  # one look per future: it may finish meanwhile
+            (done if item.future.done() else still).append(item)
         self._assembling = still
+        for item in done:
+            self._assembled(item)
         self._flush()
 
-    def _assembled(self, item: _Assembling) -> _Assembling | None:
-        """Handle a finished assembly; the page's new assembly if it must be done again."""
+    def _assembled(self, item: _Assembling) -> None:
         page = item.page.page
         now = self._now()
         self._progress_ns = now
         if not self._live(page):
-            return None  # its job failed meanwhile (its id may have come back with a new job)
+            return  # its job failed meanwhile (its id may have come back with a new job)
         try:
             done = item.future.result()
         except Exception as e:
             if crashed(e) and page.page_id not in self._assembly_crashed:
-                # its process died, maybe over another page: once more, as for workers (§2.5)
+                # its process died, maybe over another page: once more, alone
                 self._assembly_crashed.add(page.page_id)
-                image = self._image(page)
-                if image is None:
-                    return None
-                final = item.attempt >= MAX_ASSEMBLY_ATTEMPTS
-                future = self._assembly.submit(item.page, image, final=final)
-                return _Assembling(item.page, item.attempt, future)
+                self._suspects.append((item.page, item.attempt))
+                return
             self._fail(page.job_id, f"assembly of {page.page_id}: {e!r}")
-            return None
+            return
         more = len(done.result.requests) if isinstance(done.result, NeedsTasks) else 0
         self._record(
             Event(
@@ -266,12 +283,11 @@ class Node:
                 self._planner.extend_page(page.page_id, done.result.requests, now)
             except ValueError as e:  # the assembler asked for tasks the workflow cannot run
                 self._fail(page.job_id, f"assembly of {page.page_id}: {e}")
-            return None
+            return
         self._planner.complete_page(page.page_id, now)
         self._release(page.page_id)
         for sink in self._sinks:
             sink.on_page(item.page, done.result)
-        return None
 
     def _live(self, page: Page) -> bool:
         """The page belongs to a job still in the run: the same object, not just the same id,

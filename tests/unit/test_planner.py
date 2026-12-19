@@ -151,10 +151,11 @@ def test_fixed_batches_make_room_for_an_input_that_failed_alone() -> None:
     assert ooms > 0 and any(e.ev is Ev.EVICT for e in events)
 
 
-def _run_with_load_ooms(p: Planner, fails: Callable[[set[ModelKey]], bool]) -> list[Event]:
-    """Drive ``p``; loading formula runs out of memory when ``fails(resident)``."""
+def _run_with_load_ooms(
+    p: Planner, fails: Callable[[set[ModelKey]], bool], now: int = 0
+) -> list[Event]:
+    """Drive ``p`` from ``now``; loading formula runs out of memory when ``fails(resident)``."""
     resident: set[ModelKey] = set()
-    now = 0
     while not p.idle:
         now += 10
         commands = p.step(now)
@@ -171,7 +172,7 @@ def _run_with_load_ooms(p: Planner, fails: Callable[[set[ModelKey]], bool]) -> l
                 resident.discard(cmd.model)
             p.on_result(execute(cmd), now)
         complete_ready(p, now)
-        assert now < 10_000
+        assert now < 200_000
     return p.take_events()
 
 
@@ -193,6 +194,27 @@ def test_a_model_that_cannot_load_even_alone_fails_its_jobs_and_the_run_goes_on(
     failed = [e for e in events if e.ev is Ev.JOB_FAILED]
     assert {e.fields["job"] for e in failed} == {"a", "b"}
     assert all("does not fit" in e.fields["reason"] for e in failed)
+
+
+def test_a_load_that_runs_out_of_memory_on_an_empty_worker_is_tried_once_more() -> None:
+    p = planner(budget=PROFILES.context_bytes + 150)  # one model at a time: loads are empty
+    for i in range(3):
+        p.submit(job(f"j{i}"), i)
+    failures = iter([True])  # the first load of formula only: transient
+    events = _run_with_load_ooms(p, lambda resident: not resident and next(failures, False))
+    assert [e.fields["size"] for e in events if e.ev is Ev.OOM] == [0]
+    assert {e.fields["job"] for e in events if e.ev is Ev.JOB_DONE} == {"j0", "j1", "j2"}
+
+
+def test_a_restarted_worker_may_load_a_model_that_did_not_load_before() -> None:
+    p = planner()
+    p.submit(job("a"), 0)
+    _run_with_load_ooms(p, lambda resident: True)  # formula never loads: "a" fails
+    p.on_result(WorkerDied(W0, "test"), 100_000)
+    p.worker_restarted(W0, 100_001)
+    p.submit(job("b"), 100_002)
+    events = _run_with_load_ooms(p, lambda resident: False, now=100_002)
+    assert [e.fields["job"] for e in events if e.ev is Ev.JOB_DONE] == ["b"]
 
 
 def test_work_of_a_dead_worker_moves_to_another() -> None:

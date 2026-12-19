@@ -78,3 +78,18 @@ def test_the_product_never_imports_the_bench() -> None:
         if name.split(".")[0] == "schedocr_bench"
     ]
     assert not bad, "the product imports the bench:\n" + "\n".join(bad)
+
+
+# Entry points and what they start: only these may import the node or the server.
+ABOVE_NODE = {"node", "server", "cli.py"}
+
+
+def test_nothing_below_the_node_imports_it() -> None:
+    bad = []
+    for path in sorted(SRC.rglob("*.py")):
+        if path.relative_to(SRC).parts[0] in ABOVE_NODE:
+            continue
+        for name in _imports(path):
+            if name.startswith(("schedocr.node", "schedocr.server")):
+                bad.append(f"{path.relative_to(SRC)}: {name}")
+    assert not bad, "imports from above:\n" + "\n".join(bad)
