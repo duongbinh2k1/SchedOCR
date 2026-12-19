@@ -72,7 +72,8 @@ make_trace() {
 # same_command dir command...: whether the run in dir was made by this command (from
 # "replay" on: trace, preset, budget, switches) on the code checked out now (src/, configs/,
 # scripts/, pyproject.toml; commits that change only docs do not count), so a
-# run on another trace, or of other code, is not reused.
+# run on another trace, or of other code, is not reused. A run made with uncommitted code
+# changes is never reused; run() itself refuses to start one.
 same_command() {
   python3 - "$(git rev-parse HEAD)" "$@" <<'PY'
 import json, sys
@@ -86,7 +87,7 @@ import subprocess
 CODE = ["src", "configs", "scripts", "pyproject.toml"]
 commit = recorded.get("commit")
 if recorded.get("dirty"):
-    sys.exit(1)  # made with uncommitted changes: the code it ran is not known
+    sys.exit(1)  # made with uncommitted code changes: the code it ran is not known
 if commit != head:
     if not commit or subprocess.run(
         ["git", "diff", "--quiet", commit, head, "--", *CODE], capture_output=True
@@ -115,6 +116,10 @@ PY
 run() {
   local exp=$1 out=$RUNS/$1/$2_r$3 same=1
   shift 3
+  if [ -z "$DRY" ] && [ -n "$(git status --porcelain -- src configs scripts pyproject.toml)" ]; then
+    echo "uncommitted changes to the code: commit them first, so each run names its code" >&2
+    exit 1
+  fi
   if [ -f "$out/verdict.json" ] && ! same_command "$out" "$@"; then same=; fi
   if [ -n "$same" ] && [ -f "$out/verdict.json" ] && ! grep -q '"CRASHED' "$out/verdict.json" &&
     { [ -z "${RETRY_UNREPORTED:-}" ] || grep -q '"ok": true' "$out/verdict.json"; }; then
@@ -122,7 +127,7 @@ run() {
     return
   fi
   if [ -n "$DRY" ]; then
-    if [ -z "$same" ]; then echo "  (another command or commit made $out: it would be moved aside)"; fi
+    if [ -z "$same" ]; then echo "  (another command or other code made $out: it would be moved aside)"; fi
     echo "  $* --out $out${PORT:+ --port $PORT}"
     return
   fi
