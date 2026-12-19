@@ -13,7 +13,7 @@ import pytest
 import fakes
 from helpers import PagesSink, job, profile
 from schedocr.config.loader import load_catalog
-from schedocr.core.commands import Result
+from schedocr.core.commands import Result, Run, WorkerDied
 from schedocr.core.events import Ev, Event
 from schedocr.core.ids import WorkerId
 from schedocr.core.jobs import Job, Page
@@ -28,6 +28,7 @@ from schedocr.node.sinks import LogSink, NodeSink
 from schedocr.node.sources import NOTHING_DUE_MS, Arrival, ScheduledJobs
 from schedocr.planner.planner import Planner, WorkerSpec
 from schedocr.planner.policies import BASELINES, make_policies
+from schedocr.worker.protocol import Request
 from schedocr.worker.worker import Worker
 from schedocr.workflow.base import NeedsTasks, PageDocument, PageOutputs
 from schedocr.workflow.ppstructure.workflow import PPStructureV3
@@ -482,3 +483,60 @@ def test_pages_in_assembly_are_counted_in_the_queues(
         assembly=LateAssembly(fakes.FakeAssembler()))  # fmt: skip
     queues = list(read_events(tmp_path / "events.jsonl", Ev.QUEUES))
     assert max(q["assembling"] for q in queues) > 0  # a page stayed in assembly a pass
+
+
+class DiesRightAfterItsRestart(InProcessPool):
+    """Its worker dies on its first batch; the replacement is ready and dies again in the
+    same receive (a reply and a dead process seen together); the next one stays up."""
+
+    def __init__(self, make: Callable[[], Worker]) -> None:
+        super().__init__([make()])
+        self.make = make
+        self.died = False
+        self.restarts = 0
+        self.pending: list[Result] = []
+        self.ready: list[tuple[WorkerId, str | None]] = []
+        self.starting_now = False
+
+    def send(self, worker: WorkerId, request: Request) -> None:
+        if isinstance(request.command, Run) and not self.died:
+            self.died = True
+            self.pending.append(WorkerDied(worker, "killed"))
+            return
+        super().send(worker, request)
+
+    def restart(self, worker: WorkerId) -> None:
+        self._workers[worker] = self.make()  # a fresh process: nothing loaded
+        self.restarts += 1
+        self.starting_now = True
+        if self.restarts == 1:  # ready, and dead again before the loop hears of it
+            self.ready.append((worker, None))
+            self.pending.append(WorkerDied(worker, "killed again"))
+        else:
+            self.ready.append((worker, None))
+
+    @property
+    def starting(self) -> bool:
+        return self.starting_now
+
+    def started(self) -> list[tuple[WorkerId, str | None]]:
+        ready, self.ready = self.ready, []
+        self.starting_now = False
+        return ready
+
+    def receive(self, timeout_ms: int) -> list[Result]:
+        pending, self.pending = self.pending, []
+        return pending + super().receive(timeout_ms)
+
+
+def test_a_worker_dead_again_right_after_its_restart_is_restarted_again(tmp_path: Path) -> None:
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    cat = load_catalog(catalog)
+    pool = DiesRightAfterItsRestart(
+        lambda: Worker(WorkerId("w0"), fakes.FakeRuntime(), cat.models, PPStructureV3())
+    )
+    log = tmp_path / "events.jsonl"
+    finished = run(pool, catalog, log, jobs=2)
+    assert len(finished) == 4 and pool.restarts == 2
+    lives = [e["ev"] for e in read_events(log) if e["ev"] in (Ev.WORKER_DIED, Ev.WORKER_RESTARTED)]
+    assert lives == ["worker_died", "worker_restarted", "worker_died", "worker_restarted"]

@@ -26,7 +26,8 @@ def start_child() -> None:
 
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     log_to()
-    # the frameworks' INFO chatter (model loading, say) stays out of the server's log
+    # INFO from libraries that log through the root logger stays out of the server's log
+    # (PaddleX and PaddleOCR have handlers of their own)
     logging.getLogger().setLevel(logging.WARNING)
     logging.getLogger("schedocr").setLevel(logging.INFO)
     exit_with_parent()

@@ -30,6 +30,10 @@ from typing import Any
 from schedocr.runtime.checks import BUDGET_TOLERANCE_BYTES, BUSY_BYTES, HEADROOM_BYTES
 
 SAMPLE_EVERY_S = 0.02
+# Before a run, wait this long at most for the GPU to be free: the previous run's processes
+# may still be letting go of device memory (and NVML lags about 1 s on WSL2).
+FREE_WAIT_S = 30.0
+FREE_POLL_S = 0.5
 # A watch that took fewer samples than this share of what its duration allows saw too little
 # of the run to bound its peak (the sampler stopped, or was starved).
 MIN_SAMPLED_SHARE = 0.25
@@ -91,14 +95,16 @@ class DeviceWatch:
         out: Path,
         read_used: Callable[[], int],
         total_bytes: int,
+        read_busy: Callable[[], int],
         every_s: float = SAMPLE_EVERY_S,
-        read_busy: Callable[[], int] = lambda: 0,
+        free_wait_s: float = FREE_WAIT_S,
     ) -> None:
         """``read_used``: device memory in use (the samples); ``read_busy``: memory used by
         processes, without the driver's reservation (once, at the start)."""
         self._out = out
         self._read = read_used
         self._read_busy = read_busy
+        self._free_wait_s = free_wait_s
         self.busy_at_start_bytes = 0
         self.total_bytes = total_bytes
         self._every_s = every_s
@@ -112,7 +118,14 @@ class DeviceWatch:
 
     def __enter__(self) -> DeviceWatch:
         _smi(self._out / "nvidia-smi.before.txt")
+        waited_from = time.monotonic()
         self.busy_at_start_bytes = self._read_busy()
+        while (
+            self.busy_at_start_bytes > BUSY_BYTES
+            and time.monotonic() - waited_from < self._free_wait_s
+        ):
+            time.sleep(FREE_POLL_S)
+            self.busy_at_start_bytes = self._read_busy()
         self.baseline_bytes = self.peak_bytes = self._read()
         self._started = time.monotonic()
         self._thread.start()
