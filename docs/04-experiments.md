@@ -56,9 +56,9 @@
 What these can and cannot show (checked on earlier runs):
 
 - The five models' weights are 1.1 GiB in all, so every E1 budget holds them all: B1's LRU never evicts (no B1 run did), and B0 and B1 differ only in when models load. Memory pressure here comes from activations, and only P evicts to make room for them, so B0 against B1 does not measure residency policies, and differences between them come from batching and OOM behaviour.
-- Lookahead against LRU matters only where P evicts: at 2.5 and 3 GiB P evicted 95 and 41 times, at 4 GiB 0–1 times, so the E2 cell without lookahead at 4 GiB measures little.
-- Whether one input runs out of memory depends on what ran before (the allocator's cached and fragmented blocks), not only on the free memory: the same text detection inputs failed alone at the same room under basic OOM handling and passed under recovery. Basic OOM handling (B0, B1, E2 without recovery) fails the job on such an OOM, so part of their failures is allocator state, which recovery retries.
-- A model that runs one input at a time (text detection) learns no activation scale from its OOMs, only per-input floors: the next large page is underestimated again (a known limit; the GPU time lost to these OOMs was about 1 % of a run at 2.5 GiB).
+- Lookahead against LRU matters only where P evicts: in E1, P evicted 95, 41 and 8 times at 2.5, 3 and 4 GiB; in E2 at 4 GiB (another trace) the full planner evicted 0, 0 and 1 times over three repeats and the cell without lookahead never, so that cell measures little.
+- Whether one input runs out of memory depends on what ran before (the allocator's cached and fragmented blocks, shaped by the policy), not only on the free memory: in E2 the same 11 text detection inputs failed alone at the same room in all three repeats without recovery, while with it they mostly ran without an OOM (0, 0 and 1 such OOMs). Basic OOM handling (B0, B1, E2 without recovery) fails the job on such an OOM, so part of their failures comes from that history, not from the input alone.
+- A model that runs one input at a time (text detection) learns no activation scale from its OOMs, only per-input floors: the next large page is underestimated again (a known limit; P had 43 such OOMs at 2.5 GiB in E1).
 
 ## 4.7. Running them
 

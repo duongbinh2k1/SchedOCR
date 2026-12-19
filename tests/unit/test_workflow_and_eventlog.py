@@ -150,3 +150,10 @@ def test_a_text_line_task_has_the_size_of_its_recognizer_input() -> None:
         h, w = wf.input_image(line, page).shape[:2]
         assert (line.width, line.height) == (w, h)
     assert (lines[0].width, lines[0].height) == (300, 30)
+
+
+def test_a_crop_turns_at_paddleocr_s_ratio_of_one_and_a_half() -> None:
+    # PaddleOCR's get_rotate_crop_image: height / width >= 1.5 turns the crop
+    from schedocr.workflow.ppstructure.geometry import turned
+
+    assert turned(20, 30) and not turned(20, 29)
