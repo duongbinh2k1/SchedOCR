@@ -89,7 +89,11 @@ class ProcessAssembly:
                 )
             # slow pings, as many as processes: one that has started takes one, so a process
             # still loading its assembler answers in a later round
-            pids |= {f.result() for f in [self._pool.submit(_ping) for _ in range(self._processes)]}
+            pings = [self._pool.submit(_ping) for _ in range(self._processes)]
+            try:
+                pids |= {f.result(timeout=max(0.0, give_up - time.monotonic())) for f in pings}
+            except TimeoutError:
+                continue  # reported above
 
     def submit(self, page: PageOutputs, image: Image, final: bool) -> Future[Assembled]:
         try:
@@ -98,17 +102,30 @@ class ProcessAssembly:
             # a process died (killed, or crashed on a page): the pages it held failed with
             # it; later pages go to fresh processes
             log.warning("an assembly process died; starting the assembly processes again")
-            self._pool.shutdown(cancel_futures=True)
+            self._stop()
             self._pool = self._new_pool()
             return self._pool.submit(_assemble, page, image, final)
 
     def close(self) -> None:
-        self._pool.shutdown(cancel_futures=True)
+        self._stop()
+
+    def _stop(self) -> None:
+        """Stop the processes without waiting on one that is stuck in a page: closing after an
+        error (a hung assembler stalls the run) must not hang in turn."""
+        processes = list((self._pool._processes or {}).values())  # None once broken
+        self._pool.shutdown(wait=False, cancel_futures=True)
+        give_up = time.monotonic() + STOP_TIMEOUT_S
+        for proc in processes:
+            proc.join(timeout=max(0.0, give_up - time.monotonic()))
+            if proc.is_alive():
+                proc.terminate()
+                proc.join(timeout=5)
 
 
 log = logging.getLogger(__name__)
 _assembler: Assembler | None = None  # one per assembly process
 
+STOP_TIMEOUT_S = 5.0  # for idle processes to exit when closing, before they are terminated
 WARM_UP_TIMEOUT_S = 300.0  # each process loads its workflow's assembler (seconds)
 PING_S = 0.2
 
@@ -120,11 +137,11 @@ def _ping() -> int:
 
 def _init(workflow: str, plugins: tuple[str, ...]) -> None:
     global _assembler
-    from schedocr.lifecycle import exit_with_parent
+    from schedocr.lifecycle import start_child
     from schedocr.plugins import load_builtin
     from schedocr.workflow.base import workflows
 
-    exit_with_parent()
+    start_child()
     load_builtin()
     for module in plugins:
         importlib.import_module(module)

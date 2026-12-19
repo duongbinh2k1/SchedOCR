@@ -10,7 +10,8 @@
     GET    /jobs/{id}/result  its documents once done (409 not yet; 410 it failed)
     DELETE /jobs/{id}         forget an ended job and its documents (the server also keeps
                               only the last 10 000 ended jobs)
-    GET    /ready             200 while the node takes jobs, else 503 (starting, draining)
+    GET    /ready             200 while the node takes jobs, else 503 (draining); while the
+                              node warms up, connections wait
     GET    /info              what the node runs: workflow, models, policies, budget
     GET    /metrics           Prometheus metrics (server/metrics.py)
 

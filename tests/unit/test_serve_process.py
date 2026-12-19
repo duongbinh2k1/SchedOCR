@@ -1,0 +1,101 @@
+"""``schedocr serve`` as a process (fake runtime, no GPU): signals and the drain."""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import cv2
+import httpx
+import numpy as np
+import pytest
+
+import fakes
+from helpers import profile
+from schedocr.config.loader import save_profiles
+from schedocr.core.kinds import TaskKind
+from schedocr.core.profile import ProfileSet
+
+
+def _free_port() -> int:
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        return int(s.getsockname()[1])
+
+
+def _start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *extra: str
+) -> tuple[subprocess.Popen[bytes], str]:
+    path = [str(Path(fakes.__file__).parent), *filter(None, [os.environ.get("PYTHONPATH")])]
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(path))
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml", workflow="ppstructure-fake")
+    profiles = tmp_path / "profile.yaml"
+    save_profiles(ProfileSet("fake", 50, [profile(k, "fake") for k in TaskKind]), profiles, "t")
+    port = _free_port()
+    cmd = [
+        sys.executable, "-m", "schedocr.cli", "serve", "--port", str(port),
+        "--catalog", str(catalog), "--profile", str(profiles), "--budget-gib", "1",
+        "--assembly-processes", "1", "--runtime", "fake", "--plugin", "fakes",
+        "--exit-with-parent", *extra,
+    ]  # fmt: skip
+    proc = subprocess.Popen(cmd, start_new_session=True)
+    url = f"http://127.0.0.1:{port}"
+    give_up = time.monotonic() + 60
+    while time.monotonic() < give_up:
+        try:
+            if httpx.get(f"{url}/ready").status_code == 200:
+                return proc, url
+        except httpx.TransportError:
+            pass
+        time.sleep(0.2)
+    proc.kill()
+    raise TimeoutError("the server did not get ready")
+
+
+def test_after_draining_the_server_waits_until_results_are_fetched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    image = tmp_path / "a.png"
+    cv2.imwrite(str(image), np.full((200, 300, 3), 255, np.uint8))
+    proc, url = _start(tmp_path, monkeypatch)
+    try:
+        with image.open("rb") as f:
+            r = httpx.post(f"{url}/jobs?id=j0", files={"file": ("a.png", f, "image/png")})
+        assert r.status_code == 202
+        proc.send_signal(signal.SIGTERM)  # drain: finish j0, take no more
+        give_up = time.monotonic() + 30
+        while httpx.get(f"{url}/jobs/j0").json()["state"] != "done":
+            assert time.monotonic() < give_up
+            time.sleep(0.1)
+        time.sleep(1)
+        assert proc.poll() is None, "the server stopped before j0's result was fetched"
+        assert httpx.get(f"{url}/jobs/j0/result").status_code == 200
+        assert proc.wait(10) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+
+
+def test_ctrl_c_drains_without_killing_the_workers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    image = tmp_path / "a.png"
+    cv2.imwrite(str(image), np.full((200, 300, 3), 255, np.uint8))
+    events = tmp_path / "events.jsonl"
+    proc, url = _start(tmp_path, monkeypatch, "--events", str(events), "--out", str(tmp_path / "o"))
+    try:
+        with image.open("rb") as f:
+            r = httpx.post(f"{url}/jobs?id=j0", files={"file": ("a.png", f, "image/png")})
+        assert r.status_code == 202
+        os.killpg(proc.pid, signal.SIGINT)  # a terminal's Ctrl-C: the whole process group
+        assert proc.wait(30) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    names = [json.loads(line)["ev"] for line in events.read_text().splitlines()]
+    assert "job_done" in names and "worker_died" not in names

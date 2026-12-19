@@ -1,4 +1,5 @@
-"""Child processes (workers, assembly) end with the node that started them.
+"""Child processes (workers, assembly) end with the node that started them, and leave
+Ctrl-C to it.
 
 ``daemon=True`` only cleans up children when the node exits normally; a node killed at once
 (SIGKILL, a crash) would leave workers holding their VRAM and waiting for commands forever.
@@ -8,10 +9,19 @@ from __future__ import annotations
 
 import multiprocessing
 import os
+import signal
 import threading
 import time
 
 CHECK_EVERY_S = 1.0
+
+
+def start_child() -> None:
+    """Call first in a worker or assembly process: it ends with the node, and leaves Ctrl-C
+    to the node. A terminal sends SIGINT to the whole process group; the node drains its
+    jobs on it and stops its children itself when done."""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    exit_with_parent()
 
 
 def exit_with_parent(check_every_s: float = CHECK_EVERY_S) -> None:
