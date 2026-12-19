@@ -93,6 +93,7 @@ class ProcessPool:
         self._socks: dict[WorkerId, zmq.Socket[bytes]] = {}
         self._procs: dict[WorkerId, BaseProcess] = {}
         self._busy: set[WorkerId] = set()
+        self._died: list[WorkerDied] = []  # found dead when a request was sent
         self._poller = zmq.Poller()
         self._by_sock: dict[zmq.Socket[bytes], WorkerId] = {}
         for worker in self._configs:
@@ -178,12 +179,21 @@ class ProcessPool:
     def send(self, worker: WorkerId, request: Request) -> None:
         if worker in self._busy:
             raise RuntimeError(f"{worker} has not answered its previous request")
-        self._socks[worker].send(encode(request), copy=False)
+        try:
+            # never block: with the worker's process gone there is no peer to take it
+            self._socks[worker].send(encode(request), zmq.NOBLOCK, copy=False)
+        except zmq.Again:
+            proc = self._procs[worker]
+            proc.join(timeout=1)
+            self._died.append(WorkerDied(worker, f"process gone (exit code {proc.exitcode})"))
+            self._forget(worker)
+            return
         self._busy.add(worker)
 
     def receive(self, timeout_ms: int) -> list[Result]:
-        replies: list[Result] = []
-        for sock, _ in self._poller.poll(timeout_ms):
+        replies: list[Result] = [*self._died]
+        self._died.clear()
+        for sock, _ in self._poller.poll(0 if replies else timeout_ms):
             worker = self._by_sock[sock]
             reply = decode_reply(sock.recv())
             self._busy.discard(worker)
@@ -192,7 +202,7 @@ class ProcessPool:
             if isinstance(reply, WorkerDied):
                 self._forget(worker)
             replies.append(reply)
-        for worker in list(self._busy):
+        for worker in list(self._by_sock.values()):  # busy or idle
             proc = self._procs[worker]
             if not proc.is_alive():  # died without a word (killed, segfault)
                 replies.append(WorkerDied(worker, f"process exited with {proc.exitcode}"))

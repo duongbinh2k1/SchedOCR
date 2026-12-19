@@ -152,3 +152,82 @@ def test_assembly_processes_are_started_again_after_one_dies(tmp_path: Path) -> 
         assert len(finished) == 2
     finally:
         assembly.close()
+
+
+@pytest.mark.parametrize("wait_s", [0.0, 0.5])  # dead before or after ZeroMQ sees it go
+def test_a_worker_that_dies_while_idle_is_reported_not_waited_for(
+    tmp_path: Path, wait_s: float
+) -> None:
+    import threading
+    import time
+
+    from schedocr.config.loader import load_catalog
+    from schedocr.core.commands import Load, WorkerDied
+    from schedocr.worker.protocol import Request
+
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    model = next(iter(load_catalog(catalog).use.values()))
+    w0 = WorkerId("w0")
+    p = pool(catalog, ["w0"])
+    try:
+        p._procs[w0].kill()  # the OOM killer, say, while it has nothing to do
+        p._procs[w0].join()
+        time.sleep(wait_s)
+        replies: list[object] = []
+
+        def loop() -> None:
+            for _ in range(20):
+                if any(isinstance(r, WorkerDied) for r in replies):
+                    return
+                if not replies and w0 not in p._busy and w0 in p._by_sock.values():
+                    p.send(w0, Request(Load(w0, model)))
+                replies.extend(p.receive(100))
+
+        thread = threading.Thread(target=loop, daemon=True)
+        thread.start()
+        thread.join(10)
+        assert not thread.is_alive(), "the node loop hangs on a dead worker"
+        assert [type(r) for r in replies] == [WorkerDied]
+    finally:
+        p.close()
+
+
+def test_ctrl_c_is_left_to_the_node(tmp_path: Path) -> None:
+    import os
+    import signal
+    import time
+
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    p = pool(catalog, ["w0"])
+    assembly = ProcessAssembly("ppstructure-fake", processes=1, plugins=("fakes",))
+    try:
+        assembly.warm_up()
+        worker = p._procs[WorkerId("w0")].pid
+        assert worker is not None
+        for pid in [
+            worker,
+            *assembly._pool._processes,
+        ]:  # what a terminal's Ctrl-C does to the process group
+            os.kill(pid, signal.SIGINT)
+        time.sleep(1)
+        assert p._procs[WorkerId("w0")].is_alive()
+        assert all(proc.is_alive() for proc in assembly._pool._processes.values())
+    finally:
+        assembly.close()
+        p.close()
+
+
+def test_closing_does_not_wait_for_a_hung_assembly() -> None:
+    import threading
+    import time
+
+    assembly = ProcessAssembly(
+        "ppstructure-hang", processes=1, plugins=("fakes", "hanging_assembly")
+    )
+    assembly.warm_up()
+    assembly.submit(None, None, False)  # type: ignore[arg-type]
+    time.sleep(0.5)
+    closing = threading.Thread(target=assembly.close, daemon=True)
+    closing.start()
+    closing.join(20)
+    assert not closing.is_alive(), "closing hangs on the stuck process"

@@ -2,13 +2,15 @@
 
 The port is bound and the node started and warmed up first; then the node loop runs in its
 own thread and the HTTP server in the main thread. On a signal the server stops taking jobs,
-the node finishes those it has, and everything shuts down. If the node loop fails (a stall,
+the node finishes those it has, and everything shuts down (without ``out``, once every
+ended job's result was asked for, or after ``result_wait_s``). If the node loop fails (a stall,
 no live worker) the server stops and the error is raised.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import signal
 import socket
 import tempfile
@@ -50,9 +52,21 @@ class ServeConfig:
     events: Path | None = None  # also write the event log here
     run_id: str = "serve"
     keep_ended: int = 10_000  # ended jobs kept for their clients (oldest dropped first)
+    # without ``out``, results exist only here: after the node drains, HTTP stays up until
+    # every ended job's result was asked for, a second signal, or this many seconds
+    result_wait_s: float = 60.0
 
 
 def serve(cfg: ServeConfig) -> None:
+    handlers = {s: signal.getsignal(s) for s in STOP_SIGNALS}
+    try:
+        _serve(cfg)
+    finally:
+        for s, handler in handlers.items():
+            signal.signal(s, handler)
+
+
+def _serve(cfg: ServeConfig) -> None:
     import uvicorn
 
     refs: dict[PageId, PageRef] = {}
@@ -95,6 +109,8 @@ def serve(cfg: ServeConfig) -> None:
                 failure.append(e)
             finally:
                 serving.clear()
+                if not failure and cfg.out is None:
+                    _wait_for_claims(store, server, cfg.result_wait_s)
                 server.should_exit = True  # HTTP stays up until the node has drained
 
         thread = threading.Thread(target=loop, name="schedocr-node", daemon=True)
@@ -104,9 +120,24 @@ def serve(cfg: ServeConfig) -> None:
             server.run(sockets=[sock])
         finally:
             queue.close()  # the node finishes the jobs it has, then its loop returns
-            thread.join()
+            thread.join()  # a signal meanwhile aborts (capture_signals)
         if failure:
             raise failure[0]
+
+
+def _abort(sig: int, frame: FrameType | None) -> None:
+    """Exit now, without closing anything: the children exit with this process
+    (lifecycle.exit_with_parent); output files may end mid-record."""
+    log.warning("aborted (signal %d) while finishing the jobs in flight", sig)
+    os._exit(128 + sig)
+
+
+def _wait_for_claims(store: JobStore, server: Any, wait_s: float) -> None:
+    give_up = time.monotonic() + wait_s
+    while store.unclaimed() and not server.should_exit and time.monotonic() < give_up:
+        time.sleep(0.2)
+    if left := store.unclaimed():
+        log.warning("stopping with %d results never asked for", left)
 
 
 def _server_class() -> Any:
@@ -134,12 +165,15 @@ def _server_class() -> Any:
         @contextmanager
         def capture_signals(self) -> Iterator[None]:
             # uvicorn's own re-raises the signal on exit, before the jobs have finished
-            handlers = {s: signal.signal(s, self.handle_exit) for s in STOP_SIGNALS}
+            for s in STOP_SIGNALS:
+                signal.signal(s, self.handle_exit)
             try:
                 yield
             finally:
-                for s, handler in handlers.items():
-                    signal.signal(s, handler)
+                # until the node has drained, one more signal aborts at once: the default
+                # KeyboardInterrupt would close the workers' sockets under the node thread
+                for s in STOP_SIGNALS:
+                    signal.signal(s, _abort)
 
     return Server
 

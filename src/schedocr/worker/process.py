@@ -20,7 +20,7 @@ from schedocr.config import defaults
 from schedocr.core.commands import WorkerDied
 from schedocr.core.ids import WorkerId
 from schedocr.core.kinds import ModelKey
-from schedocr.lifecycle import exit_with_parent
+from schedocr.lifecycle import start_child
 from schedocr.runtime.budget import BudgetSplit
 
 log = logging.getLogger(__name__)
@@ -49,7 +49,7 @@ def serve(cfg: WorkerConfig, endpoint: str) -> None:
     from schedocr.worker.worker import Worker
     from schedocr.workflow.base import workflows
 
-    exit_with_parent()
+    start_child()
     load_builtin()
     for module in cfg.plugins:
         importlib.import_module(module)

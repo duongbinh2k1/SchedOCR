@@ -18,7 +18,7 @@ curl localhost:8000/jobs/j1            # state, latency, on time
 curl localhost:8000/jobs/j1/result     # Markdown and blocks per page, once done
 ```
 
-The API is described at the top of `src/schedocr/server/app.py`. A job's deadline is its arrival + 10 s + 5 s per page. On the first SIGINT/SIGTERM the server stops taking jobs (`/ready` and new submissions answer 503), finishes those it has while still answering status and result requests, then exits; a second signal stops the HTTP side at once.
+The API is described at the top of `src/schedocr/server/app.py`. A job's deadline is its arrival + 10 s + 5 s per page. On the first SIGINT/SIGTERM the server stops taking jobs (`/ready` and new submissions answer 503), finishes those it has while still answering status and result requests, then exits; without `--out`, where results exist only in the server, it first waits (up to 60 s) until every ended job's result has been asked for. A second signal stops the HTTP side at once and the node finishes its jobs; a third aborts at once (the workers exit with the server). A Ctrl-C reaches only the server: workers and assembly processes ignore SIGINT.
 
 Monitoring: `make monitoring` starts Prometheus (`:9090`) and Grafana (`:3000`, dashboard "SchedOCR node") with Docker Compose (`deploy/`); Prometheus scrapes `/metrics` of a server on port 8000 as `host.docker.internal:8000`: with Docker Desktop (WSL2) the default `--host 127.0.0.1` is reachable; with Docker Engine on Linux, start the server with `--host 0.0.0.0` (or the docker bridge address). Device memory there is the whole GPU (WSL2).
 

@@ -84,6 +84,7 @@ class JobRecord:
     on_time: bool | None = None
     reason: str | None = None
     documents: dict[int, PageDocument] = field(default_factory=dict)
+    claimed: bool = False  # its result was asked for once it had ended
 
     @property
     def ended(self) -> bool:
@@ -154,6 +155,7 @@ class JobStore:
             if record is None:
                 return None
             body = record.result() if record.state is State.DONE else record.status(now_ns)
+            record.claimed = record.ended
             return record.state, body
 
     def forget(self, job_id: str) -> bool | None:
@@ -167,6 +169,11 @@ class JobStore:
                 return False
             del self._jobs[job_id]
             return True
+
+    def unclaimed(self) -> int:
+        """Ended jobs whose result no client has asked for (nor forgotten the job)."""
+        with self._lock:
+            return sum(r.ended and not r.claimed for r in self._jobs.values())
 
     def counts(self) -> dict[str, int]:
         with self._lock:
