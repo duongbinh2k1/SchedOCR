@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
+from schedocr.config import defaults
 from schedocr.core.units import MIB
 from schedocr.runtime.base import MemoryStats, runtimes
 from schedocr.runtime.budget import BudgetSplit
@@ -43,7 +44,7 @@ class PaddleRuntime:
     def __init__(
         self,
         device_index: int = 0,
-        model_dir: Path = Path("models"),
+        model_dir: Path = defaults.MODEL_DIR,
         read_used: ReadUsed | None = None,
     ) -> None:
         self.model_dir = model_dir

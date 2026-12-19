@@ -78,13 +78,19 @@ class PaddleOcrAdapter:
         import paddleocr  # only after the runtime applied the budget
 
         cls = getattr(paddleocr, self.model_class)
-        self._model = cls(
-            model_name=self.model_name, device=runtime.device, **self._predictor_options
-        )
-        config = _inference_config(runtime.model_dir / "official_models" / self.model_name)
-        self._spec = AdapterSpec(self._max_batch, self.resize(config), self.autoregressive)
-        h, w = self.warmup_hw
-        self._predict([np.full((h, w, 3), 255, dtype=np.uint8)])
+        try:
+            self._model = cls(
+                model_name=self.model_name, device=runtime.device, **self._predictor_options
+            )
+            config = _inference_config(runtime.model_dir / "official_models" / self.model_name)
+            self._spec = AdapterSpec(self._max_batch, self.resize(config), self.autoregressive)
+            h, w = self.warmup_hw
+            self._predict([np.full((h, w, 3), 255, dtype=np.uint8)])
+        except (MemoryError, OutOfMemory) as e:  # the contract: nothing stays loaded
+            self.unload()
+            if isinstance(e, OutOfMemory):
+                raise
+            raise OutOfMemory(f"{self.model_name}: loading") from e
 
     def unload(self) -> None:
         if self._model is not None:

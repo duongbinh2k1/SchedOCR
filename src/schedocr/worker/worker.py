@@ -17,6 +17,7 @@ from schedocr.core.commands import (
     Evicted,
     Load,
     Loaded,
+    LoadOom,
     Result,
     Run,
     RunDone,
@@ -88,7 +89,7 @@ class Worker:
             case Run():
                 return self._run(command)
 
-    def _load(self, cmd: Load) -> Loaded:
+    def _load(self, cmd: Load) -> Loaded | LoadOom:
         if cmd.model in self._loaded:
             raise ValueError(f"{cmd.model} is already loaded on {self.worker_id}")
         entry = self._models[cmd.model]
@@ -98,7 +99,11 @@ class Worker:
                 f"{cmd.model} needs runtime {adapter.runtime}, not {self._runtime.name}"
             )
         start, before = self._clock(), self._runtime.memory_stats().used_bytes
-        adapter.load(self._runtime)
+        try:
+            adapter.load(self._runtime)
+        except OutOfMemory:  # the adapter has let go of what it had loaded
+            self._runtime.release()
+            return LoadOom(self.worker_id, cmd.model)
         self._loaded[cmd.model] = adapter
         elapsed = self._clock() - start
         weights = max(0, self._runtime.memory_stats().used_bytes - before)

@@ -12,15 +12,16 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from schedocr.config import defaults
 from schedocr.config.loader import Catalog, load_catalog, load_profiles
 from schedocr.core.contracts import Image
 from schedocr.core.ids import WorkerId
 from schedocr.core.jobs import Page
 from schedocr.core.profile import ProfileSet
 from schedocr.node.assembly import ProcessAssembly
+from schedocr.node.images import PageImages
 from schedocr.node.loop import Node
 from schedocr.node.pool import ProcessPool
-from schedocr.node.render import PageImages
 from schedocr.node.sinks import NodeSink
 from schedocr.node.sources import JobSource
 from schedocr.planner.planner import Planner, WorkerSpec
@@ -44,7 +45,7 @@ class NodeConfig:
     switches: Mapping[str, str] = field(default_factory=lambda: dict(BASELINES[DEFAULT_POLICY]))
     assembly_processes: int = 2
     device_index: int = 0
-    model_dir: Path = Path("models")
+    model_dir: Path = defaults.MODEL_DIR
     runtime: str = "paddle"
     plugins: tuple[str, ...] = ()  # extra plugin modules for workers and assembly (tests)
 

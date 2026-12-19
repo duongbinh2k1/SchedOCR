@@ -11,12 +11,10 @@ if TYPE_CHECKING:
     from schedocr.node.build import NodeConfig
 
 from schedocr import __version__
+from schedocr.config import defaults
 from schedocr.core.units import MIB, gib_to_bytes
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
-
-DEFAULT_CATALOG = Path("configs/models.yaml")
-DEFAULT_PROFILE = Path("configs/profiles/rtx5060ti_20261216.yaml")
 
 
 @app.callback()
@@ -52,7 +50,7 @@ def check_budget(
     budget_gib: Annotated[float, typer.Option(help="Worker budget to verify.")] = 4.0,
     profile: Annotated[
         Path, typer.Option(help="The profile whose fixed cost the workers' limit leaves out.")
-    ] = DEFAULT_PROFILE,
+    ] = defaults.PROFILE,
     device: int = 0,
 ) -> None:
     """Fill a worker's allocator, limited as `serve` limits it, until it refuses; fail
@@ -85,14 +83,14 @@ def check_budget(
 def profile(
     out: Annotated[Path, typer.Argument(help="Profile YAML to write.")],
     pages: Annotated[Path, typer.Option(help="Page images to take model inputs from.")],
-    catalog: Path = Path("configs/models.yaml"),
+    catalog: Path = defaults.CATALOG,
     gpu: Annotated[str, typer.Option(help="Recorded in the profile.")] = "RTX 5060 Ti 16GB",
     min_pages: Annotated[int, typer.Option(help="Pages to take inputs from, at least.")] = 30,
     min_per_kind: Annotated[int, typer.Option(help="Inputs per kind, at least.")] = 24,
     kind: Annotated[list[str] | None, typer.Option(help="Only these kinds.")] = None,
     seed: int = 0,
     device: int = 0,
-    model_dir: Path = Path("models"),
+    model_dir: Path = defaults.MODEL_DIR,
     runtime: Annotated[str, typer.Option(hidden=True)] = "paddle",
     plugin: Annotated[list[str] | None, typer.Option(hidden=True)] = None,
     context_only: Annotated[
@@ -169,8 +167,8 @@ def _node_config(
     assembly_processes: int,
     device: int,
     model_dir: Path,
-    runtime: str = "paddle",
-    plugins: list[str] | None = None,
+    runtime: str,
+    plugins: list[str] | None,
 ) -> NodeConfig:
     from schedocr.node.build import NodeConfig
     from schedocr.planner.policies import resolve_switches
@@ -201,12 +199,14 @@ def parse(
     workers: Workers = 1,
     policy: Policy = "P",
     set_: Overrides = None,
-    catalog: Path = DEFAULT_CATALOG,
-    profile: Path = DEFAULT_PROFILE,
+    catalog: Path = defaults.CATALOG,
+    profile: Path = defaults.PROFILE,
     events: Annotated[bool, typer.Option(help="Also write the event log.")] = False,
     assembly_processes: int = 2,
     device: int = 0,
-    model_dir: Path = Path("models"),
+    model_dir: Path = defaults.MODEL_DIR,
+    runtime: Annotated[str, typer.Option(hidden=True)] = "paddle",
+    plugin: Annotated[list[str] | None, typer.Option(hidden=True)] = None,
 ) -> None:
     """Parse documents into Markdown, then exit."""
     import logging
@@ -217,9 +217,9 @@ def parse(
     from schedocr.eventlog import EventLog
     from schedocr.node.build import start_node
     from schedocr.node.output import DocumentWriter
-    from schedocr.node.render import PageRef, describe, render
     from schedocr.node.sinks import LogSink, NodeSink
     from schedocr.node.sources import Arrival, ScheduledJobs
+    from schedocr.pages import PageRef, describe, render
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     arrivals = []
@@ -242,6 +242,8 @@ def parse(
         assembly_processes=assembly_processes,
         device=device,
         model_dir=model_dir,
+        runtime=runtime,
+        plugins=plugin,
     )
     out.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
@@ -261,15 +263,15 @@ def serve(
     workers: Workers = 1,
     policy: Policy = "P",
     set_: Overrides = None,
-    catalog: Path = DEFAULT_CATALOG,
-    profile: Path = DEFAULT_PROFILE,
+    catalog: Path = defaults.CATALOG,
+    profile: Path = defaults.PROFILE,
     out: Annotated[Path | None, typer.Option(help="Also write documents here.")] = None,
     events: Annotated[Path | None, typer.Option(help="Also write the event log here.")] = None,
     spool: Annotated[Path | None, typer.Option(help="Uploaded files (default: temp).")] = None,
     run_id: str = "serve",
     assembly_processes: int = 2,
     device: int = 0,
-    model_dir: Path = Path("models"),
+    model_dir: Path = defaults.MODEL_DIR,
     runtime: Annotated[str, typer.Option(hidden=True)] = "paddle",
     plugin: Annotated[list[str] | None, typer.Option(hidden=True)] = None,
     exit_with_parent: Annotated[

@@ -7,7 +7,7 @@ import pytest
 
 import fakes
 from schedocr.config.loader import ModelEntry
-from schedocr.core.commands import Evict, Evicted, Load, Loaded, Run, RunDone, RunOom
+from schedocr.core.commands import Evict, Evicted, Load, Loaded, LoadOom, Run, RunDone, RunOom
 from schedocr.core.contracts import FormulaOutput
 from schedocr.core.ids import JobId, PageId, TaskId, WorkerId
 from schedocr.core.jobs import Task
@@ -54,6 +54,15 @@ def test_an_oom_is_reported_and_the_model_stays_loaded() -> None:
     assert worker.handle(Run(W, F, tasks)) == RunOom(W, F, tasks)
     assert runtime.releases == 1 and F in worker.loaded
     assert isinstance(worker.handle(Run(W, F, tasks[:1])), RunDone)
+
+
+def test_a_load_that_runs_out_of_memory_leaves_nothing_loaded() -> None:
+    runtime = fakes.FakeRuntime()
+    options = {"weights": 100, "load_oom_above": -1}
+    models = {F: ModelEntry(F, "fake-formula", "fake", options)}
+    worker = Worker(W, runtime, models, PPStructureV3())
+    assert worker.handle(Load(W, F)) == LoadOom(W, F)
+    assert runtime.used == 0 and runtime.releases == 1 and F not in worker.loaded
 
 
 def test_evicting_frees_the_model_and_returns_memory() -> None:

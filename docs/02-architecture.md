@@ -43,7 +43,7 @@ The node is **centralized**: one planner owns every decision for one GPU (RQ1, R
 | HTTP server | node, main thread | `schedocr serve` (`server/`): accepts a job's files, stamps its arrival when the request comes in and its deadline (`Slo`), measures its pages from the file headers, queues it; answers status and results; `/ready`, `/info`, `/metrics` |
 | Job source | node | Gives the loop the jobs due now (`node/sources.py`): the server's queue, or a schedule known in advance (`parse`) |
 | Sinks | node | Where events and finished pages go (`node/sinks.py`): the event log, the document writer, the server's job store, the Prometheus metrics |
-| Render pool | CPU threads | Page sizes from the document header at intake (PDF via PyMuPDF, images via Pillow); decoding off the loop, read ahead in arrival order (at most 16 pages not yet asked for) and, for a page a worker needs that is not decoding yet, in threads of their own rather than behind the read-ahead; an image is held only while its page is in flight |
+| Render pool | CPU threads | Page sizes from the document header at intake (PDF via PyMuPDF, images via Pillow; `pages.py`); decoding off the loop (`node/images.py`), read ahead in arrival order (at most 16 pages not yet asked for) and, for a page a worker needs that is not decoding yet, in threads of their own rather than behind the read-ahead; an image is held only while its page is in flight |
 | Planner | node (library) | All scheduling decisions. No I/O, no clock, no Paddle: driven by events, returns commands |
 | Node loop | node, own thread | Feeds events (arrivals, results, timer ticks) to the planner, sends its commands to workers through a `WorkerPool` (worker processes over ZeroMQ, or in-process workers for tests), hands finished pages to assembly, every event and document to the sinks. `node/build.py` starts a node (planner, workers, assembly) from a `NodeConfig` and warms it up |
 | Worker transport | node ↔ workers | ZeroMQ request/reply per worker; images are sent once per page and referenced by id afterwards |
@@ -72,6 +72,8 @@ page ─┬─► layout ──► regions ─┬─► table crops ──► ta
 ## 2.5. Failure handling on one node
 
 - **OOM in a batch:** the worker reports it and the tasks are requeued (not counted as a retry). With OOM recovery (P) the planner halves the batch cap for that model; a single input that runs out of memory alone gets a memory floor and runs again only with more room; its job fails, with a reason, once the input cannot fit an empty worker or has failed alone 8 times. With basic OOM handling (B0, B1) a single input that runs out of memory fails its job.
+- **OOM while loading a model:** the worker reports it with nothing of the model left loaded; the planner loads it again only with more free memory, evicting first, and fails the work if nothing can be evicted.
+- **Assembly process crash:** the assemblies that process pool held fail with it; each page is assembled once more in fresh processes (started without a warm-up, so those pages pay the assembler's import), and a page whose assembly dies a second time fails its job.
 - **Worker crash** (e.g. an unrecoverable CUDA error): the node restarts the worker (at most 3 times in any hour; past that it stays down and its kinds move to live workers); its in-flight tasks are requeued once, then run alone, and a second crash fails their job.
 - **Stall detection:** if nothing progresses for a fixed time while work is pending, the node dumps the planner state and stops the run with an error, instead of hanging.
 
@@ -94,11 +96,12 @@ src/schedocr/
   models/      ModelAdapter protocol, adapter registry, adapters per runtime
   runtime/     Runtime protocol, runtime registry, Paddle runtime, budget check
   worker/      GPU worker process: command loop over a runtime and adapters
-  node/        node loop, job sources, sinks (event log, documents), ZeroMQ transport, render
-               and assembly pools, stall detection; build.py starts a node from its config
+  node/        node loop, job sources, sinks (event log, documents), ZeroMQ transport, page
+               image and assembly pools, stall detection; build.py starts a node from its config
   profiling/   profiling tool: sweeps → profile YAML
   lifecycle.py child processes exit when their parent is gone
   eventlog.py  JSONL event log writer and reader (event names live in core)
+  pages.py     documents (PDF, images) to page sizes and BGR page images
   plugins.py   the built-in plugin modules, imported once by entry points
   server/      HTTP API (starlette), intake and spool, job store, Prometheus metrics
   cli.py       schedocr: serve, parse, profile, env-check, check-budget, version

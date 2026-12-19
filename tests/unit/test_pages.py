@@ -9,7 +9,8 @@ import pytest
 
 from schedocr.core.ids import JobId, PageId
 from schedocr.core.jobs import Page
-from schedocr.node.render import PageImages, PageRef, describe, render
+from schedocr.node.images import PageImages
+from schedocr.pages import PageRef, describe, render
 
 
 def test_an_image_is_described_from_its_header_and_rendered_as_bgr(tmp_path: Path) -> None:

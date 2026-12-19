@@ -64,7 +64,8 @@ class Profiler:
         for _ in range(repeats):
             before = self.settled_used()
             loaded = self._worker.handle(Load(self._worker.worker_id, model))
-            assert isinstance(loaded, Loaded)
+            if not isinstance(loaded, Loaded):
+                raise RuntimeError(f"{model} does not load within the profiling budget")
             weights = self.settled_used() - before
             evicted = self._worker.handle(Evict(self._worker.worker_id, model))
             assert isinstance(evicted, Evicted)

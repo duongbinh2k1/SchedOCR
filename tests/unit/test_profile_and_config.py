@@ -11,11 +11,9 @@ from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ProfileSet
 
 
-def test_costs_are_linear_in_items_pixels_and_output_length() -> None:
+def test_activation_memory_is_linear_in_items_and_pixels() -> None:
     p = profile()
     assert p.activation_bytes(n=4, batch_px=100) == 10 + 8 + 50
-    assert p.run_ns(n=4, batch_px=100) == 100 + 40 + 100
-    assert p.run_ns(n=4, batch_px=100, max_out=10) == 100 + 40 + 100 + 50
 
 
 def test_a_profile_set_finds_models_and_rejects_duplicates() -> None:

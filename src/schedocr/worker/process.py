@@ -4,7 +4,7 @@ Started by the node (``node/pool.py``) in a fresh process, so the runtime can en
 worker's budget before the framework is imported. The worker answers the node's first
 ``Ping`` only once its runtime is configured and, optionally, warmed up, so start-up is not
 charged to the first jobs of a run. Any error other than the runtime's
-``OutOfMemory`` (which the worker turns into ``RunOom``) is fatal: the worker replies
+``OutOfMemory`` (which the worker turns into ``RunOom`` or ``LoadOom``) is fatal: the worker replies
 ``WorkerDied`` with the reason and exits.
 """
 
@@ -16,6 +16,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from schedocr.config import defaults
 from schedocr.core.commands import WorkerDied
 from schedocr.core.ids import WorkerId
 from schedocr.core.kinds import ModelKey
@@ -32,7 +33,7 @@ class WorkerConfig:
     budget: BudgetSplit | None
     runtime: str = "paddle"
     device_index: int = 0
-    model_dir: Path = Path("models")
+    model_dir: Path = defaults.MODEL_DIR
     plugins: Sequence[str] = ()  # extra plugin modules to import (e.g. test fakes)
     warm_up: ModelKey | None = None  # loaded and unloaded once before the worker is ready
 

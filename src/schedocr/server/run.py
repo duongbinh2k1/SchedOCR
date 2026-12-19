@@ -27,8 +27,8 @@ from schedocr.core.jobs import DEFAULT_SLO, Slo
 from schedocr.eventlog import EventLog
 from schedocr.node.build import NodeConfig, RunningNode, start_node
 from schedocr.node.output import DocumentWriter
-from schedocr.node.render import PageRef, render
 from schedocr.node.sinks import LogSink, NodeSink
+from schedocr.pages import PageRef, render
 from schedocr.server.app import make_app
 from schedocr.server.intake import Intake
 from schedocr.server.jobs import JobStore, QueuedJobs

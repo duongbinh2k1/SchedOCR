@@ -21,6 +21,7 @@ from schedocr.core.commands import (
     Evicted,
     Load,
     Loaded,
+    LoadOom,
     Result,
     Run,
     RunDone,
@@ -98,6 +99,9 @@ class Planner:
         # tasks that were running when a worker died: run alone after that; a second death
         # fails their job (02-architecture §2.5)
         self._crashed: set[TaskId] = set()
+        # free memory at which loading a model ran out of memory: it is loaded again only
+        # with more room than that
+        self._load_floor: dict[ModelKey, int] = {}
         self._place(policies.placement.initial(self._placement_view()), 0)
 
     # --- inputs -------------------------------------------------------------------------
@@ -123,6 +127,8 @@ class Planner:
                     bytes=result.weights_bytes,
                     time_ns=result.timing.wall_ns,
                 )
+            case LoadOom():
+                self._load_oom(worker, result, now_ns)
             case Evicted():
                 worker.resident.pop(result.model, None)
                 worker.last_used_ns.pop(result.model, None)
@@ -273,7 +279,10 @@ class Planner:
         return min(keys, default=None)
 
     def _fits(self, worker: WorkerState, model: ModelKey) -> bool:
-        return self._profiles[model].weights_bytes <= worker.free_bytes()
+        free = worker.free_bytes()
+        return self._profiles[model].weights_bytes <= free and free > self._load_floor.get(
+            model, -1
+        )
 
     def _models_of(self, worker: WorkerState) -> list[ModelKey]:
         return [self._use[k] for k in sorted(worker.kinds)]
@@ -305,6 +314,7 @@ class Planner:
     # --- results ------------------------------------------------------------------------
 
     def _run_done(self, worker: WorkerState, result: RunDone, now_ns: int) -> None:
+        self._room.pop(worker.worker_id, None)
         self._emit(
             Ev.BATCH_DONE,
             now_ns,
@@ -350,6 +360,17 @@ class Planner:
             self._book.fail(task.job_id, f"{task.task_id} does not fit {worker.worker_id}", now_ns)
         else:
             self._book.requeue(result.tasks)
+
+    def _load_oom(self, worker: WorkerState, result: LoadOom, now_ns: int) -> None:
+        """Loading needs more room than the worker had: the model is loaded again only with
+        more free memory, after evictions; if nothing can be evicted, its work fails here
+        like work whose model does not fit (§3.7)."""
+        room = worker.free_bytes()
+        self._load_floor[result.model] = max(self._load_floor.get(result.model, -1), room)
+        self._emit(
+            Ev.OOM, now_ns, worker=worker.worker_id, model=str(result.model), size=0,
+            room_bytes=room,
+        )  # fmt: skip
 
     def _worker_died(
         self, worker: WorkerState, command: Command | None, reason: str, now_ns: int

@@ -23,7 +23,7 @@ class Planner:
 - Policies are strategies composed per run (`planner/policies.py`): `Ordering.key(task, job, page)` / `choose(heads, switch_ns)`, `Batching.window(model, cap)` / `select(model, candidates, room, oom)`, `Residency.preload(worker, models)` / `victim(worker, keep, next_use)`, `OomHandling` (caps, input floors, activation scale) and `Placement.initial(view)` (§3.10). A switch value names one implementation; baselines name a combination (`B0` = fifo + fixed + all + basic, `B1` = fifo + fixed + lru + basic, `P` = edf + memory + lookahead + recover; all with `placement=shared`). New policies are new classes in the tables, not branches in the planner.
 - `step` lets the ordering choose, for each idle worker, among the kinds with work that it may run; if the model is not resident it loads it (or evicts the residency policy's victim first). Batching then selects the batch from a window at the front of the kind's queue; if the head alone is not expected to fit the free memory, the residency policy's victim is evicted first, and with nothing left to evict the head runs alone anyway (OOM handling decides what a failure means). If the model can never fit (nothing may be evicted), the head's job fails with the reason instead of the planner stalling.
 - Commands: `Load(worker, model)`, `Evict(worker, model)`, `Run(worker, model, tasks)`. A worker runs one command at a time.
-- Results: `Loaded(weights_bytes, timing)`, `Evicted(timing)`, `RunDone(outputs, timing, peak_bytes, reserved_peak_bytes)`, `RunOom(tasks)`, `WorkerDied(reason)`. `RunOom` carries no memory figure: the planner knows what it expected to be free from its own accounting.
+- Results: `Loaded(weights_bytes, timing)`, `Evicted(timing)`, `RunDone(outputs, timing, peak_bytes, reserved_peak_bytes)`, `RunOom(tasks)`, `LoadOom`, `WorkerDied(reason)`. `RunOom` carries no memory figure: the planner knows what it expected to be free from its own accounting.
 - Children of a finished task (regions from layout, lines from det) are created through the workflow (§3.12); the planner tracks the page DAG without encoding the pipeline. A region or line with nothing inside the page (or a text line under a pixel high or wide) gets no task: its crop would be empty.
 
 ## 3.2. State
@@ -36,11 +36,11 @@ class Planner:
 
 Per model, linear in the batch:
 
-- weights: `weights_bytes`; load time `load_ns`;
+- weights: `weights_bytes`; load time `load_ns`, evict time `evict_ns`;
 - activations: `act_base + act_per_item × n + act_per_px × padded_px`;
 - run time: `run_base + run_per_item × n + run_per_px × padded_px + run_per_out × max_out`.
 
-`padded_px` follows the model's resize rule (e.g. text lines to height 48, padded to the widest line in the batch). `max_out` is the longest output in the batch (tokens), which dominates autoregressive models. Coefficients come from a profiling run. The planner estimates run time without `max_out` (it does not predict output length, §3.8), so `run_per_out` describes measured batches only. Profiles are versioned YAML files; a run keeps a copy of the one it used.
+`padded_px` follows the model's resize rule (e.g. text lines to height 48, padded to the widest line in the batch). `max_out` is the longest output in the batch (tokens), which dominates autoregressive models. Coefficients come from a profiling run. The planner reads the weights, the activation terms and the load time (the switch cost of the ordering); run and evict times are measured and kept in the profile for reporting, and no decision reads them since admission control was removed (D-21). Profiles are versioned YAML files; a bench run keeps a copy of the one it used.
 
 **Profiling tool** (`schedocr profile`, `profiling/`). One worker on a fresh runtime, on the worker's own code path:
 
@@ -52,7 +52,7 @@ Per model, linear in the batch:
 
 The raw samples are written next to the profile (`<profile>.samples.jsonl`), so a profile can be inspected without the GPU.
 
-Memory comes from NVML (Paddle's counters miss predictor memory); readings settle 0.5 s because NVML lags on WSL2. Profiling runs under a 12 GiB allocator limit, so an oversized batch fails with OOM instead of spilling to system memory.
+Memory comes from NVML (Paddle's counters miss predictor memory); readings settle 0.5 s because NVML lags on WSL2. Profiling runs under a 12 GiB budget (the allocator limit is that minus a generous 300 MiB context estimate), so an oversized batch fails with OOM instead of spilling to system memory. `--kind` measures only some kinds again and replaces theirs in an existing profile, keeping its context (measured after every model ran).
 
 ## 3.4. Ordering: EDF
 
@@ -78,6 +78,7 @@ Memory comes from NVML (Paddle's counters miss predictor memory); readings settl
 - Batch OOM (n > 1): requeue all tasks; the cap becomes n / 2 (never higher than it was, nor than the ceiling) and grows back by one per batch that succeeds at the cap, never again to n or more (the ceiling). The model's activation scale becomes at least 1.1 × free memory / estimate of the failed batch, so memory-aware batching would not choose that batch again: a decoder's activations grow with its outputs, which the profile does not see (formula batches of 4 failed on a 4 GiB worker that the profile said holds 7).
 - Single-input OOM: record the free memory as that input's floor (grown ×1.25 on repeat, capped below an empty worker's room) and requeue it. Whatever the batching, the planner does not run an input again until it has more free memory than its floor: it evicts first, and runs it anyway only when nothing can be evicted.
 - An OOM with all the room the worker can give (an empty worker's room) may be transient, since the worker frees its allocator cache after an OOM: the input is retried once more; a second such OOM fails its job, with the reason in the event log. The run continues. An input that runs out of memory alone 8 times (`MAX_INPUT_OOMS`) fails its job in any case, so no input can hold a worker forever.
+- Load OOM (the weights, or the warm-up input run right after them; any `oom` policy): the adapter lets go of what it loaded and the worker replies `LoadOom`. The planner records the free memory as the model's load floor and loads it again only with more free memory than that, evicting first; with nothing left to evict, the job at the head of that kind fails, as when a model does not fit. Logged as an `oom` event of size 0.
 - All pages of a job are registered before any of its tasks are queued, so failing a job mid-submit cannot orphan pages.
 
 ## 3.8. Output-length prediction (removed)
@@ -191,7 +192,7 @@ PP-StructureV3's assembler (`workflow/ppstructure/assemble.py`) reuses PaddleX 3
 | To add | New files | Existing code changed |
 |---|---|---|
 | Another model for a kind | adapter + config line + profile | none |
-| Another runtime | runtime + its budget check | none |
+| Another runtime | runtime | `check-budget` (`runtime/checks.py`), which knows only the Paddle runtime |
 | Another task kind | contract + adapter + workflow step | the kind list only |
 | Another pipeline | workflow | none |
 | Plugins from installed packages | — | `plugins.load_builtin()` |
@@ -204,7 +205,7 @@ PP-StructureV3's assembler (`workflow/ppstructure/assemble.py`) reuses PaddleX 3
 | `job_arrived` | job, pages, arrival (when it was accepted), deadline |
 | `load` / `evict` | worker, model, time (load also bytes) |
 | `batch_start` / `batch_done` | worker, model, size, free bytes (start); wall, compute and input time, peak bytes, reserved peak bytes, max output (done) |
-| `oom` | worker, model, size, free bytes |
+| `oom` | worker, model, size (0: a load), free bytes |
 | `placement` | kinds per worker |
 | `assembly` | page, attempt, assembly time, tasks requested |
 | `page_done` | page, job, latency |
@@ -216,5 +217,5 @@ PP-StructureV3's assembler (`workflow/ppstructure/assemble.py`) reuses PaddleX 3
 
 - `configs/models.yaml`: per kind, the adapter, runtime and options (precision included).
 - `configs/profiles/*.yaml`: cost-model coefficients per GPU, with how they were measured (`source`).
-- Run options (budget, workers, policy switches, trace) on the CLI; every run writes its full resolved config next to its event log.
+- Run options (budget, workers, policy switches, trace) on the CLI; a bench run writes its full resolved config (with the server's `/info`) next to its event log. `serve --events` and `parse --events` write the event log only.
 - Policy switches instead of separate policies: `order={fifo,edf}`, `batch={fixed,memory}`, `residency={all,lru,lookahead}`, `oom={basic,recover}`, `placement={shared,fixed}`. Baselines are named combinations (`BASELINES`: B0, B1, P; §4.3 of 04-experiments); `replay --set switch=value` overrides one switch.

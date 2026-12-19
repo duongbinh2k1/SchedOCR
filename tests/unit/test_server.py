@@ -14,7 +14,7 @@ from schedocr.core.events import Ev, Event
 from schedocr.core.ids import JobId, PageId
 from schedocr.core.jobs import Job, Page, Slo
 from schedocr.core.units import NS_PER_S
-from schedocr.node.render import PageRef
+from schedocr.pages import PageRef
 from schedocr.server.app import make_app
 from schedocr.server.intake import Intake
 from schedocr.server.jobs import JobStore, QueuedJobs

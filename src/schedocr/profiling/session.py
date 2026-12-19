@@ -10,10 +10,11 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from schedocr.config import defaults
 from schedocr.config.loader import Catalog, load_catalog, load_profiles, save_profiles
 from schedocr.core.commands import Evict, Load, Run
 from schedocr.core.ids import WorkerId
-from schedocr.core.kinds import TaskKind
+from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ModelProfile, ProfileSet
 from schedocr.core.units import GIB, MIB
 from schedocr.profiling.build import ModelReport, profile_model
@@ -44,14 +45,19 @@ class SessionConfig:
     min_per_kind: int = 24
     seed: int = 0
     device_index: int = 0
-    model_dir: Path = Path("models")
+    model_dir: Path = defaults.MODEL_DIR
     runtime: str = "paddle"
     plugins: tuple[str, ...] = ()  # extra plugin modules (another runtime or adapters)
     kinds: tuple[TaskKind, ...] = ()  # empty: every kind the workflow has
 
 
 def run_session(cfg: SessionConfig) -> list[ModelReport]:
-    """Must run in a fresh process: the runtime is configured before Paddle is imported."""
+    """Must run in a fresh process: the runtime is configured before Paddle is imported.
+
+    With ``kinds``, only those kinds are measured again and replace theirs in the existing
+    profile ``out``; its context, measured after every model ran, is kept."""
+    if cfg.kinds and not cfg.out.exists():
+        raise FileNotFoundError(f"{cfg.out}: profiling some kinds updates an existing profile")
     catalog, workflow, runtime = _start(cfg)
     worker = Worker(WorkerId("profiler"), runtime, catalog.models, workflow)
     profiler = Profiler(worker, runtime)
@@ -75,13 +81,40 @@ def run_session(cfg: SessionConfig) -> list[ModelReport]:
         profile, report = profile_model(profiler, worker, model, inputs)
         profiles.append(profile)
         reports.append(report)
+    source = f"schedocr profile: {pages} pages from {cfg.pages.name}, seed {cfg.seed}"
+    if cfg.kinds:
+        _update(cfg.out, profiles, reports, source)
+        return reports
     # Only now has every model run: library handles and workspaces they create stay with
     # the worker after eviction and belong to its fixed cost.
     context = profiler.context_bytes()
-    source = f"schedocr profile: {pages} pages from {cfg.pages.name}, seed {cfg.seed}"
     save_profiles(ProfileSet(cfg.gpu, context, profiles), cfg.out, source)
     save_samples(reports, samples_path(cfg.out))
     return reports
+
+
+def _update(
+    out: Path, profiles: Sequence[ModelProfile], reports: Sequence[ModelReport], source: str
+) -> None:
+    """Replace the profiles (and raw samples) of the re-measured kinds in an existing profile."""
+    import yaml
+
+    kinds = {p.model.kind for p in profiles}
+    old = load_profiles(out)
+    kept = [p for p in old if p.model.kind not in kinds]
+    old_source = str(yaml.safe_load(out.read_text()).get("source", ""))
+    names = ", ".join(sorted(k.value for k in kinds))
+    save_profiles(
+        ProfileSet(old.gpu, old.context_bytes, [*kept, *profiles]),
+        out,
+        f"{old_source}; {names} re-profiled ({source})",
+    )
+    samples = samples_path(out)
+    lines = samples.read_text().splitlines() if samples.exists() else []
+    other = [ln for ln in lines if ModelKey.parse(json.loads(ln)["model"]).kind not in kinds]
+    save_samples(reports, samples)
+    with samples.open("a", encoding="utf-8") as f:
+        f.writelines(ln + "\n" for ln in other)
 
 
 def _start(cfg: SessionConfig) -> tuple[Catalog, Workflow, Runtime]:
