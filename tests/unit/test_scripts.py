@@ -77,3 +77,24 @@ def test_a_commit_that_changes_only_docs_keeps_the_runs(tmp_path: Path) -> None:
     (run / "config.json").write_text(json.dumps(record))
     commit("src/a.py", "x = 2\n")
     assert not same_here()  # other code: run again
+
+
+def test_a_run_does_not_start_on_uncommitted_code(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "scripts" / "lib.sh").write_text(LIB.read_text())
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "lib"], check=True)
+
+    def run_once() -> subprocess.CompletedProcess[str]:
+        script = f'source "{repo}/scripts/lib.sh"; run e0 x 1 true'
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+
+    (repo / "docs").mkdir()
+    (repo / "docs" / "notes.md").write_text("draft\n")
+    assert run_once().returncode == 0  # docs do not hold a run back
+    (repo / "scripts" / "e9.sh").write_text("# new\n")
+    done = run_once()
+    assert done.returncode == 1 and "uncommitted changes to the code" in done.stderr

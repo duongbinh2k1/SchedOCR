@@ -11,6 +11,10 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 
 
+# what a run is made of, from the repository root (docs, tests and deploy/ are not)
+CODE = (":/src", ":/configs", ":/scripts", ":/pyproject.toml")
+
+
 def provenance() -> dict[str, Any]:
     def git(*args: str) -> str:
         done = subprocess.run(
@@ -21,7 +25,7 @@ def provenance() -> dict[str, Any]:
     commit = git("rev-parse", "HEAD") or None
     return {
         "commit": commit,
-        # new files not yet committed count too: they may be code the run used
-        "dirty": bool(git("status", "--porcelain")) if commit else None,  # None: no git
+        # the code differs from the commit (new files count too; docs do not):
+        "dirty": bool(git("status", "--porcelain", "--", *CODE)) if commit else None,
         "argv": sys.argv,
     }

@@ -59,3 +59,23 @@ def test_an_overwrite_leaves_nothing_of_the_run_before(tmp_path: Path) -> None:
         (tmp_path / name).write_text("old")
     prepare_out(tmp_path, overwrite=True)
     assert not [f for f in tmp_path.iterdir() if f.is_file()]
+
+
+def test_provenance_counts_code_changes_not_docs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    from schedocr_bench import provenance as module
+
+    git = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.py").write_text("x = 1\n")
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "a"], check=True)
+    monkeypatch.setattr(module, "HERE", tmp_path / "src")
+    (tmp_path / "notes.md").write_text("draft\n")
+    assert module.provenance()["dirty"] is False  # docs do not make a run's code unknown
+    (tmp_path / "src" / "a.py").write_text("x = 2\n")
+    assert module.provenance()["dirty"] is True
