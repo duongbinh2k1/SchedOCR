@@ -106,8 +106,17 @@ def test_the_queue_finishes_once_closed_and_drained(tmp_path: Path) -> None:
 def test_prometheus_counts_what_the_events_say() -> None:
     from schedocr.server.metrics import PrometheusSink
 
-    fresh = PrometheusSink(workers=1, budget_bytes=1, device_index=99).scrape()[0].decode()
-    assert 'schedocr_jobs_finished_total{outcome="done"} 0.0' in fresh  # before any job
+    fresh = PrometheusSink(
+        workers=1, budget_bytes=1, device_index=99, models=["layout/m"], worker_ids=["w0"]
+    )
+    text = fresh.scrape()[0].decode()
+    for line in [  # there before anything happened
+        'schedocr_jobs_finished_total{outcome="done"} 0.0',
+        'schedocr_ooms_total{model="layout/m"} 0.0',
+        'schedocr_model_loads_total{model="layout/m"} 0.0',
+        'schedocr_worker_busy_seconds_total{activity="batch",worker="w0"} 0.0',
+    ]:
+        assert line in text, line
 
     sink = PrometheusSink(workers=2, budget_bytes=4 << 30, device_index=99)  # no such GPU
     events: list[tuple[Ev, dict[str, object]]] = [
@@ -303,7 +312,7 @@ def test_every_answered_request_is_reported_with_its_route_template(tmp_path: Pa
     http.get("/no/such/path")
     got = [(a.route, a.method, a.path, a.status) for a in seen]
     assert got == [
-        ("/jobs", "POST", "/jobs", 202),
+        ("/jobs", "POST", "/jobs?id=j1", 202),
         ("/jobs/{job}", "GET", "/jobs/j1", 200),
         ("/jobs/{job}", "GET", "/jobs/nope", 404),
         ("unmatched", "GET", "/no/such/path", 404),
@@ -322,8 +331,10 @@ def test_the_access_log_leaves_out_probes_and_metrics(caplog: pytest.LogCaptureF
         for route, path in [("/metrics", "/metrics"), ("/ready", "/ready"), ("/jobs", "/jobs")]:
             observe(Answered(route, "GET", path, 200, 0.002))
     assert [r.getMessage() for r in caplog.records] == ["GET /jobs 200 2.0 ms"]
+    observe(Answered("/jobs", "BREW", "/jobs", 405, 0.001))
     text = metrics.scrape()[0].decode()
     assert 'schedocr_http_requests_total{method="GET",route="/metrics",status="200"} 1.0' in text
+    assert 'schedocr_http_requests_total{method="other",route="/jobs",status="405"} 1.0' in text
 
 
 def test_device_memory_and_utilisation_come_from_nvml_when_scraped() -> None:
@@ -345,7 +356,8 @@ def test_device_memory_and_utilisation_come_from_nvml_when_scraped() -> None:
     }
 
 
-def test_the_server_log_has_an_iso_time_level_and_logger(tmp_path: Path) -> None:
+def test_the_server_log_has_an_iso_time_level_and_logger() -> None:
+    import io
     import logging
     import re
     from datetime import datetime
@@ -354,16 +366,19 @@ def test_the_server_log_has_an_iso_time_level_and_logger(tmp_path: Path) -> None
 
     root = logging.getLogger()
     before = (root.handlers[:], root.level)
+    out = io.StringIO()
     try:
-        setup_logging(tmp_path / "logs" / "server.log")  # its folder is made
+        setup_logging(out)
         logging.getLogger("schedocr.access").info("GET /jobs 200 1.0 ms")
+        logging.getLogger("uvicorn.error").warning("Exception in ASGI application")
     finally:
-        for handler in root.handlers:
-            handler.close()
         root.handlers, root.level = before[0], before[1]
-    [line] = (tmp_path / "logs" / "server.log").read_text().splitlines()
-    when, rest = line.split(" ", 1)
-    assert rest == "INFO schedocr.access GET /jobs 200 1.0 ms"
+    lines = out.getvalue().splitlines()
+    assert [line.split(" ", 1)[1] for line in lines] == [
+        "INFO schedocr.access GET /jobs 200 1.0 ms",
+        "WARNING uvicorn.error Exception in ASGI application",  # uvicorn's too, same format
+    ]
+    when = lines[0].split(" ", 1)[0]
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}[+-]\d\d:\d\d", when)
     assert abs(datetime.fromisoformat(when).timestamp() - datetime.now().timestamp()) < 60
 

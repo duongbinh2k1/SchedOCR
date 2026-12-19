@@ -120,3 +120,10 @@ def test_regions_and_lines_with_nothing_inside_the_page_get_no_task() -> None:
     page = np.zeros((h, w, 3), dtype=np.uint8)
     for task in (table, *lines):
         assert wf.input_image(task, page).size > 0
+
+
+def test_each_event_is_in_the_file_as_soon_as_it_is_written(tmp_path: Path) -> None:
+    path = tmp_path / "events.jsonl"
+    with EventLog(path, "r1") as log:
+        log.write(Event(Ev.RUN_START, 0))
+        assert path.read_text().count("\n") == 1  # before the log is closed

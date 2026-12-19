@@ -110,10 +110,12 @@ class RunningNode:
         profiles: ProfileSet,
         budget: BudgetSplit,
         node: Node,
+        workers: Sequence[WorkerId] = (),
     ):
         self.catalog = catalog
         self.profiles = profiles
         self.budget = budget  # each worker's, as applied
+        self.workers = tuple(workers)
         self._node: Node | None = node
 
     def serve(
@@ -161,4 +163,5 @@ def start_node(cfg: NodeConfig, read: Callable[[Page], Image]) -> Iterator[Runni
         images = PageImages(read)
         stack.callback(images.close)
         assembly.warm_up()
-        yield RunningNode(catalog, profiles, budget, Node(planner, pool, images, assembly))
+        node = Node(planner, pool, images, assembly)
+        yield RunningNode(catalog, profiles, budget, node, worker_ids)

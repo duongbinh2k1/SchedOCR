@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from types import FrameType
-from typing import Any
+from typing import Any, TextIO
 
 from schedocr import __version__
 from schedocr.core.events import Ev, Event
@@ -89,18 +89,18 @@ class NotableEvents:
         pass
 
 
-def setup_logging(log_file: Path | None = None) -> None:
-    """The server's log to stderr and, if given, appended to ``log_file``. Each line: an ISO
-    8601 time with its offset (a log shipper takes it as is), level, logger (the access log
-    is ``schedocr.access``), message."""
-    handlers: list[logging.Handler] = [logging.StreamHandler()]
-    if log_file is not None:
-        log_file.parent.mkdir(parents=True, exist_ok=True)
-        handlers.append(logging.FileHandler(log_file, encoding="utf-8"))
-    formatter = _IsoTimeFormatter("%(asctime)s %(levelname)s %(name)s %(message)s")
-    for handler in handlers:
-        handler.setFormatter(formatter)
-    logging.basicConfig(level=logging.INFO, handlers=handlers, force=True)
+def setup_logging(stream: TextIO | None = None) -> None:
+    """The server's log, uvicorn's included, to ``stream`` (stderr). Each line: an ISO 8601
+    time with its offset (a log shipper takes it as is), level, logger (the access log is
+    ``schedocr.access``), message. Worker and assembly processes, and libraries that print,
+    write to the same stderr: redirect it to keep everything (07-environment §7.3)."""
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(_IsoTimeFormatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+    logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):  # as configured elsewhere
+        logger = logging.getLogger(name)
+        logger.handlers.clear()
+        logger.propagate = True
 
 
 def _observer(metrics: PrometheusSink) -> Callable[[Answered], None]:
@@ -143,7 +143,14 @@ def _serve(cfg: ServeConfig) -> None:
             sinks.append(stack.enter_context(DocumentWriter(cfg.out, refs)))
         if cfg.events is not None:
             sinks.append(LogSink(stack.enter_context(EventLog(cfg.events, cfg.run_id))))
-        metrics = PrometheusSink(cfg.node.workers, cfg.node.budget_bytes, cfg.node.device_index)
+        metrics = PrometheusSink(
+            cfg.node.workers,
+            cfg.node.budget_bytes,
+            cfg.node.device_index,
+            models=[str(m) for m in node.catalog.use.values()],
+            worker_ids=node.workers,
+            assembly_processes=cfg.node.assembly_processes,
+        )
         sinks.append(metrics)
         sinks.append(NotableEvents())
         sinks.append(intake)  # last: a finished job's files go once every sink is done
@@ -160,7 +167,9 @@ def _serve(cfg: ServeConfig) -> None:
             metrics=metrics.scrape,
             on_request=_observer(metrics),
         )
-        server = _server_class()(uvicorn.Config(app, log_level="warning"), queue.close)
+        server = _server_class()(
+            uvicorn.Config(app, log_level="warning", log_config=None), queue.close
+        )
 
         def loop() -> None:
             serving.set()

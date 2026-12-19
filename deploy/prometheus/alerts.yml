@@ -16,7 +16,8 @@ groups:
           summary: a worker process died in the last 10 minutes (it is restarted, at most 3 times an hour)
 
       - alert: NoProgress
-        expr: schedocr_jobs_in_flight > 0 and sum(increase(schedocr_pages_done_total[5m])) == 0
+        # "and on()": the right side has no labels left to match the left's
+        expr: sum(schedocr_jobs_in_flight) > 0 and on() sum(increase(schedocr_pages_done_total[5m])) == 0
         for: 5m
         annotations:
           summary: jobs are in flight but no page has finished for 10 minutes

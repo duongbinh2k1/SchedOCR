@@ -3,7 +3,8 @@
 #   Grafana   http://localhost:3000  dashboard "SchedOCR node" (anonymous viewer; admin/admin
 #             to edit): metrics from Prometheus, logs from Loki
 #   Prometheus http://localhost:9090 (alerts: /alerts), scrapes host.docker.internal:8000
-#   Loki       logs shipped by Alloy from results/runs/ (bench runs) and logs/ (serve)
+#   Loki       logs shipped by Alloy from results/runs/ (bench runs) and logs/ (serve);
+#              `make monitoring` makes both folders first (else Docker makes them, as root)
 services:
   prometheus:
     image: prom/prometheus:v2.55.1

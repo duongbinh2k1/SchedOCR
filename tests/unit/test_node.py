@@ -467,3 +467,18 @@ def test_the_queues_at_the_end_of_a_run_are_reported_however_recent_the_last(
     run(InProcessPool([worker]), catalog, tmp_path / "events.jsonl")
     _first, last = read_events(tmp_path / "events.jsonl", Ev.QUEUES)
     assert last["assembling"] == last["to_assemble"] == 0 and not any(last["tasks"].values())
+
+
+def test_pages_in_assembly_are_counted_in_the_queues(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from schedocr.node import loop
+
+    monkeypatch.setattr(loop, "QUEUES_EVERY_NS", 1)  # every change
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    cat = load_catalog(catalog)
+    worker = Worker(WorkerId("w0"), fakes.FakeRuntime(), cat.models, PPStructureV3())
+    run(InProcessPool([worker]), catalog, tmp_path / "events.jsonl", jobs=2,
+        assembly=LateAssembly(fakes.FakeAssembler()))  # fmt: skip
+    queues = list(read_events(tmp_path / "events.jsonl", Ev.QUEUES))
+    assert max(q["assembling"] for q in queues) > 0  # a page stayed in assembly a pass
