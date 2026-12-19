@@ -7,8 +7,9 @@
 #   - each run starts its own server (`schedocr serve`) and replays the trace against it over
 #     HTTP; results go to results/runs/<experiment>/<configuration>_r<k>;
 #   - a run that has a verdict.json ended (reported or not) and is not run again, unless it
-#     broke off (CRASHED) or RETRY_UNREPORTED=1 and it is not reported; a run left half done
-#     is cleared and run again, so an interrupted script can simply be restarted;
+#     broke off (CRASHED) or RETRY_UNREPORTED=1 and it is not reported (then it is kept under
+#     .unreported/); a run left half done is cleared and run again, so an interrupted script
+#     can simply be restarted;
 #   - a stored trace must be what the generator makes now, or the script stops;
 #   - at the end, `schedocr-bench report` over the experiment's runs goes to
 #     results/<experiment>.txt (runs that are not reported are named there, with the reason).
@@ -67,9 +68,10 @@ make_trace() {
 # run experiment config repeat command...: one run into results/runs/<experiment>/<config>_r<k>.
 # The command gets --out appended. A failure is reported and the script goes on. A run with
 # a verdict is done, unless it broke off (CRASHED), or RETRY_UNREPORTED=1 and it is not
-# reported.
+# reported; such a run is moved to results/runs/<experiment>/.unreported/ before the rerun,
+# so the reason it was left out can still be checked.
 run() {
-  local out=$RUNS/$1/$2_r$3
+  local exp=$1 out=$RUNS/$1/$2_r$3
   shift 3
   if [ -f "$out/verdict.json" ] && ! grep -q '"CRASHED' "$out/verdict.json" &&
     { [ -z "${RETRY_UNREPORTED:-}" ] || grep -q '"ok": true' "$out/verdict.json"; }; then
@@ -79,6 +81,14 @@ run() {
   if [ -n "$DRY" ]; then
     echo "  $* --out $out"
     return
+  fi
+  if [ -f "$out/verdict.json" ] && ! grep -q '"CRASHED' "$out/verdict.json"; then
+    # an ended run that was not reported is kept, out of the experiment's runs
+    local kept
+    kept=$RUNS/$exp/.unreported/$(basename "$out").$(date +%Y%m%dT%H%M%S)
+    mkdir -p "$(dirname "$kept")"
+    mv "$out" "$kept"
+    if [ -f "$out.log" ]; then mv "$out.log" "$kept/run.log"; fi
   fi
   rm -rf "$out"
   mkdir -p "$(dirname "$out")"

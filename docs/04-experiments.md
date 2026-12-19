@@ -61,6 +61,63 @@ One script per experiment, `scripts/e0.sh` … `scripts/e3.sh`, all built on `sc
 - traces are made by the script from a fixed seed, so a rerun sees the same input;
 - one run of every configuration; `REPEATS=n` runs each n times, repeat by repeat, so drift spreads over all configurations;
 - results go to `results/runs/<experiment>/<configuration>_r<k>`, the summary to `results/<experiment>.txt`; a finished run is not run again and a half-done one is cleared, so a stopped script is simply restarted;
+- `RETRY_UNREPORTED=1` runs again every run that ended without being reported; the old run is moved to `results/runs/<experiment>/.unreported/`, so the reason it was left out can still be checked;
 - `DRY=1` prints the commands without running anything.
 
 Order: E0 first, then E1 … E3 in any order.
+
+## 4.8. Results
+
+Capacity (E0): 0.303 pages/s for P at 4 GiB on the mixed mix, from one burst of 10 jobs (133 pages), at `674f566` (the smoke run is older, at `6f73477`). E1 and E2 ran at commit `674f566`, E3 at `4a96daa`. Of the changes between them, the OOM cap fix changes nothing in E1 and E2 (one worker never has two batches in flight). Clipping region and text-line boxes to the page, dropping text lines whose crop is under 1 px, and pairing table results with the right table regions matter only for boxes that lie outside their page; under the old code such a box crashed the worker, and no E1 or E2 run had a crash, so they change nothing there either, except that a text line partly outside its page now gets a clipped size, which may change batching and cannot be checked from the data. Bounded read-ahead of page images, and decoding a page a worker waits for in threads of its own, change when images are ready, the same for every system, so comparisons within an experiment hold but absolute latencies of E1/E2 and E3 are not compared. E1–E3 runs have 20 jobs; raw summaries in `results/e<k>.txt`.
+
+### E1: budget sweep (H1)
+
+On-time rate, one run per cell; failed jobs in brackets.
+
+| Budget | B0 | B1 | P |
+|---|---|---|---|
+| 12 GiB | 0.35 | 0.35 | 0.55 |
+| 8 GiB | 0.35 | 0.35 | 0.55 |
+| 6 GiB | 0.35 | 0.35 | 0.55 |
+| 4 GiB | 0.35 (3) | 0.35 | 0.55 |
+| 3 GiB | 0.00 (20) | 0.15 (17) | 0.30 |
+| 2.5 GiB | 0.00 (20) | 0.10 (18) | 0.30 (1) |
+
+- From 4 GiB up, P finishes 11 jobs on time against 7 for either baseline. The gain is in short jobs (0.73 against 0.36 on time; short-job p95 54–77 s against 342–408 s); long jobs are on time at the same rate (0.33). E2 puts run-to-run noise at about one job, so the gap is well outside it.
+- At 3 and 2.5 GiB the baselines fail most jobs; P fails one at 2.5 GiB and keeps going through OOM recovery and reloads (35–47 OOMs, 46–96 loads per run).
+- The first P run at 3 GiB was not reported (arrival lag p99 67 ms, above the 50 ms limit). It was run again after E2 with `RETRY_UNREPORTED=1`, on the same commit and trace; the rerun is the one reported. The first run's directory was not kept, so its other figures are lost (runs left out this way are now kept, §4.7).
+- P keeps up on average but not with the bursts. From 4 GiB up, while it has work P finishes 0.31–0.34 pages/s, at or above the 0.303 capacity, and its queue empties six times before the end of a run. Long jobs come in clusters, though (40 and 36 pages within 17 s early on; four of 30–43 pages within 50 s; 41 and 39 pages near the end), so jobs behind them wait and the last job ends 286–364 s after the last arrival; only 3 of 9 long jobs are on time even at 12 GiB. Throughput (0.196–0.205 pages/s, first arrival to last finish) is below the offered 0.242 because of that tail: work the last burst left behind.
+- H1 holds: P has the higher on-time rate at every budget and fails no job down to 3 GiB; the one job it fails at 2.5 GiB is failed by both baselines too.
+
+### E2: ablation at 4 GiB
+
+Mean (min–max) over three repeats.
+
+| Variant | On time | Short jobs on time | Short p95 s | Failed | OOMs |
+|---|---|---|---|---|---|
+| P | 0.72 (0.70–0.75) | 0.81 | 193 | 0 | 5–6 |
+| without EDF | 0.27 (0.25–0.30) | 0.16 | 376 | 0 | 4–10 |
+| without memory-aware batching | 0.67 (0.65–0.70) | 0.74 | 239 | 0 | 12–18 |
+| without lookahead | 0.72 (0.70–0.75) | 0.81 | 195 | 0 | 5 |
+| without OOM recovery | 0.37 (0.35–0.40) | 0.45 | 25 | 11 | 13 |
+
+- EDF carries most of the gain: without it, short jobs wait behind long ones.
+- Memory-aware batching cuts OOMs to about a third (5–6 against 12–18) and short-job p95 from 213–259 s to 189–197 s; its on-time difference (14–15 against 13–14 jobs) is within noise.
+- Lookahead shows no effect: on this trace P at 4 GiB evicts a model in one run of three (one eviction, after an OOM), so residency has almost no choice to make. Lookahead can only show an effect where models are evicted often, as on the E1 trace at 4 GiB (8 evictions) and below; this ablation does not test that.
+- Without OOM recovery, a batch OOM only halves the cap and an OOM on a single input fails its job: 11 of 20 jobs fail every time. Its short p95 is low only because latency percentiles count finished jobs only (the same holds for the baselines' rows with failed jobs in E1).
+
+### E3: workers on one GPU (H2)
+
+Mixed trace at 1.5× one worker's capacity (0.4545 pages/s offered); mean (min–max) over three repeats, no failed job in any run. Every run is at `4a96daa`; the `config.json` of all but the first says dirty because docs and scripts were edited in the checkout while E3 ran (code fixes were made in a separate worktree, so `src/` and `configs/` were not touched; nothing in the runs records this), and the script had read `scripts/lib.sh` before it changed.
+
+| Layout | On time | Short jobs on time | Goodput pages/s | Throughput pages/s | Short p95 s | OOMs | Loads |
+|---|---|---|---|---|---|---|---|
+| 1×8 GiB | 0.80 (0.75–0.90) | 0.77 | 0.324 (0.317–0.334) | 0.339 (0.335–0.343) | 44 | 0 | 5 |
+| 2×4 GiB shared | 0.85 (0.80–0.90) | 0.82 | 0.366 (0.362–0.368) | 0.377 (0.376–0.377) | 44 | 4–11 | 10–28 |
+| 2×4 GiB fixed | 0.80 (0.75–0.85) | 0.76 | 0.342 (0.335–0.351) | 0.361 (0.357–0.366) | 58 | 2 | 5 |
+| 3×4 GiB fixed | 0.70 (0.65–0.75) | 0.65 | 0.339 (0.336–0.341) | 0.364 (0.363–0.366) | 46 | 2–3 | 8 |
+
+- Two 4 GiB workers sharing every kind finish more pages than one 8 GiB worker: throughput +11 % and goodput +13 %, with ranges that do not overlap. Their on-time rate (17 against 16 jobs on average) is within noise. One 8 GiB worker runs at 0.37–0.39 pages/s while it has work, below the 0.4545 offered; two 4 GiB workers sharing every kind run at 0.42–0.46, about the offered load.
+- H2 is rejected as stated: one worker is as good within noise on the on-time rate. Its throughput part holds (+11 %, ranges disjoint).
+- Sharing costs reloads: each 4 GiB worker loads every model, and OOM recovery evicts to make room (0, 5 and 18 evictions in the three runs), but the extra loads cost less than the parallel batches gain.
+- Fixed placement does not help: with formula and table on a worker of their own, that worker is the bottleneck, and a third worker for the other kinds (12 GiB in all, not 8) does not help either: its on-time rate is 0.70 (0.65–0.75), two to three jobs below the other layouts; D-19 found the same bottleneck with automatic placement.
