@@ -52,7 +52,7 @@ class Answered:
 
     route: str  # the template, e.g. /jobs/{job}; "unmatched" if no route took it
     method: str
-    path: str
+    path: str  # with its query string, if any
     status: int
     seconds: float  # to the last byte sent
 
@@ -181,7 +181,9 @@ class _Observed:
         finally:
             route = getattr(scope.get("route"), "path", None) or "unmatched"
             seconds = time.perf_counter() - start
-            self._on_request(Answered(route, scope["method"], scope["path"], status, seconds))
+            query = scope.get("query_string", b"").decode("latin-1")
+            path = f"{scope['path']}?{query}" if query else scope["path"]
+            self._on_request(Answered(route, scope["method"], path, status, seconds))
 
 
 def _error(status: int, message: str) -> JSONResponse:

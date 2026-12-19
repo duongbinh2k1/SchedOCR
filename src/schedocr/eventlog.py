@@ -22,7 +22,9 @@ class EventLog:
 
     def __enter__(self) -> EventLog:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._file = self.path.open("w", encoding="utf-8")
+        # a line at a time: a reader (a log shipper) sees each event when it happens, and a
+        # crash loses none written
+        self._file = self.path.open("w", encoding="utf-8", buffering=1)
         return self
 
     def __exit__(

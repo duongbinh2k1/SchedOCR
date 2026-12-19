@@ -138,7 +138,7 @@
     {
       "type": "stat",
       "title": "On time (last 15 min)",
-      "description": "Failed jobs count as late",
+      "description": "Done by their deadline, of the jobs ended in the last 15 minutes (failed ones count as late); no data when none ended.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -152,7 +152,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(schedocr_jobs_on_time_total[15m])) / clamp_min(sum(increase(schedocr_jobs_finished_total[15m])), 1)",
+          "expr": "sum(increase(schedocr_jobs_on_time_total[15m])) / sum(increase(schedocr_jobs_finished_total[15m]))",
           "legendFormat": "on time",
           "datasource": {
             "type": "prometheus",
@@ -484,7 +484,7 @@
     {
       "type": "timeseries",
       "title": "Pages for assembly (CPU)",
-      "description": "Pages whose GPU work is done, waiting for or in the assembly processes. A growing 'waiting' line: assembly (CPU) is the bottleneck.",
+      "description": "Pages whose GPU work is done, handed to the assembly processes (being assembled or queued for one). Staying above the number of processes: assembly (CPU) is the bottleneck.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -492,8 +492,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "schedocr_pages_to_assemble",
-          "legendFormat": "waiting",
+          "expr": "schedocr_pages_assembling",
+          "legendFormat": "handed to assembly",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -501,8 +501,17 @@
         },
         {
           "refId": "B",
-          "expr": "schedocr_pages_assembling",
-          "legendFormat": "being assembled",
+          "expr": "schedocr_assembly_processes",
+          "legendFormat": "assembly processes",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "schedocr_pages_to_assemble",
+          "legendFormat": "held back (after a crash)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -624,7 +633,7 @@
     {
       "type": "timeseries",
       "title": "Worker busy",
-      "description": "Share of time each worker ran batches or loaded models. Near 100 % with tasks waiting: the GPU side is the bottleneck; low while tasks wait: look at loads and OOMs.",
+      "description": "Share of time each worker ran batches or loaded models. Near 100 % with tasks waiting: the GPU side is the bottleneck; low while tasks wait: look at loads and OOMs. Over 5 minutes: a batch counts when it ends, and one may take a minute.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -632,7 +641,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (worker, activity) (rate(schedocr_worker_busy_seconds_total[1m]))",
+          "expr": "sum by (worker, activity) (rate(schedocr_worker_busy_seconds_total[5m]))",
           "legendFormat": "{{worker}} {{activity}}",
           "datasource": {
             "type": "prometheus",
@@ -663,8 +672,8 @@
     },
     {
       "type": "timeseries",
-      "title": "GPU time by model",
-      "description": "Worker time spent in each model's batches: the models that cost the most.",
+      "title": "Worker time by model",
+      "description": "Share of the workers' time spent in each model's batches (all workers together: 100 % is every worker busy): the models that cost the most.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -672,7 +681,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (model) (rate(schedocr_batch_seconds_sum[1m]))",
+          "expr": "sum by (model) (rate(schedocr_batch_seconds_sum[5m])) / scalar(schedocr_workers)",
           "legendFormat": "{{model}}",
           "datasource": {
             "type": "prometheus",

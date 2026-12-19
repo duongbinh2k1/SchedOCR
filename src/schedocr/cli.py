@@ -286,9 +286,6 @@ def serve(
     exit_with_parent: Annotated[
         bool, typer.Option(help="Exit when the process that started this one is gone.")
     ] = False,
-    log_file: Annotated[
-        Path | None, typer.Option(help="Also append the log here (e.g. for Loki: logs/).")
-    ] = None,
     slo_base_s: Annotated[
         float, typer.Option(help="A job's deadline: arrival + this + --slo-per-page-s x pages.")
     ] = 10.0,
@@ -305,7 +302,7 @@ def serve(
         watch_parent()
     from schedocr.server.run import serve as run_server
 
-    setup_logging(log_file)
+    setup_logging()
     node = _node_config(
         catalog=catalog,
         profile=profile,

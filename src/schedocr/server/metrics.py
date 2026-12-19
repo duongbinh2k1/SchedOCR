@@ -8,7 +8,7 @@ Device memory is device-wide: WSL2 gives no per-process figure (07-environment Â
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
@@ -35,8 +35,24 @@ SLACK_BUCKETS_S = (-300, -120, -60, -30, -10, 0, 10, 30, 60, 120, 300)
 HTTP_BUCKETS_S = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10)
 
 
+# HTTP methods kept as a label; any other is "other" (a label value per method sent would
+# let a client add series at will)
+HTTP_METHODS = frozenset({"GET", "POST", "DELETE", "HEAD", "PUT", "PATCH", "OPTIONS"})
+
+
 class PrometheusSink:
-    def __init__(self, workers: int, budget_bytes: int, device_index: int = 0) -> None:
+    def __init__(
+        self,
+        workers: int,
+        budget_bytes: int,
+        device_index: int = 0,
+        *,
+        models: Iterable[str] = (),
+        worker_ids: Iterable[str] = (),
+        assembly_processes: int = 0,
+    ) -> None:
+        """``models`` and ``worker_ids``: the labels known up front, made at 0 (a series that
+        appears with its first increment hides that increment from rate() and increase())."""
         self.registry = CollectorRegistry()
         r = self.registry
         self._lock = threading.Lock()
@@ -81,10 +97,14 @@ class PrometheusSink:
             "schedocr_queued_tasks", "Tasks waiting for a worker", ["kind"], registry=r
         )
         self.assembling = Gauge(
-            "schedocr_pages_assembling", "Pages being assembled (CPU)", registry=r
+            "schedocr_pages_assembling",
+            "Pages handed to assembly: being assembled, or queued for a free process",
+            registry=r,
         )
         self.to_assemble = Gauge(
-            "schedocr_pages_to_assemble", "Pages waiting for assembly", registry=r
+            "schedocr_pages_to_assemble",
+            "Pages held back from assembly (one assembled alone after its process died)",
+            registry=r,
         )
         self.assembly_time = Histogram(
             "schedocr_assembly_seconds", "Assembly time of a page (one attempt)",
@@ -102,13 +122,22 @@ class PrometheusSink:
             "schedocr_worker_allocator_peak_bytes", "A worker allocator's high-water mark",
             ["worker"], registry=r,
         )  # fmt: skip
-        # labels known up front start at 0: a series that appears only with its first
-        # increment hides that increment from rate() and increase()
         for outcome in ("done", "failed"):
             self.jobs.labels(outcome)
         for size in ("short", "long"):
             self.latency.labels(size)
             self.slack.labels(size)
+        for model in models:
+            for per_model in (self.batches, self.batch_items, self.batch_time, self.ooms):
+                per_model.labels(model)
+            self.loads.labels(model)
+            self.evictions.labels(model)
+        for worker in worker_ids:
+            for activity in ("batch", "load"):
+                self.busy.labels(worker, activity)
+        Gauge("schedocr_assembly_processes", "Processes assembling pages (CPU)", registry=r).set(
+            assembly_processes
+        )
         Gauge("schedocr_workers", "Worker processes", registry=r).set(workers)
         Gauge("schedocr_worker_budget_bytes", "VRAM budget per worker", registry=r).set(
             budget_bytes
@@ -179,8 +208,9 @@ class PrometheusSink:
 
     def on_request(self, answered: Answered) -> None:
         a = answered
-        self.requests.labels(a.route, a.method, str(a.status)).inc()
-        self.request_time.labels(a.route, a.method).observe(a.seconds)
+        method = a.method if a.method in HTTP_METHODS else "other"
+        self.requests.labels(a.route, method, str(a.status)).inc()
+        self.request_time.labels(a.route, method).observe(a.seconds)
 
 
 class _DeviceMemory(Collector):
@@ -206,7 +236,10 @@ class _DeviceMemory(Collector):
             "schedocr_gpu_memory_used_bytes", "Device memory in use (whole GPU)", info.used
         )
         yield GaugeMetricFamily("schedocr_gpu_memory_total_bytes", "Device memory", info.total)
-        rates = self._nvml.nvmlDeviceGetUtilizationRates(self._handle)
+        try:  # not every driver reports it: then the scrape goes on without it
+            rates = self._nvml.nvmlDeviceGetUtilizationRates(self._handle)
+        except Exception:
+            return
         yield GaugeMetricFamily(
             "schedocr_gpu_utilization_ratio",
             "Share of the last sample period a kernel ran on the GPU (whole GPU)",
