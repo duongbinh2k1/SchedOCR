@@ -18,8 +18,8 @@ CHECK_EVERY_S = 1.0
 
 def start_child() -> None:
     """Call first in a worker or assembly process: it ends with the node, and leaves Ctrl-C
-    to the node. A terminal sends SIGINT to the whole process group; the node drains its
-    jobs on it and stops its children itself when done."""
+    to the node. A terminal sends SIGINT to the whole process group; ``serve`` drains its
+    jobs on it, ``parse`` stops; either way the node stops its children itself."""
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     exit_with_parent()
 

@@ -192,6 +192,22 @@ def test_a_worker_that_dies_while_idle_is_reported_not_waited_for(
         p.close()
 
 
+def test_an_idle_worker_that_dies_is_reported_without_being_sent_anything(
+    tmp_path: Path,
+) -> None:
+    from schedocr.core.commands import WorkerDied
+
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    p = pool(catalog, ["w0", "w1"])
+    try:
+        p._procs[WorkerId("w1")].kill()
+        p._procs[WorkerId("w1")].join()
+        assert p.receive(100) == [WorkerDied(WorkerId("w1"), "process exited with -9")]
+        assert p.receive(100) == []  # once
+    finally:
+        p.close()
+
+
 def test_ctrl_c_is_left_to_the_node(tmp_path: Path) -> None:
     import os
     import signal
@@ -225,9 +241,14 @@ def test_closing_does_not_wait_for_a_hung_assembly() -> None:
         "ppstructure-hang", processes=1, plugins=("fakes", "hanging_assembly")
     )
     assembly.warm_up()
-    assembly.submit(None, None, False)  # type: ignore[arg-type]
-    time.sleep(0.5)
-    closing = threading.Thread(target=assembly.close, daemon=True)
-    closing.start()
-    closing.join(20)
-    assert not closing.is_alive(), "closing hangs on the stuck process"
+    stuck = list(assembly._pool._processes.values())
+    try:
+        assembly.submit(None, None, False)  # type: ignore[arg-type]
+        time.sleep(0.5)
+        closing = threading.Thread(target=assembly.close, daemon=True)
+        closing.start()
+        closing.join(20)
+        assert not closing.is_alive(), "closing hangs on the stuck process"
+    finally:
+        for proc in stuck:  # so a failure here does not hang the test run
+            proc.kill()

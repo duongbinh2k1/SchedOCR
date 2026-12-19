@@ -113,12 +113,17 @@ def _save(
 ) -> None:
     """The profile and its raw samples (plus ``other`` sample lines kept from before): both
     written whole first, then put in place one right after the other."""
+    out.parent.mkdir(parents=True, exist_ok=True)
     samples = samples_path(out)
     partial = samples.with_name(samples.name + ".partial")
-    save_samples(reports, partial)
-    with partial.open("a", encoding="utf-8") as f:
-        f.writelines(ln + "\n" for ln in other)
-    save_profiles(profiles, out, source)
+    try:
+        save_samples(reports, partial)
+        with partial.open("a", encoding="utf-8") as f:
+            f.writelines(ln + "\n" for ln in other)
+        save_profiles(profiles, out, source)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
     partial.replace(samples)
 
 

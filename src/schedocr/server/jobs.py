@@ -84,7 +84,7 @@ class JobRecord:
     on_time: bool | None = None
     reason: str | None = None
     documents: dict[int, PageDocument] = field(default_factory=dict)
-    claimed: bool = False  # its result was asked for once it had ended
+    claimed: bool = False  # ended, and its result (or, if it failed, its status) was asked for
 
     @property
     def ended(self) -> bool:
@@ -146,7 +146,11 @@ class JobStore:
         """The job's state now; None if unknown."""
         with self._lock:
             record = self._jobs.get(job_id)
-            return None if record is None else record.status(now_ns)
+            if record is None:
+                return None
+            if record.state is State.FAILED:
+                record.claimed = True  # there is no result to ask for
+            return record.status(now_ns)
 
     def result(self, job_id: str, now_ns: int) -> tuple[State, dict[str, Any]] | None:
         """The job's documents if it is done, else its status; None if unknown."""
@@ -171,7 +175,8 @@ class JobStore:
             return True
 
     def unclaimed(self) -> int:
-        """Ended jobs whose result no client has asked for (nor forgotten the job)."""
+        """Ended jobs no client has heard of: a done job whose result, or a failed one whose
+        status or result, was not asked for (nor the job forgotten)."""
         with self._lock:
             return sum(r.ended and not r.claimed for r in self._jobs.values())
 

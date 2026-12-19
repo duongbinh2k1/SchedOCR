@@ -169,3 +169,31 @@ def test_an_unknown_kind_is_a_usage_error() -> None:
 
     result = CliRunner().invoke(app, ["profile", "unused.yaml", "--pages", ".", "--kind", "tabel"])
     assert result.exit_code == 2 and "known:" in result.output
+
+
+def test_a_session_stops_on_a_kind_with_no_input_before_measuring_anything(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from schedocr.profiling import session
+
+    monkeypatch.setattr(session, "page_paths", lambda *a: [])
+    monkeypatch.setattr(session, "collect_tasks", lambda *a, **k: ({TaskKind.LAYOUT: []}, 3))
+    monkeypatch.setattr(session, "profile_model", lambda *a, **k: pytest.fail("measured"))
+    cfg = session.SessionConfig(
+        catalog=fakes.fake_catalog(tmp_path / "models.yaml"),
+        pages=tmp_path,
+        out=tmp_path / "p.yaml",
+        gpu="none",
+        runtime="fake",
+    )
+    with pytest.raises(ValueError, match=r"no input for .*layout.* in 3 pages"):
+        session.run_session(cfg)
+
+
+def test_a_new_profile_may_go_to_a_new_folder(tmp_path: Path) -> None:
+    from schedocr.profiling import session
+
+    out = tmp_path / "new" / "p.yaml"
+    session._save(ProfileSet("g", 1, []), out, "s", [])
+    assert out.exists() and session.samples_path(out).exists()
+    assert not list(out.parent.glob("*.partial"))
