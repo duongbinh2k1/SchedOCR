@@ -92,3 +92,19 @@ def test_a_memory_check_without_its_samples_fails() -> None:
     stopped = MemoryCheck(1, 4 * GIB, 0, GIB, 16 * GIB, {}, 5000, 100.0, "NVMLError()")
     assert not stopped.ok
     assert MemoryCheck(1, 4 * GIB, 0, GIB, 16 * GIB, {}, 5000, 100.0).ok
+
+
+def test_a_taken_port_breaks_the_run_off_before_any_server_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import socket
+
+    from schedocr_bench import replay as replay_module
+
+    monkeypatch.setattr(replay_module, "_start_run", lambda trace, cfg: cfg.out.mkdir())
+    monkeypatch.setattr(replay_module, "_server", lambda *a: pytest.fail("a server started"))
+    with socket.create_server(("127.0.0.1", 0)) as taken:
+        port = taken.getsockname()[1]
+        cfg = SimpleNamespace(out=tmp_path / "run", watch_memory=False, port=port)
+        found = replay_module.replay(None, cfg)  # type: ignore[arg-type]
+    assert found[0].startswith("CRASHED") and f"port {port} is taken" in found[0]

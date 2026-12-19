@@ -43,11 +43,11 @@ def params_of(config: Mapping[str, Any]) -> dict[str, str]:
     return flat
 
 
-def metrics_of(run: Path) -> dict[str, float]:
+def metrics_of(run: Path, workers: int = 1) -> dict[str, float]:
     m = compute(read_events(run / "events.jsonl")).as_dict()
     out = {k: float(v) for k, v in m.items() if isinstance(v, int | float) and math.isfinite(v)}
     # the device reading after a batch is device-wide on WSL2: a worker's own only when alone
-    alone = len(m["peak_bytes"]) <= 1
+    alone = workers == 1
     for kind in ("peak_bytes", "reserved_peak_bytes") if alone else ("reserved_peak_bytes",):
         for worker, value in m[kind].items():
             out[f"{kind}.{worker}"] = float(value)
@@ -87,7 +87,7 @@ def log_runs(runs: Iterable[Path], tracking_uri: str, artifacts: Path) -> list[s
         with mlflow.start_run(experiment_id=experiment_id, run_name=run.name):
             mlflow.log_params(params_of(config))
             if (run / "events.jsonl").exists():
-                mlflow.log_metrics(metrics_of(run))
+                mlflow.log_metrics(metrics_of(run, int(config.get("workers", 1))))
             mlflow.set_tags(
                 {
                     PATH_TAG: str(run),

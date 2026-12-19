@@ -82,6 +82,8 @@ def replay(trace: Trace, cfg: RunConfig) -> list[str]:
 
 
 def _serve_and_play(stack: ExitStack, trace: Trace, cfg: RunConfig) -> list[str]:
+    if cfg.port and not _port_free(cfg.port):
+        raise RuntimeError(f"port {cfg.port} is taken: another server would answer for this run")
     port = cfg.port or _free_port()
     server = stack.enter_context(_server(cfg, port))
     base_url = f"http://127.0.0.1:{port}"
@@ -215,6 +217,14 @@ def _wait_ready(server: subprocess.Popen[bytes], base_url: str, server_log: Path
             pass
         time.sleep(0.5)
     raise RuntimeError(f"the server was not ready after {READY_TIMEOUT_S} s")
+
+
+def _port_free(port: int) -> bool:
+    try:
+        with socket.create_server(("127.0.0.1", port)):
+            return True
+    except OSError:
+        return False
 
 
 def _free_port() -> int:

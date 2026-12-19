@@ -41,3 +41,35 @@ def test_a_run_is_reused_only_if_the_same_command_made_it(
     if recorded is not None:
         (tmp_path / "config.json").write_text(json.dumps({"argv": recorded, "commit": commit}))
     assert same(tmp_path, ".venv/bin/python", "-m", "schedocr_bench.cli", *REPLAY) is expected
+
+
+def test_a_commit_that_changes_only_docs_keeps_the_runs(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "scripts" / "lib.sh").write_text(LIB.read_text())
+    (repo / "docs").mkdir()
+    (repo / "src").mkdir()
+
+    def commit(path: str, text: str) -> str:
+        (repo / path).write_text(text)
+        git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run([*git, "add", "-A"], check=True)
+        subprocess.run([*git, "commit", "-qm", path], check=True)
+        out = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True)
+        return out.stdout.strip()
+
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    first = commit("src/a.py", "x = 1\n")
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "config.json").write_text(json.dumps({"argv": ["cli.py", *REPLAY], "commit": first}))
+
+    def same_here() -> bool:
+        script = f'source "{repo}/scripts/lib.sh"; same_command "$@"'
+        args = ["bash", "-c", script, "lib", str(run), "python", *REPLAY]
+        return subprocess.run(args, capture_output=True).returncode == 0
+
+    commit("docs/notes.md", "results\n")
+    assert same_here()  # docs only: the run stands
+    commit("src/a.py", "x = 2\n")
+    assert not same_here()  # other code: run again
