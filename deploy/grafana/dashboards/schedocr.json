@@ -151,7 +151,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(schedocr_jobs_finished_total{outcome=\"failed\"}[15m]))",
+          "expr": "sum(increase(schedocr_jobs_finished_total{outcome=\"failed\"}[15m])) or vector(0)",
           "legendFormat": "failed",
           "datasource": {
             "type": "prometheus",
