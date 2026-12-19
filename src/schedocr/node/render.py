@@ -3,7 +3,8 @@
 Intake describes a document's pages from its header alone (sizes, without decoding), so a
 job can be planned as soon as it arrives. Decoding happens in a small thread pool: pages are
 read ahead in arrival order, at most ``READ_AHEAD`` of them not yet asked for, and a page a
-worker needs is decoded at once; the loop only waits if it is not decoded yet. Images are
+worker needs that is not decoding yet is decoded in threads of its own, not queued behind
+the read-ahead; the loop only waits if it is not decoded yet. Images are
 released when their page is done, so memory follows the pages in flight, not the backlog.
 """
 
@@ -89,6 +90,8 @@ class PageImages:
     ) -> None:
         self._read = read
         self._pool = ThreadPoolExecutor(threads, thread_name_prefix="schedocr-render")
+        # pages needed now: not behind the read-ahead
+        self._now = ThreadPoolExecutor(threads, thread_name_prefix="schedocr-render-now")
         self._read_ahead = read_ahead
         self._images: dict[PageId, Future[Image]] = {}
         self._ahead: set[PageId] = set()  # decoded (or decoding) but not asked for yet
@@ -100,9 +103,10 @@ class PageImages:
             self._fill()
 
     def get(self, page: Page) -> Image:
-        if page.page_id not in self._images:
+        future = self._images.get(page.page_id)
+        if future is None or future.cancel():  # not started yet: decode it now
             self._waiting.pop(page.page_id, None)
-            self._start(page)
+            self._images[page.page_id] = self._now.submit(self._checked, page)
         self._ahead.discard(page.page_id)
         self._fill()
         return self._images[page.page_id].result()
@@ -117,15 +121,13 @@ class PageImages:
 
     def close(self) -> None:
         self._pool.shutdown(cancel_futures=True)
+        self._now.shutdown(cancel_futures=True)
 
     def _fill(self) -> None:
         while self._waiting and len(self._ahead) < self._read_ahead:
             page_id = next(iter(self._waiting))
-            self._start(self._waiting.pop(page_id))
+            self._images[page_id] = self._pool.submit(self._checked, self._waiting.pop(page_id))
             self._ahead.add(page_id)
-
-    def _start(self, page: Page) -> None:
-        self._images[page.page_id] = self._pool.submit(self._checked, page)
 
     def _checked(self, page: Page) -> Image:
         image = self._read(page)

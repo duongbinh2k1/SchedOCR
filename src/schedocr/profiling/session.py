@@ -3,6 +3,7 @@ uses, on inputs taken from real pages, and the result is saved as a profile."""
 
 from __future__ import annotations
 
+import importlib
 import json
 import logging
 from collections.abc import Sequence
@@ -45,6 +46,7 @@ class SessionConfig:
     device_index: int = 0
     model_dir: Path = Path("models")
     runtime: str = "paddle"
+    plugins: tuple[str, ...] = ()  # extra plugin modules (another runtime or adapters)
     kinds: tuple[TaskKind, ...] = ()  # empty: every kind the workflow has
 
 
@@ -87,6 +89,8 @@ def _start(cfg: SessionConfig) -> tuple[Catalog, Workflow, Runtime]:
     from schedocr.plugins import load_builtin
 
     load_builtin()
+    for module in cfg.plugins:
+        importlib.import_module(module)
     catalog = load_catalog(cfg.catalog)
     workflow = workflows.get(catalog.workflow)()
     runtime = runtimes.get(cfg.runtime)(

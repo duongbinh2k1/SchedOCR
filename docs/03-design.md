@@ -185,7 +185,7 @@ PP-StructureV3's assembler (`workflow/ppstructure/assemble.py`) reuses PaddleX 3
 
 **Accepting a new model.** A model can be used only when:
 
-1. its adapter passes the **contract checks** (`models/contract.py`, run by `tests/contract/`): outputs match the kind's contract; an over-budget batch raises `OutOfMemory` and the model still works afterwards; a second load/unload cycle leaves no more memory behind than the first (the first load also creates the process's CUDA context and handles, ~190 MiB); peak memory stays within the configured budget;
+1. its adapter passes the **contract checks** (`models/contract.py`, run by `tests/contract/`): outputs match the kind's contract; an over-budget batch raises `OutOfMemory` and the model still works afterwards; a second load/unload cycle leaves no more memory behind than the first (the first load also creates the process's CUDA context and handles, ~190 MiB); the allocator's peak stays within its limit (the device reading would also count the context, which lies outside it);
 2. a **profile** exists for it on the target GPU, produced by the profiling tool (the same tool for every adapter). Without a profile the planner refuses the model rather than guess its costs.
 
 | To add | New files | Existing code changed |

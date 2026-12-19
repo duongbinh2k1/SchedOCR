@@ -94,6 +94,7 @@ def profile(
     device: int = 0,
     model_dir: Path = Path("models"),
     runtime: Annotated[str, typer.Option(hidden=True)] = "paddle",
+    plugin: Annotated[list[str] | None, typer.Option(hidden=True)] = None,
     context_only: Annotated[
         bool, typer.Option(help="Only re-measure the worker's fixed cost of an existing profile.")
     ] = False,
@@ -122,6 +123,7 @@ def profile(
         device_index=device,
         model_dir=model_dir,
         runtime=runtime,
+        plugins=tuple(plugin or ()),
         kinds=tuple(TaskKind(k) for k in kind or ()),
     )
     pool = mp.get_context("spawn").Pool(1)  # the runtime must be configured before Paddle loads
