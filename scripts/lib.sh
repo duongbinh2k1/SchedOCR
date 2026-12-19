@@ -28,6 +28,9 @@ DRY=${DRY:-}
 PORT=${PORT:-}  # PORT=8000: the servers listen where `make monitoring` looks
 TRACES=results/traces
 RUNS=results/runs
+# The code a run depends on: a change here makes earlier runs stale (provenance.py: the same)
+CODE=(src configs scripts pyproject.toml)
+RAN=()  # the runs this script asked for, done now or before: what report() reports
 
 # Mixed traces: 70 % short jobs (1-2 pages), the rest 20-46 pages (about 11 pages a job).
 JOBS=${JOBS:-20}
@@ -75,8 +78,8 @@ make_trace() {
 # run on another trace, or of other code, is not reused. A run made with uncommitted code
 # changes is never reused; run() itself refuses to start one.
 same_command() {
-  python3 - "$(git rev-parse HEAD)" "$@" <<'PY'
-import json, sys
+  CODE="${CODE[*]}" python3 - "$(git rev-parse HEAD)" "$@" <<'PY'
+import json, os, sys
 head, config, now = sys.argv[1], sys.argv[2] + "/config.json", sys.argv[3:]
 try:
     recorded = json.load(open(config))
@@ -84,7 +87,7 @@ try:
 except (OSError, ValueError, KeyError):
     sys.exit(1)  # no record of its command: not the same
 import subprocess
-CODE = ["src", "configs", "scripts", "pyproject.toml"]
+CODE = os.environ["CODE"].split()
 commit = recorded.get("commit")
 if recorded.get("dirty"):
     sys.exit(1)  # made with uncommitted code changes: the code it ran is not known
@@ -116,7 +119,8 @@ PY
 run() {
   local exp=$1 out=$RUNS/$1/$2_r$3 same=1
   shift 3
-  if [ -z "$DRY" ] && [ -n "$(git status --porcelain -- src configs scripts pyproject.toml)" ]; then
+  RAN+=("$out")
+  if [ -z "$DRY" ] && [ -n "$(git status --porcelain -- "${CODE[@]}")" ]; then
     echo "uncommitted changes to the code: commit them first, so each run names its code" >&2
     exit 1
   fi
@@ -151,19 +155,20 @@ run() {
   fi
 }
 
-# report experiment: the metrics of every run of the experiment, to results/<experiment>.txt.
+# report experiment: the metrics of the experiment's runs this script asked for (not those of
+# configurations it no longer runs), to results/<experiment>.txt.
 report() {
   [ -n "$DRY" ] && return
-  local dirs=()
-  for d in "$RUNS/$1"/*/; do
-    [ -f "$d/config.json" ] && dirs+=("${d%/}")
+  local dirs=() d
+  for d in "${RAN[@]}"; do
+    [[ $d == "$RUNS/$1/"* ]] && [ -f "$d/config.json" ] && dirs+=("$d")
   done
   [ ${#dirs[@]} -gt 0 ] || return 0
   "${BENCH[@]}" report "${dirs[@]}" | tee "results/$1.txt"
 }
 
-# times load factor: load x factor.
-times() { python3 -c "print(round($1 * $2, 4))"; }
+# scale_load load factor: load x factor.
+scale_load() { python3 -c "print(round($1 * $2, 4))"; }
 
 # tag 0.15 -> 015, for names.
 tag() { echo "${1/./}"; }

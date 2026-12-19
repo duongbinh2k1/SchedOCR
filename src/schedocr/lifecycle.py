@@ -19,8 +19,12 @@ CHECK_EVERY_S = 1.0
 def start_child() -> None:
     """Call first in a worker or assembly process: it ends with the node, and leaves Ctrl-C
     to the node. A terminal sends SIGINT to the whole process group; ``serve`` drains its
-    jobs on it, ``parse`` stops; either way the node stops its children itself."""
+    jobs on it, ``parse`` stops; either way the node stops its children itself. Its log
+    lines take the server's format."""
+    from schedocr.logs import log_to
+
     signal.signal(signal.SIGINT, signal.SIG_IGN)
+    log_to()
     exit_with_parent()
 
 

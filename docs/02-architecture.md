@@ -42,7 +42,7 @@ The node is **centralized**: one planner owns every decision for one GPU (RQ1, R
 |---|---|---|
 | HTTP server | node, main thread | `schedocr serve` (`server/`): accepts a job's files, stamps its arrival when the request comes in and its deadline (`Slo`), measures its pages from the file headers, queues it; answers status and results; `/ready`, `/info`, `/metrics` |
 | Job source | node | Gives the loop the jobs due now (`node/sources.py`): the server's queue, or a schedule known in advance (`parse`) |
-| Sinks | node | Where events and finished pages go (`node/sinks.py`): the event log, the document writer, the server's job store, the Prometheus metrics, the server log's notable events |
+| Sinks | node | Where events and finished pages go (the protocol and the event log in `node/sinks.py`): the document writer (`node/output.py`), the server's job store (`server/jobs.py`), the Prometheus metrics (`server/metrics.py`), the server log's notable events (`server/run.py`) |
 | Render pool | CPU threads | Page sizes from the document header at intake (PDF via PyMuPDF, images via Pillow; `pages.py`); decoding off the loop (`node/images.py`), read ahead in arrival order (at most 16 pages not yet asked for) and, for a page a worker needs that is not decoding yet, in threads of their own rather than behind the read-ahead; an image is held only while its page is in flight |
 | Planner | node (library) | All scheduling decisions. No I/O, no clock, no Paddle: driven by events, returns commands |
 | Node loop | node, own thread | Feeds events (arrivals, results, timer ticks) to the planner, sends its commands to workers through a `WorkerPool` (worker processes over ZeroMQ, or in-process workers for tests), hands finished pages to assembly, every event and document to the sinks. `node/build.py` starts a node (planner, workers, assembly) from a `NodeConfig` and warms it up |
@@ -54,12 +54,13 @@ The node is **centralized**: one planner owns every decision for one GPU (RQ1, R
 ## 2.3. Page workflow
 
 ```
-page ─┬─► layout ──► regions ─┬─► table crops ──► table ─────────┐
-      │                        └─► formula crops ──► formula ─────┤
-      └─► text_det ──► lines ──► text_rec ────────────────────────┴─► assembly ──► page done
+page ──► layout ──► regions ─┬─► table crops ──► table ─────────────────────────┐
+                              ├─► formula crops ──► formula ─────────────────────┤
+                              └─► text_det (whole page, formulas white) ──► lines │
+                                       ──► text_rec ─────────────────────────────┴─► assembly ──► page done
 ```
 
-`layout` and `text_det` are the **head kinds**: every page needs them before anything else can start. Layout runs first; text detection follows on the whole page with the formula regions painted white, as in the reference pipeline. Their batches are short (tens to a hundred-odd milliseconds). `formula` (and, rarely, `table`) are **long-batch kinds**: autoregressive decoders whose batch time grows with the longest output in the batch. The planner learns which kinds create which, so residency can anticipate work that does not exist yet. The graph itself is a pluggable workflow, and each kind's model a pluggable adapter on a pluggable runtime (03-design §3.12); PP-StructureV3 on Paddle is the first implementation.
+`layout` and `text_det` are the **head kinds**: every page needs them before anything else can start. Layout runs first; text detection follows on the whole page with the formula regions painted white, as in the reference pipeline. Their batches are short (tens to a hundred-odd milliseconds). `formula` and `table` are **autoregressive** decoders (`spec.autoregressive`): their batch time grows with the longest output in the batch. The planner learns which kinds create which, so residency can anticipate work that does not exist yet. The graph itself is a pluggable workflow, and each kind's model a pluggable adapter on a pluggable runtime (03-design §3.12); PP-StructureV3 on Paddle is the first implementation.
 
 ## 2.4. VRAM budgets
 

@@ -8,7 +8,7 @@ Device memory is device-wide: WSL2 gives no per-process figure (07-environment Â
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
@@ -16,6 +16,7 @@ from prometheus_client import (
     Counter,
     Gauge,
     Histogram,
+    Info,
     generate_latest,
 )
 from prometheus_client.core import GaugeMetricFamily
@@ -50,11 +51,16 @@ class PrometheusSink:
         models: Iterable[str] = (),
         worker_ids: Iterable[str] = (),
         assembly_processes: int = 0,
+        run: Mapping[str, str] | None = None,
     ) -> None:
         """``models`` and ``worker_ids``: the labels known up front, made at 0 (a series that
-        appears with its first increment hides that increment from rate() and increase())."""
+        appears with its first increment hides that increment from rate() and increase()).
+        ``run``: what this server runs (run id, switches, budget), as ``schedocr_run_info``,
+        so stored history tells runs apart."""
         self.registry = CollectorRegistry()
         r = self.registry
+        if run:
+            Info("schedocr_run", "What this server runs", registry=r).info(dict(run))
         self._lock = threading.Lock()
         self._jobs: dict[str, tuple[int, int]] = {}  # in flight -> pages, deadline - arrival
         self._held: dict[str, int] = {}  # worker -> allocator high-water mark
@@ -75,7 +81,10 @@ class PrometheusSink:
             ["model"], buckets=BATCH_BUCKETS_S, registry=r,
         )  # fmt: skip
         self.ooms = Counter(
-            "schedocr_ooms", "Out of memory: batches and model loads", ["model"], registry=r
+            "schedocr_ooms",
+            "Out of memory: batches (stage run) and model loads (stage load)",
+            ["model", "stage"],
+            registry=r,
         )
         self.loads = Counter("schedocr_model_loads", "Model loads", ["model"], registry=r)
         self.evictions = Counter(
@@ -128,8 +137,10 @@ class PrometheusSink:
             self.latency.labels(size)
             self.slack.labels(size)
         for model in models:
-            for per_model in (self.batches, self.batch_items, self.batch_time, self.ooms):
+            for per_model in (self.batches, self.batch_items, self.batch_time):
                 per_model.labels(model)
+            for stage in ("run", "load"):
+                self.ooms.labels(model, stage)
             self.loads.labels(model)
             self.evictions.labels(model)
         for worker in worker_ids:
@@ -181,7 +192,7 @@ class PrometheusSink:
                     self._held[worker] = held
                 self.held.labels(worker).set(held)
             case Ev.OOM:
-                self.ooms.labels(f["model"]).inc()
+                self.ooms.labels(f["model"], "load" if f["size"] == 0 else "run").inc()
             case Ev.LOAD:
                 self.loads.labels(f["model"]).inc()
                 self.busy.labels(f["worker"], "load").inc(f["time_ns"] / NS_PER_S)

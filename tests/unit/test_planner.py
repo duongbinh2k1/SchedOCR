@@ -50,13 +50,18 @@ def test_a_page_runs_through_the_whole_pipeline() -> None:
     assert all(isinstance(c, (Load, Run)) for c in sent)  # 1000 B fits every model
 
 
-def test_fifo_finishes_jobs_in_arrival_order() -> None:
-    p = planner()
-    for i, name in enumerate(["a", "b", "c"]):
-        p.submit(job(name, pages=2, arrival_ns=i), i)
+@pytest.mark.parametrize(("baseline", "order"), [("B1", ["long", "short"]),
+                                                  ("P", ["short", "long"])])  # fmt: skip
+def test_fifo_finishes_jobs_in_arrival_order_edf_by_deadline(
+    baseline: str, order: list[str]
+) -> None:
+    # the short job arrives second but is due first (10 s + 5 s a page)
+    p = planner(baseline, budget=10_000)
+    p.submit(job("long", pages=9, arrival_ns=0), 0)
+    p.submit(job("short", pages=1, arrival_ns=1), 1)
     drive(p)
     done = [e.fields["job"] for e in p.take_events() if e.ev is Ev.JOB_DONE]
-    assert done == ["a", "b", "c"]
+    assert done == order
 
 
 def test_batches_never_exceed_the_profile_batch_size() -> None:
@@ -378,8 +383,9 @@ def test_jobs_cannot_be_submitted_twice() -> None:
         p.submit(job("a"), 0)
 
 
-def test_fifo_finishes_a_page_before_starting_the_next() -> None:
-    p = planner()
+@pytest.mark.parametrize("baseline", ["B1", "P"])
+def test_the_pages_of_a_job_finish_in_page_order(baseline: str) -> None:
+    p = planner(baseline, budget=10_000)
     p.submit(job("a", pages=3), 0)
     drive(p)
     done = [e.fields["page"] for e in p.take_events() if e.ev is Ev.PAGE_DONE]
@@ -639,3 +645,49 @@ def test_a_model_that_cannot_load_anywhere_does_not_evict_the_others_first() -> 
 def test_a_worker_s_overhead_must_fit_its_budget(overhead: int) -> None:
     with pytest.raises(ConfigError):
         WorkerSpec(W0, 1000, overhead)
+
+
+def test_a_late_oom_of_a_failed_job_does_not_fail_its_resubmission() -> None:
+    from planner_support import execute as run_command
+    from planner_support import planner as make_planner
+
+    p = make_planner("B1")
+    p.submit(job("a"), 0)
+    now = 0
+    while True:
+        now += 10
+        [cmd] = p.step(now)
+        if isinstance(cmd, Run):
+            break
+        p.on_result(run_command(cmd), now)
+    p.fail_job(cmd.tasks[0].job_id, "unreadable page", now)
+    p.submit(job("a"), now + 1)  # the client sends the same id again
+    p.take_events()
+    p.on_result(RunOom(cmd.worker, cmd.model, cmd.tasks), now + 2)  # the old run's result
+    assert not [e for e in p.take_events() if e.ev is Ev.JOB_FAILED]
+
+
+def test_a_model_s_next_use_is_its_queue_head_or_its_parents_work() -> None:
+    p = planner("P", budget=10_000)
+    p.submit(job("late", arrival_ns=50), 50)
+    p.submit(job("early", arrival_ns=0), 60)
+    layout, text_det = USE[TaskKind.LAYOUT], USE[TaskKind.TEXT_DET]
+    head = p._next_use(layout)
+    assert head is not None and head == p._book.head_key(TaskKind.LAYOUT)
+    assert p._next_use(text_det) is None  # nothing queued, nothing known to create it
+    p._stats.record_children(TaskKind.LAYOUT, [TaskKind.TEXT_DET])
+    assert p._next_use(text_det) == head  # after the layout work that creates it
+    # running layout tasks count too
+    now, runs = 100, list[Run]()
+    while not runs:
+        commands = p.step(now)
+        runs = [c for c in commands if isinstance(c, Run)]
+        for c in commands:
+            if not isinstance(c, Run):
+                p.on_result(execute(c), now)
+        now += 10
+    [run] = runs
+    running = min(p._book.order_key(t) for t in run.tasks)  # the early job's page
+    queued = p._book.head_key(TaskKind.LAYOUT)  # the late job's page
+    assert run.model == layout and queued is not None and running < queued
+    assert p._next_use(text_det) == running

@@ -59,10 +59,45 @@ def test_a_worker_that_cannot_be_restarted_is_stopped_and_closing_does_not_hang(
             WorkerId("w0"), catalog, None, runtime="no-such-runtime"
         )
         p._procs[WorkerId("w0")].kill()
-        assert not p.restart(WorkerId("w0"))
+        p.restart(WorkerId("w0"))
+        while p.starting:
+            p.receive(100)
+        [(worker, failure)] = p.started()
+        assert worker == "w0" and failure is not None and "exited" in failure
         assert not p._procs[WorkerId("w0")].is_alive()
+        assert p.workers == [WorkerId("w1")]
     finally:
         p.close()  # returns, with w1 stopped cleanly
+
+
+def test_the_other_workers_go_on_while_one_restarts(tmp_path: Path) -> None:
+    import time
+
+    from schedocr.config.loader import load_catalog
+    from schedocr.core.commands import Load as LoadCommand
+    from schedocr.core.commands import Loaded
+    from schedocr.worker.protocol import Request
+
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    model = next(iter(load_catalog(catalog).use.values()))
+    w0, w1 = WorkerId("w0"), WorkerId("w1")
+    p = pool(catalog, ["w0", "w1"])
+    try:
+        p._procs[w0].kill()
+        p._procs[w0].join()
+        p.restart(w0)  # returns at once: the new process starts in the background
+        assert p.starting
+        p.send(w1, Request(LoadCommand(w1, model)))
+        replies: list[object] = []
+        while not replies:
+            replies.extend(p.receive(100))
+        assert [type(r) for r in replies] == [Loaded] and p.starting  # w0 still warming up
+        deadline = time.monotonic() + 60
+        while p.starting and time.monotonic() < deadline:
+            p.receive(100)
+        assert p.started() == [(w0, None)]
+    finally:
+        p.close()
 
 
 def test_assembly_processes_all_start_when_warmed_up() -> None:
@@ -110,7 +145,8 @@ def test_a_run_with_no_worker_left_stops_with_an_error(tmp_path: Path) -> None:
 
     catalog = fakes.fake_catalog(tmp_path / "models.yaml", die_on="j1")
     p = pool(catalog, ["w0"])
-    p.restart = lambda worker: False  # type: ignore[method-assign]
+    # its replacement cannot start
+    p._configs[WorkerId("w0")] = WorkerConfig(WorkerId("w0"), catalog, None, runtime="no-such")
     try:
         with pytest.raises(RuntimeError, match="no live worker"):
             run(p, catalog, tmp_path / "events.jsonl")

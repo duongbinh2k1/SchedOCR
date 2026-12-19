@@ -46,6 +46,9 @@ def describe(path: Path, dpi: int = PDF_DPI) -> list[PageInfo]:
     if suffix in IMAGE_SUFFIXES:
         from PIL import Image as PILImage
 
+        # only the header is read here; the size limit is the caller's (the server's
+        # MAX_PAGE_PIXELS), not PIL's guess (a warning from 89 M pixels, an error from 179 M)
+        PILImage.MAX_IMAGE_PIXELS = None
         with PILImage.open(path) as im:
             width, height = im.size
         return [PageInfo(PageRef(path), width, height)]

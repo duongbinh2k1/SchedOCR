@@ -5,9 +5,9 @@ Strict request/reply: the node sends one :class:`Request` and waits for one repl
 the request that first needs them, and page releases ride on the next request, so a worker
 holds each page image once and the channel never carries anything else.
 
-Encoding is pickle (protocol 5, which ships numpy arrays without copying through Python
-objects). Both ends are this package's own processes on one machine; never expose the
-socket beyond it.
+Encoding is pickle (protocol 5; page images are copied into the message, which costs
+little next to running a model on them). Both ends are this package's own processes on one
+machine; never expose the socket beyond it.
 """
 
 from __future__ import annotations

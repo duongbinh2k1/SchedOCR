@@ -27,9 +27,16 @@ MAX_ARRIVAL_LAG_MS = 50.0
 POLL_S = 0.5
 SLEEP_STEP_S = 0.05
 TIMEOUT_S = 600.0
+# no job ending for this long means the server is stuck (its own stall check allows 30 min
+# without progress, and a long job may hold the last ones back for a while)
+SILENT_S = 7200.0
 
 
 class ServerGoneError(RuntimeError):
+    pass
+
+
+class ServerStuckError(RuntimeError):
     pass
 
 
@@ -78,7 +85,8 @@ async def play(
     trace: Trace, root: Path, base_url: str, alive: Callable[[], bool] = lambda: True
 ) -> Played:
     """Send every job on time; return once all have ended on the server. Raises
-    ``ServerGoneError`` if ``alive`` says the server is gone meanwhile."""
+    ``ServerGoneError`` if ``alive`` says the server is gone meanwhile, ``ServerStuckError``
+    if no job ends for SILENT_S."""
     import httpx  # the bench extra; reports and MLflow logging do without it
 
     bodies = {j.job: files_of(j, root) for j in trace.jobs}  # read before the clock starts
@@ -102,6 +110,7 @@ async def play(
 
         sends = list(await asyncio.gather(*(send(j) for j in trace.jobs)))
         accepted = sum(s.status == 202 for s in sends)
+        ended, changed = -1, time.monotonic()
         while True:
             if not alive():
                 raise ServerGoneError("the server exited during the run")
@@ -109,8 +118,13 @@ async def play(
                 counts = (await http.get("/jobs")).json()
             except httpx.HTTPError:
                 counts = None  # checked again against alive() next round
-            if counts is not None and counts["done"] + counts["failed"] >= accepted:
-                return Played(start, sends)
+            if counts is not None:
+                if counts["done"] + counts["failed"] >= accepted:
+                    return Played(start, sends)
+                if counts["done"] + counts["failed"] != ended:
+                    ended, changed = counts["done"] + counts["failed"], time.monotonic()
+            if time.monotonic() - changed > SILENT_S:
+                raise ServerStuckError(f"no job ended for {SILENT_S:.0f} s: the server is stuck")
             await asyncio.sleep(POLL_S)
 
 

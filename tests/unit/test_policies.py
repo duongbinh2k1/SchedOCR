@@ -65,7 +65,7 @@ def test_memory_aware_batches_take_similar_sizes_that_fit() -> None:
 
 def test_recover_oom_shrinks_then_regrows_the_batch_below_the_failure() -> None:
     oom = RecoverOom(PROFILES)
-    oom.batch_failed(REC, [task(i) for i in range(4)], room=1000)
+    oom.batch_failed(REC, [task(i) for i in range(4)], room=1000, most_room=1000)
     assert oom.cap(REC) == 2
     oom.batch_done(REC, 1)
     assert oom.cap(REC) == 2  # a smaller batch says nothing about the cap
@@ -78,11 +78,11 @@ def test_recover_oom_shrinks_then_regrows_the_batch_below_the_failure() -> None:
 def test_a_failed_batch_scales_the_activation_estimate() -> None:
     oom = RecoverOom(PROFILES)
     batch = [task(i) for i in range(4)]  # estimate 10 + 8 + 0.5 x 400 = 218 bytes
-    oom.batch_failed(REC, batch, room=1000)
+    oom.batch_failed(REC, batch, room=1000, most_room=1000)
     assert oom.scale(REC) == 2.0  # one failure at most doubles it
-    oom.batch_failed(REC, batch, room=1000)
+    oom.batch_failed(REC, batch, room=1000, most_room=1000)
     assert oom.scale(REC) == 4.0
-    oom.batch_failed(REC, batch, room=1000)
+    oom.batch_failed(REC, batch, room=1000, most_room=1000)
     assert oom.scale(REC) == pytest.approx(1.1 * 1000 / 218)  # enough not to choose it again
     # the same batch is no longer expected to fit that room
     learned = RecoverOom(PROFILES, scales=dict(oom.scales))  # the scale alone, no cap
@@ -154,8 +154,8 @@ def test_fixed_batches_leave_out_a_mate_with_a_floor_above_the_room() -> None:
 def test_a_large_batch_failing_after_a_small_one_does_not_raise_the_cap(make: object) -> None:
     # two workers: a batch of 2 fails, then a batch of 8 sent before it
     oom = make()  # type: ignore[operator]
-    oom.batch_failed(REC, [task(i) for i in range(2)], room=1000)
-    oom.batch_failed(REC, [task(i) for i in range(8)], room=1000)
+    oom.batch_failed(REC, [task(i) for i in range(2)], room=1000, most_room=1000)
+    oom.batch_failed(REC, [task(i) for i in range(8)], room=1000, most_room=1000)
     assert oom.cap(REC) == 1
 
 
@@ -167,3 +167,15 @@ def test_an_unknown_switch_or_value_is_refused_before_a_run(item: str) -> None:
 
 def test_overrides_replace_the_preset_switches() -> None:
     assert resolve_switches("B0", ["order=edf"]) == {**BASELINES["B0"], "order": "edf"}
+
+
+def test_a_batch_failing_with_less_than_the_most_room_sets_no_ceiling() -> None:
+    oom = RecoverOom(PROFILES)  # the model's largest batch: 4
+    batch = [task(i) for i in range(4)]
+    oom.batch_failed(REC, batch, room=500, most_room=1000)  # other models held the rest
+    assert oom.cap(REC) == 2 and REC not in oom.ceilings
+    for _ in range(2):
+        oom.batch_done(REC, oom.cap(REC) or 0)
+    assert oom.cap(REC) == 4  # back to the size that failed with too little room
+    oom.batch_failed(REC, batch, room=1000, most_room=1000)  # with all the room: a ceiling
+    assert oom.ceilings[REC] == 3

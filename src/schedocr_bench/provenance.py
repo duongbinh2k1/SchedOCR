@@ -12,6 +12,7 @@ HERE = Path(__file__).resolve().parent
 
 
 # what a run is made of, from the repository root (docs, tests and deploy/ are not)
+# the same paths as CODE in scripts/lib.sh
 CODE = (":/src", ":/configs", ":/scripts", ":/pyproject.toml")
 
 

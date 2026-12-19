@@ -74,7 +74,6 @@ def test_a_trace_is_replayed_into_a_result_directory(
     assert config["workers"] == 2 and config["trace"] == {"kind": "test"}
     # the budget split as the server applied it
     assert config["server"]["outside_allocator_bytes"] == outside_allocator(50)
-    assert config["outside_allocator_bytes"] == outside_allocator(50)
     assert config["server"]["allocator_limit_bytes"] == GIB - outside_allocator(50)
 
     sent = [json.loads(line) for line in (out / "client.jsonl").read_text().splitlines()]
@@ -115,3 +114,41 @@ def test_every_node_setting_reaches_the_server(tmp_path: Path) -> None:
         "plugins": args["--plugin"] == "plug",
     }
     assert passed == {f.name: True for f in fields(NodeConfig)}
+
+
+def test_the_client_gives_up_on_a_server_where_no_job_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from schedocr_bench import client
+
+    class Stuck(BaseHTTPRequestHandler):  # accepts jobs, never ends one
+        def _answer(self, status: int, body: bytes) -> None:
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self) -> None:
+            self._answer(200, b'{"done": 0, "failed": 0}')
+
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self._answer(202, b"{}")
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Stuck)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(client, "SILENT_S", 1.0)
+    cv2.imwrite(str(tmp_path / "a.png"), np.full((200, 300, 3), 255, np.uint8))
+    trace = Trace((TraceJob("j0", 0, (A,)),), {"kind": "test"})
+    try:
+        with pytest.raises(client.ServerStuckError):
+            asyncio.run(client.play(trace, tmp_path, f"http://127.0.0.1:{server.server_port}"))
+    finally:
+        server.shutdown()

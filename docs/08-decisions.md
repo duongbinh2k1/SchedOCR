@@ -138,6 +138,12 @@ Each entry: context, decision, consequences. Newest last.
 - **Decision:** the client sleeps in 50 ms steps and makes one request before its clock starts (send lag p99 about 1.5 ms, arrival lag p99 11 ms on the smoke trace). The lag that decides is the arrival lag, from the server's own stamps: p99 at most 50 ms. Every run that started gets a verdict; one that broke off is marked `CRASHED` and run again by the scripts. The memory check needs its sampler to have run (at least a quarter of the samples its duration allows). A stored trace must be what the generator makes now. The in-process replay is removed.
 - **Consequences:** the E0 traces made before D-17 are regenerated; E0–E3 are rerun with these rules.
 
+### D-24 · 2026-12-19 · Before the final rerun: a new profile, repeats, fixes from review
+
+- **Context:** an independent review before rerunning E0–E3 found that the only profile was made by an earlier version of the profiling tool (before inputs level by level, the 30-page / 24-input rule and the context measured after every model), while 03 §3.3 describes the current one; that a batch OOM with other models resident set a permanent batch ceiling (one text-recognition OOM at 32 capped it below 32 for the rest of the run, even with the whole budget free); that restarting a dead worker froze the node loop for up to 5 minutes; that a stale single-input OOM could fail a resubmitted job of the same id; that mean and min–max over repeats were computed by hand; and that E3 had one repeat in D-16 but three in its report.
+- **Decision:** profile again with the current tool (`configs/profiles/rtx5060ti_20261219.yaml`, the default from now on); a batch OOM sets a ceiling only when the batch failed with all the room the worker can give the model; a worker restarts in the background while the loop goes on; `schedocr-bench report` prints the mean and min–max over repeats of each configuration; E2 and E3 run three repeats each, E1 one (repeated where a gap is near noise, D-15). OOM counts are split into batch and load OOMs. A run is reported only if the GPU held at most 1 GiB when it started.
+- **Consequences:** every earlier number is superseded; E0 measures capacity again on the new profile, and E1–E3 follow from it (about 20 GPU hours).
+
 ## Open
 
 - Every job a running server takes is accepted (no admission control, D-21): overload shows as late jobs, not refusals.

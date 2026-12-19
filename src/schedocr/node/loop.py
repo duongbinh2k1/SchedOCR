@@ -135,9 +135,17 @@ class Node:
             self._flush()
             self._collect_assembled()
             self._report_queues(now)
-            if not self._planner.idle and not self._planner.can_progress:
+            if (
+                not self._planner.idle
+                and not self._planner.can_progress
+                and not self._pool.starting
+            ):
+                self._flush()
                 raise RuntimeError("no live worker can run the remaining work")
-            limit = RUN_STALL_NS if self._planner.running else STALL_NS
+            # a worker that is running a command, or warming up after a restart, may be
+            # silent for minutes
+            busy = self._planner.running or self._pool.starting
+            limit = RUN_STALL_NS if busy else STALL_NS
             if not self._planner.idle and now - self._progress_ns > limit:
                 self._flush()
                 state = self._planner.describe()
@@ -146,7 +154,11 @@ class Node:
             for result in self._pool.receive(self._wait_ms(source, now)):
                 self._planner.on_result(result, self._now())
                 if isinstance(result, WorkerDied):
-                    self._restart(result.worker)  # may take minutes: it warms the worker up
+                    self._restart(result.worker)  # the others go on while it warms up
+                self._progress_ns = self._now()
+            for worker, failure in self._pool.started():
+                if failure is None:
+                    self._planner.worker_restarted(worker, self._now())
                 self._progress_ns = self._now()
         self._flush()
         self._report_queues(self._now(), force=True)
@@ -159,8 +171,7 @@ class Node:
         if len(recent) >= MAX_RESTARTS:
             return  # it keeps dying: left down (a server stays up on its other workers)
         self._restarts[worker] = [*recent, now]
-        if self._pool.restart(worker):
-            self._planner.worker_restarted(worker, self._now())
+        self._pool.restart(worker)
 
     def _wait_ms(self, source: JobSource, now: int) -> int:
         wait = min(IDLE_WAIT_MS, source.wait_ms(now))

@@ -89,15 +89,17 @@ def _serve_and_play(stack: ExitStack, trace: Trace, cfg: RunConfig) -> list[str]
     base_url = f"http://127.0.0.1:{port}"
     _wait_ready(server, base_url, cfg.out / SERVER_LOG)
     info = httpx.get(f"{base_url}/info", timeout=10).json()
-    # what the server says it runs; the budget split as it applied it, also at the top level
-    # where earlier runs recorded it (MLflow params compare across runs)
-    _record(cfg.out, {"server": info, "outside_allocator_bytes": info["outside_allocator_bytes"]})
+    _record(cfg.out, {"server": info})  # what the server says it runs, budget split included
     try:
         played = asyncio.run(
             client.play(trace, cfg.pages_root, base_url, lambda: server.poll() is None)
         )
     except client.ServerGoneError:
         return [f"the server exited with {server.wait()} during the run ({SERVER_LOG})"]
+    except client.ServerStuckError as e:
+        server.kill()
+        server.wait()
+        return [f"{e} ({SERVER_LOG})"]
     more = []
     server.terminate()  # the server finishes its jobs (none left) and exits
     try:

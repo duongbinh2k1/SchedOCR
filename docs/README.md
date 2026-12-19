@@ -21,7 +21,7 @@
 | Task | One input for one model: a page for layout and det, a region or text line for the others |
 | Batch | Several tasks of the same kind in one model call |
 | Head kinds | `layout`, then `text_det` (formulas painted white): every page runs them first |
-| Long-batch kind | A kind whose batches take long (autoregressive decoders: formula, sometimes table) |
+| Autoregressive kind | A kind served by a decoder whose batch time grows with its longest output (formula, table) |
 | Task contract | The typed input and output of a task kind, independent of any model |
 | Adapter | Wraps one model behind its kind's contract; declares max batch, resize rule, autoregressive |
 | Runtime | The inference engine of a worker (Paddle first); enforces the worker's VRAM budget |
