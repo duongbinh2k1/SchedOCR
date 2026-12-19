@@ -142,3 +142,12 @@ def test_fixed_batches_leave_out_a_mate_with_a_floor_above_the_room() -> None:
     oom.input_failed(TaskId(1), room=500, empty_room=900)  # task 1: floor 500
     assert [t.task_id for t in FixedBatch(profiles).select(p.model, tasks, 300, oom)] == [0, 2]
     assert [t.task_id for t in FixedBatch(profiles).select(p.model, tasks, 600, oom)] == [0, 1, 2]
+
+
+@pytest.mark.parametrize("make", [BasicOom, lambda: RecoverOom(PROFILES)])
+def test_a_large_batch_failing_after_a_small_one_does_not_raise_the_cap(make: object) -> None:
+    # two workers: a batch of 2 fails, then a batch of 8 sent before it
+    oom = make()  # type: ignore[operator]
+    oom.batch_failed(REC, [task(i) for i in range(2)], room=1000)
+    oom.batch_failed(REC, [task(i) for i in range(8)], room=1000)
+    assert oom.cap(REC) == 1

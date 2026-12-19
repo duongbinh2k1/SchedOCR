@@ -12,7 +12,9 @@ from schedocr.runtime.budget import BudgetSplit
 @dataclass(frozen=True, slots=True)
 class MemoryStats:
     used_bytes: int  # the worker's device memory now
-    peak_bytes: int  # highest used_bytes seen since the last reset_peak()
+    # highest used_bytes read by a memory_stats() call since the last reset_peak(): in a
+    # worker, the reading after each batch
+    peak_bytes: int
     limit_bytes: int | None  # the allocator limit in force; None: unlimited
     # the allocator's own high-water mark since the last reset_peak(): exact, and per process
     # even where the device reading is device-wide (WSL2)

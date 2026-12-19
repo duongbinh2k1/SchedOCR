@@ -8,18 +8,14 @@ import random
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-import cv2
-import numpy as np
-
 from schedocr.core.commands import Evict, Load, Run, RunDone
 from schedocr.core.contracts import Image
 from schedocr.core.ids import JobId, PageId, TaskId
 from schedocr.core.jobs import Job, Page, Task
 from schedocr.core.kinds import ModelKey, TaskKind
+from schedocr.node.render import IMAGE_SUFFIXES, PageRef, render
 from schedocr.worker.worker import Worker
 from schedocr.workflow.base import NewTaskId, Workflow
-
-IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg")
 
 
 def page_paths(directory: Path, seed: int) -> list[Path]:
@@ -32,12 +28,10 @@ def page_paths(directory: Path, seed: int) -> list[Path]:
 
 
 def read_page(path: Path, index: int) -> tuple[Page, Image]:
-    image = cv2.imread(str(path), cv2.IMREAD_COLOR)
-    if image is None:
-        raise ValueError(f"cannot read {path}")
+    """A page image decoded as the node decodes it (``node.render``)."""
+    image = render(PageRef(path))
     h, w = image.shape[:2]
-    page = Page(PageId(f"p{index}"), JobId(f"j{index}"), 0, w, h)
-    return page, np.asarray(image, dtype=np.uint8)
+    return Page(PageId(f"p{index}"), JobId(f"j{index}"), 0, w, h), image
 
 
 def collect_tasks(

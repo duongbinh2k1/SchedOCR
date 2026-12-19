@@ -115,7 +115,10 @@ class BasicOom:
         pass
 
     def batch_failed(self, model: ModelKey, tasks: Sequence[Task], room: int) -> None:
-        self.caps[model] = max(1, len(tasks) // 2)
+        # with several workers, a large batch sent earlier may fail after a smaller one: the
+        # cap only ever goes down
+        n = len(tasks)
+        self.caps[model] = min(self.caps.get(model, n), max(1, n // 2))
 
     def input_failed(self, task: TaskId, room: int, empty_room: int) -> bool:
         return True
@@ -166,8 +169,10 @@ class RecoverOom:
 
     def batch_failed(self, model: ModelKey, tasks: Sequence[Task], room: int) -> None:
         n = len(tasks)
-        self.ceilings[model] = min(self.ceilings.get(model, n), n - 1)
-        self.caps[model] = max(1, n // 2)
+        ceiling = self.ceilings[model] = min(self.ceilings.get(model, n), n - 1)
+        # a large batch sent earlier (another worker) may fail after a smaller one: the cap
+        # never rises on a failure, nor above the ceiling
+        self.caps[model] = max(1, min(self.caps.get(model, n), n // 2, ceiling))
         profile = self.profiles[model]
         px = profile.spec.resize.batch_px([(t.width, t.height) for t in tasks])
         estimate = profile.activation_bytes(n, px)

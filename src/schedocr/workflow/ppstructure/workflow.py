@@ -13,6 +13,7 @@ pages are assembled.
 
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 
 from schedocr.core.contracts import (
@@ -54,6 +55,9 @@ class PPStructureV3:
         ]
 
     def children(self, task: Task, output: TaskOutput, new_id: NewTaskId) -> list[Task]:
+        # layout and text_det run on the whole page: their task size is the page's. A region
+        # or line with nothing inside the page has no input, and gets no task.
+        page_box = (0, 0, task.width, task.height)
         if task.kind is TaskKind.LAYOUT:
             assert isinstance(output, LayoutOutput)
             formulas = tuple(r.box for r in output.regions if r.label in FORMULA_LABELS)
@@ -61,26 +65,27 @@ class PPStructureV3:
             out = [replace(task, task_id=new_id(), kind=TaskKind.TEXT_DET, parent=task.task_id,
                            attrs=mask)]  # fmt: skip
             for region in output.regions:
+                box = clip(region.box, page_box)
+                if box is None:
+                    continue
                 if region.label in TABLE_LABELS:
                     attrs = {"label": region.label, **mask}
-                    out.append(_crop(task, TaskKind.TABLE, region.box, new_id, attrs))
+                    out.append(_crop(task, TaskKind.TABLE, box, new_id, attrs))
                 elif region.label in FORMULA_LABELS:
                     attrs = {"label": region.label}
-                    out.append(_crop(task, TaskKind.FORMULA, region.box, new_id, attrs))
+                    out.append(_crop(task, TaskKind.FORMULA, box, new_id, attrs))
             return out
         if task.kind is TaskKind.TEXT_DET:
             assert isinstance(output, TextDetOutput)
             mask = {MASK_ATTR: task.attrs[MASK_ATTR]} if MASK_ATTR in task.attrs else {}
-            return [
-                _crop(
-                    task,
-                    TaskKind.TEXT_REC,
-                    bounding_box(line.polygon),
-                    new_id,
-                    {"polygon": line.polygon, **mask},
-                )
-                for line in output.lines
-            ]
+            out = []
+            for line in output.lines:
+                box = clip(bounding_box(line.polygon), page_box)
+                if box is None or (len(line.polygon) == 4 and degenerate(line.polygon)):
+                    continue
+                attrs = {"polygon": line.polygon, **mask}
+                out.append(_crop(task, TaskKind.TEXT_REC, box, new_id, attrs))
+            return out
         return []
 
     def input_image(self, task: Task, page: Image) -> Image:
@@ -113,6 +118,22 @@ def bounding_box(polygon: Polygon) -> Box:
     xs = [x for x, _ in polygon]
     ys = [y for _, y in polygon]
     return min(xs), min(ys), max(xs), max(ys)
+
+
+def clip(box: Box, page: Box) -> Box | None:
+    """``box`` cut to ``page``; None if nothing of it is inside."""
+    x0, y0 = max(box[0], page[0]), max(box[1], page[1])
+    x1, y1 = min(box[2], page[2]), min(box[3], page[3])
+    return (x0, y0, x1, y1) if x1 > x0 and y1 > y0 else None
+
+
+def degenerate(quad: Polygon) -> bool:
+    """The perspective crop of ``quad`` would be under a pixel wide or high (as computed in
+    ``inputs.crop_quad``)."""
+    (ax, ay), (bx, by), (cx, cy), (dx, dy) = quad
+    width = int(max(math.hypot(ax - bx, ay - by), math.hypot(cx - dx, cy - dy)))
+    height = int(max(math.hypot(ax - dx, ay - dy), math.hypot(bx - cx, by - cy)))
+    return width < 1 or height < 1
 
 
 def _crop(

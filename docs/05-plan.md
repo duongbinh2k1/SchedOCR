@@ -32,12 +32,12 @@ Eight months from mid-December 2026, one GPU (several GPUs dropped, D-20).
 - [x] Planner skeleton: job/page/task state, page DAG, FIFO order, fixed batches, `all` / `lru` residency (B0, B1), multi-worker ready, dead-worker requeue
 - [x] Node loop and ZeroMQ transport (GPU test: 3 OmniDocBench pages end to end on a 4 GiB worker; dead workers detected, work requeued)
 - [x] Render and assembly pools (PDF and images; PaddleX assembly in CPU processes, extra recognitions scheduled as page tasks; GPU test: 5 pages to Markdown)
-- [x] Trace generator and replay CLI (`schedocr trace`, `schedocr replay`; workers warm up before the run clock starts)
+- [x] Trace generator and replay CLI (now `schedocr-bench trace`, `schedocr-bench replay`; workers warm up before the run clock starts)
 - [x] OmniDocBench scoring against the reference pipeline: B0 matched it on 100 pages (D-11); the scorer was removed later (D-15)
 
 ## 5.3. Checklist (month 2)
 
-- [x] Run metrics from the event log (`schedocr report`)
+- [x] Run metrics from the event log (now `schedocr-bench report`)
 - [x] EDF ordering, resident model preferred within one load time
 - [x] Memory-aware batching: similar mates from a window, activation estimate within the free budget
 - [x] Lookahead residency (next use from queues and learned kind edges)

@@ -48,8 +48,11 @@ def check_adapter(
                 f"autoregressive={spec.autoregressive}"
             )
     stats = runtime.memory_stats()
-    if stats.limit_bytes is not None and stats.peak_bytes > stats.limit_bytes:
-        problems.append(f"peak {stats.peak_bytes} B exceeds the limit {stats.limit_bytes} B")
+    # the allocator's own peak, against its limit: the device reading also holds the context
+    if stats.limit_bytes is not None and stats.reserved_peak_bytes > stats.limit_bytes:
+        problems.append(
+            f"allocator peak {stats.reserved_peak_bytes} B exceeds the limit {stats.limit_bytes} B"
+        )
     adapter.unload()
     runtime.release()
     after_first = runtime.memory_stats().used_bytes

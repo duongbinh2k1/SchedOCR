@@ -24,7 +24,7 @@ class Planner:
 - `step` lets the ordering choose, for each idle worker, among the kinds with work that it may run; if the model is not resident it loads it (or evicts the residency policy's victim first). Batching then selects the batch from a window at the front of the kind's queue; if the head alone is not expected to fit the free memory, the residency policy's victim is evicted first, and with nothing left to evict the head runs alone anyway (OOM handling decides what a failure means). If the model can never fit (nothing may be evicted), the head's job fails with the reason instead of the planner stalling.
 - Commands: `Load(worker, model)`, `Evict(worker, model)`, `Run(worker, model, tasks)`. A worker runs one command at a time.
 - Results: `Loaded(weights_bytes, timing)`, `Evicted(timing)`, `RunDone(outputs, timing, peak_bytes, reserved_peak_bytes)`, `RunOom(tasks)`, `WorkerDied(reason)`. `RunOom` carries no memory figure: the planner knows what it expected to be free from its own accounting.
-- Children of a finished task (regions from layout, lines from det) are created through the workflow (§3.12); the planner tracks the page DAG without encoding the pipeline.
+- Children of a finished task (regions from layout, lines from det) are created through the workflow (§3.12); the planner tracks the page DAG without encoding the pipeline. A region or line with nothing inside the page (or a text line under a pixel high or wide) gets no task: its crop would be empty.
 
 ## 3.2. State
 
@@ -73,9 +73,9 @@ Memory comes from NVML (Paddle's counters miss predictor memory); readings settl
 
 ## 3.7. OOM recovery
 
-`oom=basic` (B0, B1): a batch OOM requeues the batch and halves the model's batch cap for the rest of the run; a single-input OOM fails its job. `oom=recover` (P):
+`oom=basic` (B0, B1): a batch OOM requeues the batch and halves the model's batch cap for the rest of the run (it never rises: with several workers, a large batch sent earlier can fail after a smaller one); a single-input OOM fails its job. `oom=recover` (P):
 
-- Batch OOM (n > 1): requeue all tasks; the cap becomes n / 2 and grows back by one per batch that succeeds at the cap, never again to n or more (the ceiling). The model's activation scale becomes at least 1.1 × free memory / estimate of the failed batch, so memory-aware batching would not choose that batch again: a decoder's activations grow with its outputs, which the profile does not see (formula batches of 4 failed on a 4 GiB worker that the profile said holds 7).
+- Batch OOM (n > 1): requeue all tasks; the cap becomes n / 2 (never higher than it was, nor than the ceiling) and grows back by one per batch that succeeds at the cap, never again to n or more (the ceiling). The model's activation scale becomes at least 1.1 × free memory / estimate of the failed batch, so memory-aware batching would not choose that batch again: a decoder's activations grow with its outputs, which the profile does not see (formula batches of 4 failed on a 4 GiB worker that the profile said holds 7).
 - Single-input OOM: record the free memory as that input's floor (grown ×1.25 on repeat, capped below an empty worker's room) and requeue it. Whatever the batching, the planner does not run an input again until it has more free memory than its floor: it evicts first, and runs it anyway only when nothing can be evicted.
 - An OOM with all the room the worker can give (an empty worker's room) may be transient, since the worker frees its allocator cache after an OOM: the input is retried once more; a second such OOM fails its job, with the reason in the event log. The run continues. An input that runs out of memory alone 8 times (`MAX_INPUT_OOMS`) fails its job in any case, so no input can hold a worker forever.
 - All pages of a job are registered before any of its tasks are queued, so failing a job mid-submit cannot orphan pages.
@@ -106,7 +106,7 @@ With `N ≥ 2` workers on one GPU, each worker gets its own budget (`--budget-gi
 - **Start-up**: the worker configures its runtime (which also creates the CUDA context) and warms up by loading and unloading one model, then answers the node's first `Ping`; the node starts the run clock only when every worker is ready. The first model of a process otherwise pays ~10 s of one-off costs (importing the model library, GPU library handles, kernel selection) that belong to no later load; every system compared starts warm. A worker that dies while starting is reported at once.
 - Page images arrive once per page (`put_page`) and stay cached until the page is released (`drop_page`); each task's input is cut from its page by the workflow (`input_image`: the page itself, a box crop, or a perspective crop for a text line).
 - The worker logic (`worker/worker.py`) is transport-free: it maps a command to a result and is unit-tested with a fake runtime; the process loop around it (`worker/process.py`) only moves messages.
-- **Protocol** (`worker/protocol.py`): strict request/reply over ZeroMQ (REQ on the node, REP in the worker). One message type, `Request(command, put, drop)`: the images of pages the worker does not hold yet travel with the first `Run` that needs them; pages to release ride on the next request. Encoding is pickle protocol 5 (numpy arrays without per-element conversion); both ends are this package's processes on one machine and the socket listens on loopback only.
+- **Protocol** (`worker/protocol.py`): strict request/reply over ZeroMQ (REQ on the node, REP in the worker). A `Request(command, put, drop)` carries each command, answered by its result; `Ping`/`Ready` checks that a started worker is up and `Stop`/`Stopped` ends it. The images of pages the worker does not hold yet travel with the first `Run` that needs them; pages to release ride on the next request. Encoding is pickle protocol 5 (numpy arrays without per-element conversion); both ends are this package's processes on one machine and the socket listens on loopback only.
 - **Failure**: an error other than `OutOfMemory` makes the worker reply `WorkerDied(reason)` and exit; a worker that exits without replying (killed, crash) is detected by the pool from its process state. The node restarts the worker (at most 3 times per worker in any hour, `MAX_RESTARTS`; past that it stays down; the restart blocks the loop while the new process warms up) and the planner gives it back its kinds; meanwhile the kinds of a dead worker go to the live worker with the fewest kinds, so every kind keeps a worker. The batch it was running is requeued once and its tasks then run alone, so an input that kills workers is isolated: if it kills one again, its job fails and nothing else does. With no live worker left the run stops with an error. Children of a node (workers, assembly) exit by themselves when the node is gone (`lifecycle.exit_with_parent`). Stall detection: with work pending and nothing sent, received or assembled for 300 s (30 min while a worker runs a command, since one batch may take minutes), the node logs a `stalled` event with the planner's state and stops with an error. A worker whose replacement cannot start is stopped and left out.
 - The runtime translates its out-of-memory error into the standard `OutOfMemory`; any other CUDA error is fatal for the process (the node restarts it).
 
@@ -194,7 +194,7 @@ PP-StructureV3's assembler (`workflow/ppstructure/assemble.py`) reuses PaddleX 3
 | Another runtime | runtime + its budget check | none |
 | Another task kind | contract + adapter + workflow step | the kind list only |
 | Another pipeline | workflow | none |
-| Plugins from installed packages | — | the registry's discovery function |
+| Plugins from installed packages | — | `plugins.load_builtin()` |
 
 ## 3.13. Events
 

@@ -1,9 +1,10 @@
 """Page images: documents (PDF or image files) to BGR page images, read ahead off the loop.
 
 Intake describes a document's pages from its header alone (sizes, without decoding), so a
-job can be planned as soon as it arrives. Decoding happens in a small thread pool, started
-when the job is submitted; the loop only waits if a worker needs a page that is not decoded
-yet. Images are released when their page is done, so memory follows the pages in flight.
+job can be planned as soon as it arrives. Decoding happens in a small thread pool: pages are
+read ahead in arrival order, at most ``READ_AHEAD`` of them not yet asked for, and a page a
+worker needs is decoded at once; the loop only waits if it is not decoded yet. Images are
+released when their page is done, so memory follows the pages in flight, not the backlog.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from schedocr.core.jobs import Page
 IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"})
 PDF_DPI = 144  # PaddleX renders PDF pages at 144 DPI
 READ_THREADS = 4
+READ_AHEAD = 16  # pages decoded before a worker needs them
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,26 +81,51 @@ def render(ref: PageRef, dpi: int = PDF_DPI) -> Image:
 class PageImages:
     """Page images of the pages in flight, decoded ahead in threads."""
 
-    def __init__(self, read: Callable[[Page], Image], threads: int = READ_THREADS) -> None:
+    def __init__(
+        self,
+        read: Callable[[Page], Image],
+        threads: int = READ_THREADS,
+        read_ahead: int = READ_AHEAD,
+    ) -> None:
         self._read = read
         self._pool = ThreadPoolExecutor(threads, thread_name_prefix="schedocr-render")
+        self._read_ahead = read_ahead
         self._images: dict[PageId, Future[Image]] = {}
+        self._ahead: set[PageId] = set()  # decoded (or decoding) but not asked for yet
+        self._waiting: dict[PageId, Page] = {}  # to read ahead, in arrival order
 
     def prefetch(self, page: Page) -> None:
-        if page.page_id not in self._images:
-            self._images[page.page_id] = self._pool.submit(self._checked, page)
+        if page.page_id not in self._images and page.page_id not in self._waiting:
+            self._waiting[page.page_id] = page
+            self._fill()
 
     def get(self, page: Page) -> Image:
-        self.prefetch(page)
+        if page.page_id not in self._images:
+            self._waiting.pop(page.page_id, None)
+            self._start(page)
+        self._ahead.discard(page.page_id)
+        self._fill()
         return self._images[page.page_id].result()
 
     def release(self, page_id: PageId) -> None:
+        self._waiting.pop(page_id, None)
+        self._ahead.discard(page_id)
         future = self._images.pop(page_id, None)
         if future is not None:
             future.cancel()
+        self._fill()
 
     def close(self) -> None:
         self._pool.shutdown(cancel_futures=True)
+
+    def _fill(self) -> None:
+        while self._waiting and len(self._ahead) < self._read_ahead:
+            page_id = next(iter(self._waiting))
+            self._start(self._waiting.pop(page_id))
+            self._ahead.add(page_id)
+
+    def _start(self, page: Page) -> None:
+        self._images[page.page_id] = self._pool.submit(self._checked, page)
 
     def _checked(self, page: Page) -> Image:
         image = self._read(page)

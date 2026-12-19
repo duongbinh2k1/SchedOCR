@@ -42,7 +42,7 @@ class Ready:
 
 @dataclass(frozen=True, slots=True)
 class Stop:
-    """Unload everything and exit; the reply is ``Stopped``."""
+    """Exit; the reply is ``Stopped``. The process frees its device memory as it ends."""
 
 
 @dataclass(frozen=True, slots=True)

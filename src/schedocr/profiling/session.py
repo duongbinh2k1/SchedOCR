@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from schedocr.config.loader import load_catalog, load_profiles, save_profiles
+from schedocr.config.loader import Catalog, load_catalog, load_profiles, save_profiles
 from schedocr.core.commands import Evict, Load, Run
 from schedocr.core.ids import WorkerId
 from schedocr.core.kinds import TaskKind
@@ -18,9 +18,10 @@ from schedocr.core.units import GIB, MIB
 from schedocr.profiling.build import ModelReport, profile_model
 from schedocr.profiling.inputs import collect_tasks, page_paths
 from schedocr.profiling.measure import Profiler
+from schedocr.runtime.base import Runtime, runtimes
 from schedocr.runtime.budget import BudgetSplit
 from schedocr.worker.worker import Worker
-from schedocr.workflow.base import workflows
+from schedocr.workflow.base import Workflow, workflows
 
 log = logging.getLogger(__name__)
 
@@ -43,20 +44,13 @@ class SessionConfig:
     seed: int = 0
     device_index: int = 0
     model_dir: Path = Path("models")
+    runtime: str = "paddle"
     kinds: tuple[TaskKind, ...] = ()  # empty: every kind the workflow has
 
 
 def run_session(cfg: SessionConfig) -> list[ModelReport]:
     """Must run in a fresh process: the runtime is configured before Paddle is imported."""
-    from schedocr.plugins import load_builtin
-    from schedocr.runtime.paddle import PaddleRuntime
-
-    load_builtin()
-
-    catalog = load_catalog(cfg.catalog)
-    workflow = workflows.get(catalog.workflow)()
-    runtime = PaddleRuntime(cfg.device_index, cfg.model_dir.resolve())
-    runtime.configure(BudgetSplit(PROFILE_BUDGET_BYTES, CONTEXT_ESTIMATE_BYTES))
+    catalog, workflow, runtime = _start(cfg)
     worker = Worker(WorkerId("profiler"), runtime, catalog.models, workflow)
     profiler = Profiler(worker, runtime)
 
@@ -88,6 +82,20 @@ def run_session(cfg: SessionConfig) -> list[ModelReport]:
     return reports
 
 
+def _start(cfg: SessionConfig) -> tuple[Catalog, Workflow, Runtime]:
+    """The catalog, its workflow and a configured runtime, as a worker process has them."""
+    from schedocr.plugins import load_builtin
+
+    load_builtin()
+    catalog = load_catalog(cfg.catalog)
+    workflow = workflows.get(catalog.workflow)()
+    runtime = runtimes.get(cfg.runtime)(
+        device_index=cfg.device_index, model_dir=cfg.model_dir.resolve()
+    )
+    runtime.configure(BudgetSplit(PROFILE_BUDGET_BYTES, CONTEXT_ESTIMATE_BYTES))
+    return catalog, workflow, runtime
+
+
 def samples_path(profile: Path) -> Path:
     return profile.with_suffix(".samples.jsonl")
 
@@ -105,14 +113,7 @@ def save_samples(reports: Sequence[ModelReport], path: Path) -> None:
 def measure_context(cfg: SessionConfig) -> int:
     """The worker's fixed cost alone: every model of the catalog loaded, run on one input and
     evicted, then the memory the worker still holds. Must run in a fresh process."""
-    from schedocr.plugins import load_builtin
-    from schedocr.runtime.paddle import PaddleRuntime
-
-    load_builtin()
-    catalog = load_catalog(cfg.catalog)
-    workflow = workflows.get(catalog.workflow)()
-    runtime = PaddleRuntime(cfg.device_index, cfg.model_dir.resolve())
-    runtime.configure(BudgetSplit(PROFILE_BUDGET_BYTES, CONTEXT_ESTIMATE_BYTES))
+    catalog, workflow, runtime = _start(cfg)
     worker = Worker(WorkerId("profiler"), runtime, catalog.models, workflow)
     tasks, _ = collect_tasks(
         worker, workflow, catalog.use, page_paths(cfg.pages, cfg.seed), min_pages=1, min_per_kind=1

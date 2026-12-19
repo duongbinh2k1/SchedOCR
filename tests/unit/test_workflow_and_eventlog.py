@@ -91,3 +91,32 @@ def test_inputs_are_cut_from_the_page() -> None:
     out = wf.input_image(line, page)
     assert out.shape == (30, 100, 3)
     assert out[25, 40:].min() == 255 and out[5].max() == 0 and out[25, :25].max() == 0
+
+
+def test_regions_and_lines_with_nothing_inside_the_page_get_no_task() -> None:
+    import numpy as np
+
+    j = job()
+    ids = _ids()
+    new_id = lambda: TaskId(next(ids))  # noqa: E731
+    wf = PPStructureV3()
+    [layout] = wf.start(j, j.pages[0], new_id)
+    w, h = layout.width, layout.height
+    regions = (
+        Region((w, 0, w + 30, 20), "table", 0.9),  # right of the page
+        Region((5, 5, 5, 40), "formula", 0.9),  # no width
+        Region((w - 10, h - 10, w + 50, h + 50), "table", 0.9),  # partly outside: cut
+    )
+    det, table = wf.children(layout, LayoutOutput(regions), new_id)
+    assert det.kind is TaskKind.TEXT_DET
+    assert table.box == (w - 10, h - 10, w, h) and (table.width, table.height) == (10, 10)
+    flat = ((5, 5), (60, 5), (60, 5), (5, 5))  # no height
+    outside = ((-40, -40), (-10, -40), (-10, -20), (-40, -20))
+    good = ((5, 5), (60, 5), (60, 25), (5, 25))
+    lines = wf.children(
+        det, TextDetOutput(tuple(TextLine(q, 1.0) for q in (flat, outside, good))), new_id
+    )
+    assert [line.attrs["polygon"] for line in lines] == [good]
+    page = np.zeros((h, w, 3), dtype=np.uint8)
+    for task in (table, *lines):
+        assert wf.input_image(task, page).size > 0

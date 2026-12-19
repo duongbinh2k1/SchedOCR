@@ -76,26 +76,26 @@ class BudgetCheck:
         return self.refused_at_limit and self.within_budget and self.headroom_kept
 
 
-def check_budget(budget_bytes: int, context_bytes: int, device_index: int = 0) -> BudgetCheck:
+def check_budget(budget_bytes: int, outside_bytes: int, device_index: int = 0) -> BudgetCheck:
     """Run the fill in a fresh process: the budget must be set before Paddle is imported."""
     ctx = mp.get_context("spawn")
     pool = ctx.Pool(1)
     try:
-        result: BudgetCheck = pool.apply(_fill, (budget_bytes, context_bytes, device_index))
+        result: BudgetCheck = pool.apply(_fill, (budget_bytes, outside_bytes, device_index))
     finally:
         pool.close()
         pool.join()
     return result
 
 
-def _fill(budget_bytes: int, context_bytes: int, device_index: int) -> BudgetCheck:
+def _fill(budget_bytes: int, outside_bytes: int, device_index: int) -> BudgetCheck:
     from schedocr.runtime.budget import BudgetSplit
     from schedocr.runtime.device import nvml_used
     from schedocr.runtime.paddle import PaddleRuntime
 
     read_used = nvml_used(device_index)
     baseline = read_used()
-    split = BudgetSplit(budget_bytes, context_bytes)
+    split = BudgetSplit(budget_bytes, outside_bytes)
     runtime = PaddleRuntime(device_index, read_used=read_used)
     runtime.configure(split)
     import paddle

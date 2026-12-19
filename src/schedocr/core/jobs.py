@@ -24,6 +24,8 @@ class Slo:
 
 
 DEFAULT_SLO = Slo()
+# Reported apart (04-experiments §4.5): a job of at most this many pages is short.
+SHORT_JOB_PAGES = 2
 
 
 @dataclass(frozen=True, slots=True)
