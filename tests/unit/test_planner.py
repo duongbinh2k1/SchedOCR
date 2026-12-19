@@ -265,6 +265,25 @@ def test_with_every_model_resident_a_load_oom_is_tried_once_more(workers: int) -
     assert len([e for e in events if e.ev is Ev.JOB_DONE]) == 3
 
 
+def test_with_every_model_resident_more_room_later_earns_another_try() -> None:
+    # under B0 the most room grows only when models of kinds moved away are evicted; set
+    # the residency directly to get there without a whole placement story
+    p = planner("B0")
+    worker = p._workers[W0]
+    model = USE[TaskKind.TEXT_REC]
+
+    def load_oom() -> bool:
+        worker.running = Load(W0, model)
+        p.on_result(LoadOom(W0, model), 0)
+        return p._fits(worker, model)
+
+    worker.resident = {USE[TaskKind.FORMULA]: 100, USE[TaskKind.TABLE]: 100}
+    assert load_oom() and not load_oom()  # once more, then not at this room
+    worker.resident = {}  # more room
+    assert p._fits(worker, model)
+    assert load_oom() and not load_oom()  # once more at the new most room, then not
+
+
 def test_a_backlog_of_work_that_cannot_run_fails_without_deep_recursion() -> None:
     p = planner(budget=PROFILES.context_bytes + 150, workers=2)  # one model at a time
     for i in range(1500):

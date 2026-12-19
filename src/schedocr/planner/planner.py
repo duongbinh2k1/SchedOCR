@@ -104,7 +104,7 @@ class Planner:
         # get may be transient and is retried once (§3.7). Forgotten when the model loads
         # there or the worker restarts.
         self._load_floor: dict[tuple[WorkerId, ModelKey], int] = {}
-        # the most room at which a load already had its one more try
+        # the most room at which a load was granted its one more try
         self._tried_at: dict[tuple[WorkerId, ModelKey], int] = {}
         self._place(policies.placement.initial(self._placement_view()), 0)
 
