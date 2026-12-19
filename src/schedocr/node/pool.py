@@ -69,7 +69,7 @@ class InProcessPool:
 
     @property
     def workers(self) -> Sequence[WorkerId]:
-        """Its workers (the node does not ask: the planner knows them)."""
+        """For tests only: its workers (the node never asks, the planner knows them)."""
         return list(self._workers)
 
     def send(self, worker: WorkerId, request: Request) -> None:
@@ -208,8 +208,8 @@ class ProcessPool:
 
     @property
     def workers(self) -> Sequence[WorkerId]:
-        """The workers with a process, up or starting (not one that failed to start or
-        died and was not restarted); the node does not ask: the planner knows them."""
+        """For tests only: the workers with a process, up or starting (not one that failed
+        to start or died and was not restarted); the node never asks, the planner knows."""
         return [
             w
             for w, sock in self._socks.items()
@@ -261,8 +261,14 @@ class ProcessPool:
 
     def close(self) -> None:
         stopping: set[WorkerId] = set()  # told to stop: given time to exit
+        watched = set(self._by_sock.values())  # not one known dead, maybe still exiting
         for worker, sock in list(self._socks.items()):
-            if sock.closed or worker in self._busy or not self._procs[worker].is_alive():
+            if (
+                sock.closed
+                or worker in self._busy
+                or worker not in watched
+                or not self._procs[worker].is_alive()
+            ):
                 continue
             try:
                 # never block here: a worker that never connected, or a socket mid-exchange,

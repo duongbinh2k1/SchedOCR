@@ -83,3 +83,20 @@ def test_a_run_waits_for_the_previous_one_to_free_the_gpu(
     check = w.check(1, 4 * GIB, {})
     assert check.busy_at_start_bytes == 800 * MIB and check.ok
     assert FAILED not in problems(tmp_path)
+
+
+def test_a_hung_nvidia_smi_is_recorded_and_does_not_hold_up_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from schedocr_bench import memory_check
+
+    smi = tmp_path / "bin" / "nvidia-smi"
+    smi.parent.mkdir()
+    smi.write_text("#!/bin/sh\nsleep 60\n")
+    smi.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{smi.parent}:/usr/bin:/bin")
+    monkeypatch.setattr(memory_check, "SMI_TIMEOUT_S", 0.2)
+    started = time.monotonic()
+    memory_check._smi(tmp_path / "nvidia-smi.before.txt")
+    assert time.monotonic() - started < 5
+    assert "did not answer" in (tmp_path / "nvidia-smi.before.txt").read_text()

@@ -171,14 +171,17 @@ def test_recover_oom_forgets_finished_tasks() -> None:
     assert oom.floor(TaskId(1)) == 0 and not oom.failures
 
 
-def test_fixed_batches_leave_out_a_mate_with_a_floor_above_the_room() -> None:
+def test_fixed_batches_run_an_input_with_a_floor_alone() -> None:
+    # as memory-aware batching does (§3.5): a failure of its batch would teach the model's cap
+    # and scale, not the input's floor
     p = profile()
     profiles = ProfileSet("g", 0, [p])
     oom = RecoverOom(profiles)
     tasks = [Task(TaskId(i), TaskKind.TEXT_REC, PageId("p"), JobId("j"), 10, 10) for i in range(3)]
     oom.input_failed(TaskId(1), room=500, most_room=900)  # task 1: floor 500
-    assert [t.task_id for t in FixedBatch(profiles).select(p.model, tasks, 300, oom)] == [0, 2]
-    assert [t.task_id for t in FixedBatch(profiles).select(p.model, tasks, 600, oom)] == [0, 1, 2]
+    for room in (300, 600):
+        assert [t.task_id for t in FixedBatch(profiles).select(p.model, tasks, room, oom)] == [0, 2]
+    assert [t.task_id for t in FixedBatch(profiles).select(p.model, tasks[1:], 600, oom)] == [1]
 
 
 @pytest.mark.parametrize("make", [BasicOom, lambda: RecoverOom(PROFILES)])
@@ -211,3 +214,12 @@ def test_a_batch_failing_with_less_than_the_most_room_sets_no_ceiling() -> None:
     assert oom.cap(REC) == 4  # back to the size that failed with too little room
     oom.batch_failed(REC, batch, room=1000, most_room=1000)  # with all the room: a ceiling
     assert oom.ceilings[REC] == 3
+
+
+def test_memory_aware_mates_come_from_four_batches_worth_of_the_queue() -> None:
+    # the head's like is the 9th task: within 4 batches of 4, not within one
+    queue = [task(0, 100, 100), *(task(i, 10, 10) for i in range(1, 8)), task(8, 100, 100)]
+    batching = MemoryAwareBatch(PROFILES)
+    window = queue[: batching.window(REC, None)]
+    chosen = batching.select(REC, window, room=10**9, oom=BasicOom())
+    assert 8 in [t.task_id for t in chosen]

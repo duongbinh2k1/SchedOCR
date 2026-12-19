@@ -342,6 +342,7 @@ def test_the_access_log_leaves_out_probes_and_metrics(caplog: pytest.LogCaptureF
     text = metrics.scrape()[0].decode()
     assert 'schedocr_http_requests_total{method="GET",route="/metrics",status="200"} 1.0' in text
     assert 'schedocr_http_requests_total{method="other",route="/jobs",status="405"} 1.0' in text
+    assert "_created" not in text  # no series beside each counter that nothing reads
 
 
 def test_device_memory_and_utilisation_come_from_nvml_when_scraped() -> None:

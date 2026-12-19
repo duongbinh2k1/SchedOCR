@@ -132,10 +132,16 @@ head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=Tr
 json.dump({"argv": ["cli.py", *argv], "commit": head}, open(out + "/config.json", "w"))
 plan = open(os.environ["PLAN"]).read().splitlines()
 open(os.environ["PLAN"], "w").write("\\n".join(plan[1:]))
+if plan[0] == "Ctrl-C":
+    sys.exit(130)  # as typer exits on KeyboardInterrupt: the bench handled the signal
 problems = [] if plan[0] == "ok" else [plan[0]]
 json.dump({"ok": not problems, "problems": problems}, open(out + "/verdict.json", "w"))
 print("one line of the run's log")
 PY
+status=$?
+[ "$status" -eq 0 ] || exit "$status"
+grep -q '"CRASHED' "$out/verdict.json" && exit 1  # as the bench does without an event log
+exit 0
 """
 
 
@@ -182,10 +188,11 @@ def test_a_run_that_breaks_off_is_tried_again_and_kept_aside(tmp_path: Path) -> 
     assert (crashed / "run.log").exists()
 
 
-def test_a_run_that_keeps_breaking_off_is_tried_run_tries_times(tmp_path: Path) -> None:
+def test_a_run_that_keeps_breaking_off_stops_the_script_after_run_tries(tmp_path: Path) -> None:
     bench = Bench(tmp_path)
-    done = bench.run(*["CRASHED: the server died"] * 4)
-    assert done.returncode == 0 and bench.tries == 3 and len(bench.kept(".crashed")) == 2
+    done = bench.run(*["CRASHED: the server died"] * 4, then="echo went on")
+    assert done.returncode == 1 and bench.tries == 3 and len(bench.kept(".crashed")) == 2
+    assert "broke off on every one of 3 tries" in done.stderr and "went on" not in done.stdout
     # the next start of the script tries it again
     bench.run("ok")
     assert bench.tries == 4 and bench.verdict()["ok"] and len(bench.kept(".crashed")) == 3
@@ -197,6 +204,20 @@ def test_a_gpu_that_stays_busy_stops_the_script(tmp_path: Path) -> None:
     done = bench.run(busy, busy, "ok", then="echo went on")
     assert done.returncode == 1 and bench.tries == 2
     assert "the GPU stays busy" in done.stderr and "went on" not in done.stdout
+
+
+def test_ctrl_c_stops_the_script_not_just_its_run(tmp_path: Path) -> None:
+    bench = Bench(tmp_path)
+    done = bench.run("Ctrl-C", "ok", then='run e9 d 1 "$FAKE" replay t.jsonl; echo went on',
+                     env={"FAKE": str(bench.fake)})  # fmt: skip
+    assert done.returncode == 130 and bench.tries == 1
+    assert "interrupted" in done.stderr and "went on" not in done.stdout
+
+
+def test_a_run_that_breaks_off_is_reported_as_such_not_as_failed(tmp_path: Path) -> None:
+    bench = Bench(tmp_path)
+    done = bench.run("CRASHED: the server died", "ok")
+    assert "FAILED" not in done.stdout and "CRASHED: the server died" in done.stdout
 
 
 def test_a_run_done_already_is_not_run_again(tmp_path: Path) -> None:
@@ -257,6 +278,6 @@ def test_a_dataset_image_cannot_be_written_outside_its_folder(tmp_path: Path) ->
     fetch = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fetch)
     assert fetch.image_path(tmp_path, "a/b.jpg") == (tmp_path / "images" / "a" / "b.jpg").resolve()
-    for name in ("../x.jpg", "/etc/x.jpg", "a/../../x.jpg"):
+    for name in ("../x.jpg", "/etc/x.jpg", "a/../../x.jpg", "", ".", "a/.."):
         with pytest.raises(ValueError, match="outside"):
             fetch.image_path(tmp_path, name)

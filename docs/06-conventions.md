@@ -21,7 +21,7 @@ English everywhere: docs, code, comments, commit messages, event names.
 ## 6.4. Logging and events
 
 - Standard `logging` for humans, configured once in each entry point; the JSONL event log is the source of truth for metrics.
-- Event fields use the units above; never log derived metrics that can be recomputed from events.
+- Event fields use the units above; never log derived metrics that can be recomputed from events, except a job's and a page's latency and on-time flag on `job_done` / `page_done`, kept for the live metrics and for reading a log by eye.
 
 ## 6.5. Tests
 

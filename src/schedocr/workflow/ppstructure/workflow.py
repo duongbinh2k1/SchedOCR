@@ -13,7 +13,6 @@ pages are assembled.
 
 from __future__ import annotations
 
-import math
 from dataclasses import replace
 
 from schedocr.core.contracts import (
@@ -27,13 +26,12 @@ from schedocr.core.contracts import (
 from schedocr.core.jobs import Job, Page, Task
 from schedocr.core.kinds import TaskKind
 from schedocr.workflow.base import Assembler, NewTaskId, workflows
+from schedocr.workflow.ppstructure.geometry import degenerate, line_input_size
 
 TABLE_LABELS = frozenset({"table"})
 FORMULA_LABELS = frozenset({"formula"})
 # Task attribute: page boxes painted white in the task's input (the page's formula regions).
 MASK_ATTR = "mask"
-# PaddleOCR rotates a line crop this much taller than wide by 90° (vertical text).
-VERTICAL_RATIO = 1.5
 
 
 @workflows.register("ppstructure-v3")
@@ -131,27 +129,6 @@ def clip(box: Box, page: Box) -> Box | None:
     x0, y0 = max(box[0], page[0]), max(box[1], page[1])
     x1, y1 = min(box[2], page[2]), min(box[3], page[3])
     return (x0, y0, x1, y1) if x1 > x0 and y1 > y0 else None
-
-
-def quad_size(quad: Polygon) -> tuple[int, int]:
-    """Width and height of the perspective crop of ``quad`` (``inputs.crop_quad``): its longer
-    opposite edges."""
-    (ax, ay), (bx, by), (cx, cy), (dx, dy) = quad
-    width = int(max(math.hypot(ax - bx, ay - by), math.hypot(cx - dx, cy - dy)))
-    height = int(max(math.hypot(ax - dx, ay - dy), math.hypot(bx - cx, by - cy)))
-    return width, height
-
-
-def degenerate(quad: Polygon) -> bool:
-    """The perspective crop of ``quad`` would be under a pixel wide or high."""
-    return min(quad_size(quad)) < 1
-
-
-def line_input_size(quad: Polygon) -> tuple[int, int]:
-    """Width and height of the text recognizer's input for the line: its perspective crop,
-    turned by 90° when vertical (``VERTICAL_RATIO``)."""
-    width, height = quad_size(quad)
-    return (height, width) if height >= VERTICAL_RATIO * width else (width, height)
 
 
 def _crop(

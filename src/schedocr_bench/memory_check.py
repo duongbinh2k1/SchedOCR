@@ -4,7 +4,8 @@ Before the run, the GPU must be free (memory used by processes <= BUSY_BYTES, th
 driver's reservation apart, as ``env-check`` reads it, two readings in a row): memory still
 held by an earlier run, or by another process, would count in the baseline and loosen the
 check. A run waits up to FREE_WAIT_S for it, else breaks off (GpuBusyError: CRASHED, run
-again) before its server starts; ``free_at_start`` in the check records it all the same.
+again) before its server starts; the check records what processes used then and how long
+it waited.
 
 A thread then samples device memory through the whole run, so the peak is the run's peak
 and not one reading after each batch. After the run:
@@ -73,12 +74,8 @@ class MemoryCheck:
         return self.device_peak_bytes <= self.device_total_bytes - HEADROOM_BYTES
 
     @property
-    def free_at_start(self) -> bool:
-        return self.busy_at_start_bytes <= BUSY_BYTES
-
-    @property
     def ok(self) -> bool:
-        return self.sampled and self.within_budget and self.headroom_kept and self.free_at_start
+        return self.sampled and self.within_budget and self.headroom_kept
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -86,7 +83,6 @@ class MemoryCheck:
             "sampled": self.sampled,
             "within_budget": self.within_budget,
             "headroom_kept": self.headroom_kept,
-            "free_at_start": self.free_at_start,
             "ok": self.ok,
         }
 
@@ -204,8 +200,19 @@ def nvml_watch(out: Path, device_index: int = 0) -> DeviceWatch:
     )
 
 
+SMI_TIMEOUT_S = 30.0  # nvidia-smi is known to hang at times on WSL2
+
+
 def _smi(path: Path) -> None:
+    """``nvidia-smi``'s output, for the record: nothing depends on it, so a hang or a failure
+    is written down instead of holding up or breaking the run."""
     if shutil.which("nvidia-smi") is None:
         return
-    done = subprocess.run(["nvidia-smi"], capture_output=True, text=True, check=False)
+    try:
+        done = subprocess.run(
+            ["nvidia-smi"], capture_output=True, text=True, check=False, timeout=SMI_TIMEOUT_S
+        )
+    except (subprocess.TimeoutExpired, OSError) as e:
+        path.write_text(f"nvidia-smi did not answer: {e!r}\n", encoding="utf-8")
+        return
     path.write_text(done.stdout + done.stderr, encoding="utf-8")

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from schedocr.core.units import GIB, MIB
+from schedocr.core.units import GIB
 from schedocr_bench.client import (
     MAX_ARRIVAL_LAG_MS,
     MAX_ARRIVAL_LAG_P95_MS,
@@ -46,6 +46,15 @@ def test_a_run_that_did_not_end_or_was_cut_short_is_not_reported(tmp_path: Path)
     assert problems(run) == ["the event log is cut short"]  # the cut line is left out
     (run / "client.json").unlink()
     assert "no client report" in problems(run)
+
+
+def test_a_run_from_before_the_p95_gate_is_still_read(tmp_path: Path) -> None:
+    # its client.json has the p99 the old gate used: report and MLflow read every run
+    run = ended_run(tmp_path)
+    old = {"ok": False, "accepted": 20, "jobs": 20, "arrival_lag_p99_ms": 67.0}
+    (run / "client.json").write_text(json.dumps(old))
+    [found] = problems(run)
+    assert "arrival lag p99 67 ms" in found
 
 
 def test_the_load_offered_is_judged_by_when_the_server_stamped_each_job() -> None:
@@ -143,16 +152,6 @@ def test_a_memory_check_without_its_samples_fails() -> None:
     stopped = MemoryCheck(1, 4 * GIB, 0, GIB, 16 * GIB, {}, 5000, 100.0, "NVMLError()")
     assert not stopped.ok
     assert MemoryCheck(1, 4 * GIB, 0, GIB, 16 * GIB, {}, 5000, 100.0).ok
-
-
-def test_a_run_started_on_a_busy_gpu_fails_the_memory_check() -> None:
-    # 3 GiB held by something else when the run started: within budget only thanks to it
-    busy = MemoryCheck(1, 4 * GIB, 3 * GIB, 7 * GIB, 16 * GIB, {}, 5000, 100.0, None, 3 * GIB)
-    assert busy.within_budget and not busy.free_at_start and not busy.ok
-    # an idle desktop: NVML's total use (1.1 GiB, the driver's reservation included) is
-    # above 1 GiB, what processes use (0.9 GiB) is not
-    idle = MemoryCheck(1, 4 * GIB, 1126 * MIB, 5 * GIB, 16 * GIB, {}, 5000, 100.0, None, 900 * MIB)
-    assert idle.ok
 
 
 def test_a_taken_port_breaks_the_run_off_before_any_server_starts(
