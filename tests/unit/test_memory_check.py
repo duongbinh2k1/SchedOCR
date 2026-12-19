@@ -56,13 +56,17 @@ def test_a_gpu_run_without_a_check_is_not_reported(tmp_path: Path) -> None:
     assert "no memory check" not in problems(tmp_path)
 
 
-def test_the_gpu_counts_as_free_by_what_processes_use(tmp_path: Path) -> None:
+def test_a_run_breaks_off_on_a_gpu_that_stays_busy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from schedocr_bench import memory_check
+
+    monkeypatch.setattr(memory_check, "FREE_POLL_S", 0.001)
+    # NVML's total (1.1 GiB, with the driver's reservation) does not count; processes do
     w = DeviceWatch(tmp_path, lambda: 1126 * MIB, 16 * GIB, read_busy=lambda: 2 * GIB,
-                    every_s=0.001, free_wait_s=0.0)  # fmt: skip
-    run_through(w, 3)
-    check = w.check(1, 4 * GIB, {})
-    assert check.busy_at_start_bytes == 2 * GIB and not check.free_at_start
-    assert FAILED in problems(tmp_path)
+                    every_s=0.001, free_wait_s=0.05)  # fmt: skip
+    with pytest.raises(memory_check.GpuBusyError, match="2048 MiB"), w:
+        pass
 
 
 def test_a_run_waits_for_the_previous_one_to_free_the_gpu(
@@ -71,8 +75,11 @@ def test_a_run_waits_for_the_previous_one_to_free_the_gpu(
     from schedocr_bench import memory_check
 
     monkeypatch.setattr(memory_check, "FREE_POLL_S", 0.001)
-    busy = iter([3 * GIB, 2 * GIB, 900 * MIB])  # the last run's workers going away
+    # the last run's workers going away; one low reading alone is not trusted
+    busy = iter([3 * GIB, 900 * MIB, 2 * GIB, 900 * MIB, 800 * MIB])
     w = DeviceWatch(tmp_path, lambda: GIB, 16 * GIB, read_busy=lambda: next(busy),
                     every_s=0.001)  # fmt: skip
     run_through(w, 3)
-    assert w.check(1, 4 * GIB, {}).free_at_start and FAILED not in problems(tmp_path)
+    check = w.check(1, 4 * GIB, {})
+    assert check.busy_at_start_bytes == 800 * MIB and check.ok
+    assert FAILED not in problems(tmp_path)

@@ -205,8 +205,9 @@ def _serve(cfg: ServeConfig) -> None:
 
 def _abort(sig: int, frame: FrameType | None) -> None:
     """Exit now, without closing anything: the children exit with this process
-    (lifecycle.exit_with_parent); output files may end mid-record."""
-    log.warning("aborted (signal %d) while finishing the jobs in flight", sig)
+    (lifecycle.exit_with_parent); output files may end mid-record. A signal handler: no
+    logging (the main thread may be inside a write to stderr), one raw write."""
+    os.write(2, f"aborted (signal {sig}) while finishing the jobs in flight\n".encode())
     os._exit(128 + sig)
 
 
@@ -225,20 +226,30 @@ def _server_class() -> Any:
         """On the first SIGINT or SIGTERM the node stops taking jobs and finishes those it
         has, while the HTTP side keeps answering (status, results); the server exits once
         the node is done. A second signal stops the HTTP side at once; after that, a signal
-        aborts (the workers exit with the server)."""
+        aborts (the workers exit with the server).
+
+        The signal handler only notes the signal: the main thread may be anywhere, inside a
+        write to stderr or holding the job queue's lock, so the work (a log line, closing
+        the queue) is done on the server's next tick (every 0.1 s), in its event loop."""
 
         def __init__(self, config: uvicorn.Config, stop_taking_jobs: Callable[[], None]):
             super().__init__(config)
             self._stop_taking_jobs = stop_taking_jobs
             self._signalled = False
+            self._draining = False
 
         def handle_exit(self, sig: int, frame: FrameType | None) -> None:
             if self._signalled:
                 self.should_exit = True
                 return
             self._signalled = True
-            log.info("stopping: finishing the jobs in flight")
-            self._stop_taking_jobs()
+
+        async def on_tick(self, counter: int) -> bool:
+            if self._signalled and not self._draining:
+                self._draining = True
+                log.info("stopping: finishing the jobs in flight")
+                self._stop_taking_jobs()
+            return bool(await super().on_tick(counter))
 
         @contextmanager
         def capture_signals(self) -> Iterator[None]:

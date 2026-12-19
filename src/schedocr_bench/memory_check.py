@@ -27,6 +27,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any
 
+from schedocr.core.units import MIB
 from schedocr.runtime.checks import BUDGET_TOLERANCE_BYTES, BUSY_BYTES, HEADROOM_BYTES
 
 SAMPLE_EVERY_S = 0.02
@@ -52,6 +53,7 @@ class MemoryCheck:
     watched_s: float  # how long the device was watched
     sampler_error: str | None = None  # the sampler stopped on this error
     busy_at_start_bytes: int = 0  # used by processes when the run started (no reservation)
+    waited_free_s: float = 0.0  # waited this long for the GPU to be free before the run
 
     @property
     def sampled(self) -> bool:
@@ -86,6 +88,10 @@ class MemoryCheck:
         }
 
 
+class GpuBusyError(RuntimeError):
+    pass
+
+
 class DeviceWatch:
     """Samples device memory in a thread while the ``with`` block runs; also keeps
     ``nvidia-smi`` before and after in ``out``."""
@@ -106,6 +112,7 @@ class DeviceWatch:
         self._read_busy = read_busy
         self._free_wait_s = free_wait_s
         self.busy_at_start_bytes = 0
+        self.waited_free_s = 0.0  # how long the GPU took to be free
         self.total_bytes = total_bytes
         self._every_s = every_s
         self._stop = threading.Event()
@@ -117,19 +124,29 @@ class DeviceWatch:
         self._started = self._watched_s = 0.0
 
     def __enter__(self) -> DeviceWatch:
+        self._wait_free()
         _smi(self._out / "nvidia-smi.before.txt")
-        waited_from = time.monotonic()
-        self.busy_at_start_bytes = self._read_busy()
-        while (
-            self.busy_at_start_bytes > BUSY_BYTES
-            and time.monotonic() - waited_from < self._free_wait_s
-        ):
-            time.sleep(FREE_POLL_S)
-            self.busy_at_start_bytes = self._read_busy()
         self.baseline_bytes = self.peak_bytes = self._read()
         self._started = time.monotonic()
         self._thread.start()
         return self
+
+    def _wait_free(self) -> None:
+        """Wait until two readings in a row, FREE_POLL_S apart, find the GPU free (a process
+        of the previous run still exiting, or NVML lagging, would count in the baseline);
+        GpuBusyError after FREE_WAIT_S: the run breaks off before its server starts."""
+        since = time.monotonic()
+        readings = [self._read_busy()]
+        while not (len(readings) >= 2 and max(readings[-2:]) <= BUSY_BYTES):
+            if time.monotonic() - since >= self._free_wait_s:
+                raise GpuBusyError(
+                    f"the GPU is busy: processes use {readings[-1] // MIB} MiB after "
+                    f"{self._free_wait_s:.0f} s (at most {BUSY_BYTES // MIB} MiB to start a run)"
+                )
+            time.sleep(FREE_POLL_S)
+            readings.append(self._read_busy())
+        self.busy_at_start_bytes = readings[-1]
+        self.waited_free_s = time.monotonic() - since
 
     def __exit__(
         self,
@@ -164,6 +181,7 @@ class DeviceWatch:
             self._watched_s,
             self.error,
             self.busy_at_start_bytes,
+            self.waited_free_s,
         )
         (self._out / MEMORY_FILE).write_text(
             json.dumps(result.as_dict(), indent=2), encoding="utf-8"

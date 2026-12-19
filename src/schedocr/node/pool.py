@@ -297,4 +297,6 @@ def _stop(proc: BaseProcess) -> None:
         proc.kill()
         proc.join(timeout=5)
     if proc.is_alive():  # in an uninterruptible call: it goes when the call returns
-        log.error("%s did not exit after SIGKILL; going on without it", proc.name)
+        # it may keep device memory (the next run then finds the GPU busy) and hold up
+        # this process's exit
+        log.error("%s did not exit after SIGKILL; it may still hold device memory", proc.name)
