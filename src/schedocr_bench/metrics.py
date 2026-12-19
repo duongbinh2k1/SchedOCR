@@ -15,10 +15,9 @@ from pathlib import Path
 from typing import Any
 
 from schedocr.core.events import Ev
+from schedocr.core.jobs import SHORT_JOB_PAGES
 from schedocr.core.units import NS_PER_S
 from schedocr.eventlog import read_events
-
-SHORT_JOB_PAGES = 2  # a job of at most this many pages is "short"
 
 
 @dataclass(frozen=True, slots=True)

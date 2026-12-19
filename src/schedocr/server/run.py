@@ -151,7 +151,10 @@ def _info(cfg: ServeConfig, node: RunningNode) -> dict[str, Any]:
         "models": {str(k): str(m) for k, m in node.catalog.use.items()},
         "gpu": node.profiles.gpu,
         "workers": cfg.node.workers,
-        "budget_bytes": cfg.node.budget_bytes,
+        "budget_bytes": node.budget.budget_bytes,
+        "outside_allocator_bytes": node.budget.outside_allocator_bytes,
+        "allocator_limit_bytes": node.budget.allocator_limit_bytes,
+        "profile": str(cfg.node.profile),
         "policies": dict(cfg.node.switches),
         "slo": {"base_s": cfg.slo.base_ns / 1e9, "per_page_s": cfg.slo.per_page_ns / 1e9},
     }

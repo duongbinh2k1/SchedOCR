@@ -12,7 +12,7 @@ class Registry(Generic[T]):
     """Factories registered under unique names.
 
     Discovery is explicit registration; loading plugins from installed packages, if ever
-    needed, belongs in :meth:`get` alone.
+    needed, belongs in ``plugins.load_builtin()`` alone.
     """
 
     __slots__ = ("_factories", "_what")

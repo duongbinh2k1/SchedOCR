@@ -71,10 +71,18 @@ def make_planner(
 class RunningNode:
     """A started, warmed-up node. ``serve`` runs it once, until its job source is finished."""
 
-    def __init__(self, config: NodeConfig, catalog: Catalog, profiles: ProfileSet, node: Node):
+    def __init__(
+        self,
+        config: NodeConfig,
+        catalog: Catalog,
+        profiles: ProfileSet,
+        budget: BudgetSplit,
+        node: Node,
+    ):
         self.config = config
         self.catalog = catalog
         self.profiles = profiles
+        self.budget = budget  # each worker's, as applied
         self._node: Node | None = node
 
     def serve(
@@ -122,4 +130,4 @@ def start_node(cfg: NodeConfig, read: Callable[[Page], Image]) -> Iterator[Runni
         images = PageImages(read)
         stack.callback(images.close)
         assembly.warm_up()
-        yield RunningNode(cfg, catalog, profiles, Node(planner, pool, images, assembly))
+        yield RunningNode(cfg, catalog, profiles, budget, Node(planner, pool, images, assembly))

@@ -56,3 +56,26 @@ def test_page_images_are_read_once_and_checked_against_the_page() -> None:
     images.get(good)
     assert reads == ["p", "q", "p"]
     images.close()
+
+
+def test_pages_are_read_ahead_only_up_to_the_limit() -> None:
+    import threading
+
+    reads: list[str] = []
+    lock = threading.Lock()
+
+    def read(page: Page) -> np.ndarray:
+        with lock:
+            reads.append(page.page_id)
+        return np.zeros((10, 20, 3), dtype=np.uint8)
+
+    images = PageImages(read, threads=1, read_ahead=2)
+    pages = [Page(PageId(f"p{i}"), JobId("j"), i, 20, 10) for i in range(5)]
+    for page in pages:
+        images.prefetch(page)
+    images.get(pages[4])  # needed now: decoded at once, the read-ahead stays at 2
+    assert sorted(reads) == ["p0", "p1", "p4"]
+    for page in pages[:4]:
+        images.get(page)
+    images.close()
+    assert sorted(reads) == ["p0", "p1", "p2", "p3", "p4"]  # each read once

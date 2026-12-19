@@ -15,6 +15,9 @@ from schedocr.core.units import MIB, gib_to_bytes
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
+DEFAULT_CATALOG = Path("configs/models.yaml")
+DEFAULT_PROFILE = Path("configs/profiles/rtx5060ti_20261216.yaml")
+
 
 @app.callback()
 def main() -> None:
@@ -47,13 +50,19 @@ def env_check(device: int = 0) -> None:
 @app.command("check-budget")
 def check_budget(
     budget_gib: Annotated[float, typer.Option(help="Worker budget to verify.")] = 4.0,
-    context_mib: Annotated[int, typer.Option(help="Device memory outside the allocator.")] = 230,
+    profile: Annotated[
+        Path, typer.Option(help="The profile whose fixed cost the workers' limit leaves out.")
+    ] = DEFAULT_PROFILE,
     device: int = 0,
 ) -> None:
-    """Fill a worker's allocator until it refuses; fail unless it stopped within the budget."""
+    """Fill a worker's allocator, limited as `serve` limits it, until it refuses; fail
+    unless it stopped within the budget."""
+    from schedocr.config.loader import load_profiles
+    from schedocr.runtime.budget import outside_allocator
     from schedocr.runtime.checks import check_budget as run_check
 
-    result = run_check(gib_to_bytes(budget_gib), context_mib * MIB, device)
+    outside = outside_allocator(load_profiles(profile).context_bytes)
+    result = run_check(gib_to_bytes(budget_gib), outside, device)
     refused = (
         "never" if result.refused_at_bytes is None else f"{result.refused_at_bytes // MIB} MiB"
     )
@@ -83,6 +92,8 @@ def profile(
     kind: Annotated[list[str] | None, typer.Option(help="Only these kinds.")] = None,
     seed: int = 0,
     device: int = 0,
+    model_dir: Path = Path("models"),
+    runtime: Annotated[str, typer.Option(hidden=True)] = "paddle",
     context_only: Annotated[
         bool, typer.Option(help="Only re-measure the worker's fixed cost of an existing profile.")
     ] = False,
@@ -109,6 +120,8 @@ def profile(
         min_per_kind=min_per_kind,
         seed=seed,
         device_index=device,
+        model_dir=model_dir,
+        runtime=runtime,
         kinds=tuple(TaskKind(k) for k in kind or ()),
     )
     pool = mp.get_context("spawn").Pool(1)  # the runtime must be configured before Paddle loads
@@ -133,9 +146,6 @@ def profile(
         )
     typer.echo(f"wrote {out}")
 
-
-DEFAULT_CATALOG = Path("configs/models.yaml")
-DEFAULT_PROFILE = Path("configs/profiles/rtx5060ti_20261216.yaml")
 
 # Options shared by parse and serve: what node to start.
 Budget = Annotated[float, typer.Option(help="VRAM budget per worker, GiB.")]

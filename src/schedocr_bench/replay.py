@@ -29,7 +29,6 @@ from schedocr.core.events import Ev
 from schedocr.core.units import GIB
 from schedocr.eventlog import read_events
 from schedocr.node.build import NodeConfig
-from schedocr.runtime.budget import outside_allocator
 from schedocr_bench import client
 from schedocr_bench.memory_check import DeviceWatch, nvml_watch
 from schedocr_bench.metrics import compute
@@ -87,7 +86,8 @@ def _serve_and_play(stack: ExitStack, trace: Trace, cfg: RunConfig) -> list[str]
     base_url = f"http://127.0.0.1:{port}"
     _wait_ready(server, base_url, cfg.out / SERVER_LOG)
     info = httpx.get(f"{base_url}/info", timeout=10).json()
-    _record(cfg.out, {"server": info})  # what the server says it runs
+    # what the server says it runs, budget split included
+    _record(cfg.out, {"server": info})
     try:
         played = asyncio.run(
             client.play(trace, cfg.pages_root, base_url, lambda: server.poll() is None)
@@ -124,7 +124,6 @@ def _start_run(trace: Trace, cfg: RunConfig) -> None:
         **provenance(),
         "gpu": profiles.gpu,
         "context_bytes": profiles.context_bytes,
-        "outside_allocator_bytes": outside_allocator(profiles.context_bytes),
     }
     (cfg.out / "config.json").write_text(json.dumps(resolved, indent=2), encoding="utf-8")
     # the profile as it was, so a run stays readable if the profile is re-measured

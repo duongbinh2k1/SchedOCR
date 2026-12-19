@@ -37,10 +37,6 @@ class EventLog:
             raise RuntimeError("event log is not open")
         self._file.write(json.dumps(event.record(self.run_id), default=_encode) + "\n")
 
-    def flush(self) -> None:
-        if self._file is not None:
-            self._file.flush()
-
     def close(self) -> None:
         if self._file is not None:
             self._file.close()

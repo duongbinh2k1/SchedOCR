@@ -21,11 +21,10 @@ from prometheus_client.core import GaugeMetricFamily
 from prometheus_client.registry import Collector
 
 from schedocr.core.events import Ev, Event
+from schedocr.core.jobs import SHORT_JOB_PAGES
 from schedocr.core.units import NS_PER_S
 from schedocr.workflow.base import PageDocument, PageOutputs
 
-# As the bench reports them (04-experiments §4.5): a job of at most this many pages is short.
-SHORT_JOB_PAGES = 2
 LATENCY_BUCKETS_S = (1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600)
 BATCH_BUCKETS_S = (0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60)
 

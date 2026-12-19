@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import itertools
 import json
+import os
+from dataclasses import fields
 from pathlib import Path
 
 import cv2
@@ -19,7 +22,8 @@ from schedocr.core.units import GIB
 from schedocr.eventlog import read_events
 from schedocr.node.build import NodeConfig
 from schedocr.planner.policies import BASELINES
-from schedocr_bench.replay import RunConfig, replay
+from schedocr.runtime.budget import outside_allocator
+from schedocr_bench.replay import RunConfig, replay, serve_command
 from schedocr_bench.trace import Trace, TraceJob, TracePage
 
 A = TracePage("a.png", 300, 200)
@@ -29,7 +33,8 @@ def test_a_trace_is_replayed_into_a_result_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # the server is a fresh process: it finds the fake plugins on the path
-    monkeypatch.setenv("PYTHONPATH", str(Path(fakes.__file__).parent))
+    path = [str(Path(fakes.__file__).parent), *filter(None, [os.environ.get("PYTHONPATH")])]
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(path))
     images = tmp_path / "images"
     images.mkdir()
     for name in ("a", "b"):
@@ -67,6 +72,9 @@ def test_a_trace_is_replayed_into_a_result_directory(
     assert sorted(d["page"] for d in docs) == ["j0-p0", "j1-p0", "j1-p1"]
     config = json.loads((out / "config.json").read_text())
     assert config["workers"] == 2 and config["trace"] == {"kind": "test"}
+    # the budget split as the server applied it
+    assert config["server"]["outside_allocator_bytes"] == outside_allocator(50)
+    assert config["server"]["allocator_limit_bytes"] == GIB - outside_allocator(50)
 
     sent = [json.loads(line) for line in (out / "client.jsonl").read_text().splitlines()]
     assert [s["status"] for s in sent] == [202, 202]
@@ -75,3 +83,34 @@ def test_a_trace_is_replayed_into_a_result_directory(
     assert len(arrived) == 2 and arrived[1] - arrived[0] > 5_000_000
     with pytest.raises(FileExistsError, match="already holds a run"):
         replay(trace, cfg)
+
+
+def test_every_node_setting_reaches_the_server(tmp_path: Path) -> None:
+    """The bench records its NodeConfig; each field must also be passed to ``serve``."""
+    node = NodeConfig(
+        catalog=Path("c.yaml"),
+        profile=Path("p.yaml"),
+        budget_bytes=3 * GIB,
+        workers=3,
+        switches={"order": "fifo"},
+        assembly_processes=5,
+        device_index=7,
+        model_dir=Path("mdir"),
+        runtime="rt",
+        plugins=("plug",),
+    )
+    cmd = serve_command(RunConfig(node, out=tmp_path, pages_root=tmp_path), 1)
+    args = dict(itertools.pairwise(cmd))
+    passed = {
+        "catalog": args["--catalog"] == "c.yaml",
+        "profile": args["--profile"] == "p.yaml",
+        "budget_bytes": args["--budget-gib"] == "3.0",
+        "workers": args["--workers"] == "3",
+        "switches": args["--set"] == "order=fifo",
+        "assembly_processes": args["--assembly-processes"] == "5",
+        "device_index": args["--device"] == "7",
+        "model_dir": args["--model-dir"] == "mdir",
+        "runtime": args["--runtime"] == "rt",
+        "plugins": args["--plugin"] == "plug",
+    }
+    assert passed == {f.name: True for f in fields(NodeConfig)}
