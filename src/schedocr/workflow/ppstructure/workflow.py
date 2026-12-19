@@ -32,6 +32,8 @@ TABLE_LABELS = frozenset({"table"})
 FORMULA_LABELS = frozenset({"formula"})
 # Task attribute: page boxes painted white in the task's input (the page's formula regions).
 MASK_ATTR = "mask"
+# PaddleOCR rotates a line crop this much taller than wide by 90° (vertical text).
+VERTICAL_RATIO = 1.5
 
 
 @workflows.register("ppstructure-v3")
@@ -81,10 +83,14 @@ class PPStructureV3:
             out = []
             for line in output.lines:
                 box = clip(bounding_box(line.polygon), page_box)
-                if box is None or (len(line.polygon) == 4 and degenerate(line.polygon)):
+                quad = len(line.polygon) == 4
+                if box is None or (quad and degenerate(line.polygon)):
                     continue
                 attrs = {"polygon": line.polygon, **mask}
-                out.append(_crop(task, TaskKind.TEXT_REC, box, new_id, attrs))
+                # a 4-point line is cut by its perspective crop: the input's size is that
+                # crop's (rotated if vertical), not its bounding box's
+                size = line_input_size(line.polygon) if quad else None
+                out.append(_crop(task, TaskKind.TEXT_REC, box, new_id, attrs, size))
             return out
         return []
 
@@ -127,25 +133,44 @@ def clip(box: Box, page: Box) -> Box | None:
     return (x0, y0, x1, y1) if x1 > x0 and y1 > y0 else None
 
 
-def degenerate(quad: Polygon) -> bool:
-    """The perspective crop of ``quad`` would be under a pixel wide or high (as computed in
-    ``inputs.crop_quad``)."""
+def quad_size(quad: Polygon) -> tuple[int, int]:
+    """Width and height of the perspective crop of ``quad`` (``inputs.crop_quad``): its longer
+    opposite edges."""
     (ax, ay), (bx, by), (cx, cy), (dx, dy) = quad
     width = int(max(math.hypot(ax - bx, ay - by), math.hypot(cx - dx, cy - dy)))
     height = int(max(math.hypot(ax - dx, ay - dy), math.hypot(bx - cx, by - cy)))
-    return width < 1 or height < 1
+    return width, height
+
+
+def degenerate(quad: Polygon) -> bool:
+    """The perspective crop of ``quad`` would be under a pixel wide or high."""
+    return min(quad_size(quad)) < 1
+
+
+def line_input_size(quad: Polygon) -> tuple[int, int]:
+    """Width and height of the text recognizer's input for the line: its perspective crop,
+    turned by 90° when vertical (``VERTICAL_RATIO``)."""
+    width, height = quad_size(quad)
+    return (height, width) if height >= VERTICAL_RATIO * width else (width, height)
 
 
 def _crop(
-    parent: Task, kind: TaskKind, box: Box, new_id: NewTaskId, attrs: dict[str, object]
+    parent: Task,
+    kind: TaskKind,
+    box: Box,
+    new_id: NewTaskId,
+    attrs: dict[str, object],
+    size: tuple[int, int] | None = None,
 ) -> Task:
+    """A task on ``box`` of the parent's page; ``size``: its input's, if not the box's."""
     x0, y0, x1, y1 = box
+    width, height = size or (x1 - x0, y1 - y0)
     return replace(
         parent,
         task_id=new_id(),
         kind=kind,
-        width=max(1, x1 - x0),
-        height=max(1, y1 - y0),
+        width=max(1, width),
+        height=max(1, height),
         box=box,
         parent=parent.task_id,
         attrs=attrs,

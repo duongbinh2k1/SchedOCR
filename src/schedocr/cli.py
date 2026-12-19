@@ -99,10 +99,10 @@ def profile(
 ) -> None:
     """Measure every model the catalog uses and write a profile (with --kind: measure those
     kinds again and update them in the existing profile)."""
-    import logging
     import multiprocessing as mp
 
     from schedocr.core.kinds import TaskKind
+    from schedocr.logs import log_to
     from schedocr.profiling.session import (
         SessionConfig,
         check_context_target,
@@ -118,7 +118,7 @@ def profile(
         raise typer.BadParameter(f"{e} (known: {known})", param_hint="--kind") from None
     if context_only:
         check_context_target(out)  # before any GPU work
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    log_to()
     cfg = SessionConfig(
         catalog=catalog,
         pages=pages,
@@ -217,19 +217,19 @@ def parse(
     plugin: Annotated[list[str] | None, typer.Option(hidden=True)] = None,
 ) -> None:
     """Parse documents into Markdown, then exit."""
-    import logging
     from contextlib import ExitStack
 
     from schedocr.core.ids import JobId, PageId
     from schedocr.core.jobs import Job, Page
     from schedocr.eventlog import EventLog
+    from schedocr.logs import log_to
     from schedocr.node.build import start_node
     from schedocr.node.output import DocumentWriter
     from schedocr.node.sinks import LogSink, NodeSink
     from schedocr.node.sources import Arrival, ScheduledJobs
     from schedocr.pages import PageRef, describe, render
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    log_to()
     arrivals = []
     refs: dict[PageId, PageRef] = {}
     for n, path in enumerate(files):

@@ -38,7 +38,9 @@ class Ordering(Protocol):
 
 class Fifo:
     """Jobs in arrival order, page by page within a job, tasks in creation order within a
-    page (so a page's crops come before the next page's layout)."""
+    page (so a page's crops come before the next page's layout); jobs arriving at the same
+    nanosecond interleave page by page. Between kinds, the earliest head, whatever loading
+    its model costs."""
 
     def key(self, task: Task, job: Job, page: Page) -> OrderKey:
         return (job.arrival_ns, page.index, task.task_id)
@@ -48,16 +50,23 @@ class Fifo:
 
 
 class Edf:
-    """Earliest deadline first (§3.4); between kinds, a resident model wins over a model to
-    load when its head's deadline is within that load time of the earliest."""
+    """Two mechanisms (§3.4), so ``order=fifo`` takes away both: earliest deadline first
+    within a kind and between kinds, and a preference for a resident model, which wins over
+    a model to load when its head's deadline is within that load time of the earliest."""
 
     def key(self, task: Task, job: Job, page: Page) -> OrderKey:
         return (job.deadline_ns, job.arrival_ns, page.index, task.task_id)
 
     def choose(self, heads: Heads, switch_ns: Mapping[TaskKind, int]) -> TaskKind:
         best = min(heads, key=lambda k: heads[k])
-        if switch_ns[best] == 0:
-            return best
+        return best if switch_ns[best] == 0 else self._prefer_resident(heads, switch_ns, best)
+
+    @staticmethod
+    def _prefer_resident(
+        heads: Heads, switch_ns: Mapping[TaskKind, int], best: TaskKind
+    ) -> TaskKind:
+        """``best``'s model must load: a kind whose model is resident and whose head is due
+        within that load time of ``best``'s goes first."""
         horizon = heads[best][0] + switch_ns[best]
         resident = [k for k in heads if switch_ns[k] == 0 and heads[k][0] <= horizon]
         return min(resident, key=lambda k: heads[k]) if resident else best
@@ -154,6 +163,7 @@ class RecoverOom:
     caps: dict[ModelKey, int] = field(default_factory=dict)
     ceilings: dict[ModelKey, int] = field(default_factory=dict)  # below the smallest failure
     scales: dict[ModelKey, float] = field(default_factory=dict)
+    # per input, whichever worker it failed on: a node's workers have one budget (Planner)
     floors: dict[TaskId, int] = field(default_factory=dict)
     failed_full: set[TaskId] = field(default_factory=set)
     failures: dict[TaskId, int] = field(default_factory=dict)

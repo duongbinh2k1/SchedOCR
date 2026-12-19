@@ -454,4 +454,6 @@ def test_a_stop_signal_is_only_noted_in_the_handler_and_acted_on_at_the_next_tic
     asyncio.run(server.on_tick(1))
     assert closed == [True]  # once
     server.handle_exit(signal.SIGINT, None)
-    assert server.should_exit  # a second signal stops the HTTP side
+    assert server.should_exit and not server.force_exit  # a second stops the HTTP side
+    server.handle_exit(signal.SIGINT, None)
+    assert server.force_exit  # a third: no waiting for open connections

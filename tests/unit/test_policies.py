@@ -14,8 +14,10 @@ from schedocr.planner.policies import (
     MAX_INPUT_OOMS,
     BasicOom,
     Edf,
+    Fifo,
     FixedBatch,
     Lookahead,
+    Lru,
     MemoryAwareBatch,
     RecoverOom,
     resolve_switches,
@@ -132,6 +134,35 @@ def test_lookahead_evicts_the_model_needed_last() -> None:
     assert Lookahead().victim(w, rec, lambda m: None if m == det else (1,)) == det
 
 
+def test_lookahead_evicts_the_larger_model_of_two_needed_at_once() -> None:
+    w = WorkerState(WorkerId("w0"), 1000, 0, frozenset(TaskKind))
+    layout, det, formula, rec = (ModelKey(k, "m") for k in (L, D, F, R))
+    w.resident = {formula: 300, layout: 100, det: 200}
+    assert Lookahead().victim(w, rec, lambda m: (5,)) == formula
+    assert Lookahead().victim(w, rec, lambda m: None) == formula
+    w.resident = {layout: 300, det: 100, formula: 200}
+    assert Lookahead().victim(w, rec, lambda m: (5,)) == layout
+
+
+def test_lru_evicts_the_least_recently_used_model_but_the_one_to_load() -> None:
+    w = WorkerState(WorkerId("w0"), 1000, 0, frozenset(TaskKind))
+    layout, det, formula = (ModelKey(k, "m") for k in (L, D, F))
+    w.resident = {layout: 100, det: 100, formula: 300}
+    w.last_used_ns = {layout: 50, det: 20, formula: 90}
+    assert Lru().victim(w, formula, lambda m: None) == det
+    assert Lru().victim(w, det, lambda m: None) == layout  # never the model to keep
+    w.last_used_ns.pop(formula)  # loaded, never run yet: the least recent
+    assert Lru().victim(w, det, lambda m: None) == formula
+    w.resident = {det: 100}
+    assert Lru().victim(w, det, lambda m: None) is None
+
+
+def test_fifo_runs_the_earliest_head_whatever_its_model_costs_to_load() -> None:
+    heads = {L: (100,), R: (150,), F: (400,)}
+    assert Fifo().choose(heads, {L: 80, R: 0, F: 0}) is L  # edf would run R (resident)
+    assert Edf().choose(heads, {L: 80, R: 0, F: 0}) is R
+
+
 def test_recover_oom_forgets_finished_tasks() -> None:
     oom = RecoverOom(PROFILES)
     oom.input_failed(TaskId(1), 100, 1000)
@@ -152,10 +183,11 @@ def test_fixed_batches_leave_out_a_mate_with_a_floor_above_the_room() -> None:
 
 @pytest.mark.parametrize("make", [BasicOom, lambda: RecoverOom(PROFILES)])
 def test_a_large_batch_failing_after_a_small_one_does_not_raise_the_cap(make: object) -> None:
-    # two workers: a batch of 2 fails, then a batch of 8 sent before it
+    # two workers: a batch of 2 fails, then a batch of 8 sent before it; with less than the
+    # most room, so that no ceiling holds the cap down
     oom = make()  # type: ignore[operator]
-    oom.batch_failed(REC, [task(i) for i in range(2)], room=1000, most_room=1000)
-    oom.batch_failed(REC, [task(i) for i in range(8)], room=1000, most_room=1000)
+    oom.batch_failed(REC, [task(i) for i in range(2)], room=500, most_room=1000)
+    oom.batch_failed(REC, [task(i) for i in range(8)], room=500, most_room=1000)
     assert oom.cap(REC) == 1
 
 

@@ -18,6 +18,7 @@ from collections.abc import Sequence
 from concurrent.futures import Future, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
+from multiprocessing.process import BaseProcess
 from typing import Protocol
 
 from schedocr.core.contracts import Image
@@ -119,7 +120,7 @@ class ProcessAssembly:
     def _stop(self) -> None:
         """Stop the processes without waiting on one that is stuck in a page: closing after an
         error (a hung assembler stalls the run) must not hang in turn."""
-        processes = list((self._pool._processes or {}).values())  # None once shut down
+        processes = processes_of(self._pool)
         self._pool.shutdown(wait=False, cancel_futures=True)
         give_up = time.monotonic() + STOP_TIMEOUT_S
         for proc in processes:
@@ -127,6 +128,13 @@ class ProcessAssembly:
             if proc.is_alive():
                 proc.terminate()
                 proc.join(timeout=5)
+
+
+def processes_of(pool: ProcessPoolExecutor) -> list[BaseProcess]:
+    """The executor's processes. It does not expose them: this reads CPython's private
+    ``_processes`` (a dict by pid; None once shut down), which tests/unit/test_process_pool.py
+    checks, so a Python that changes it fails there and not in a run's cleanup."""
+    return list((getattr(pool, "_processes", None) or {}).values())
 
 
 def _ping() -> int:

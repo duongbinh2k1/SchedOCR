@@ -76,10 +76,6 @@ class JobBook:
             latency_ns=now_ns - state.job.arrival_ns,
         )
 
-    def has_job(self, job_id: JobId) -> bool:
-        """The job is in flight (not done, not failed)."""
-        return job_id in self._jobs
-
     @property
     def empty(self) -> bool:
         return not self._jobs

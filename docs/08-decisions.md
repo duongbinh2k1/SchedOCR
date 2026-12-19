@@ -144,6 +144,12 @@ Each entry: context, decision, consequences. Newest last.
 - **Decision:** profile again with the current tool (`configs/profiles/rtx5060ti_20261219.yaml`, the default from now on); a batch OOM sets a ceiling only when the batch failed with all the room the worker can give the model; a worker restarts in the background while the loop goes on; `schedocr-bench report` prints the mean and min–max over repeats of each configuration; E2 and E3 run three repeats each, E1 one (repeated where a gap is near noise, D-15). OOM counts are split into batch and load OOMs. A run is reported only if processes used at most 1 GiB of the GPU when it started (the driver's reservation, about 260 MiB here, apart); it waits up to 30 s for the previous run's processes to free it, else breaks off to be run again. A dead worker's process is killed if it does not exit before its replacement starts.
 - **Consequences:** every earlier number is superseded; E0 measures capacity again on the new profile, and E1–E3 follow from it (about 20 GPU hours).
 
+### D-25 · 2026-12-20 · Review before the rerun: a gate that discards fewer runs, crashed runs retried, text-line sizes
+
+- **Context:** three independent reviews, run while E1 started, found no bug that changes a reported number, but rules that waste GPU time or blur a comparison: the arrival-lag gate at p99 is the slowest of ~20 jobs (one 67 ms hiccup discarded a 20-minute run); a `CRASHED` run waited for the script to be started again; a restart that failed to start left no event; the planner sized a vertical text line by its bounding box, not the turned crop the recognizer gets; removing EDF in E2 also removes the preference for a resident model.
+- **Decision:** a run is reported if arrival lag p95 ≤ 50 ms and no job is over 500 ms; the scripts retry a `CRASHED` run at once (up to 3 tries, kept under `.crashed/`) and stop on a GPU busy twice in a row; a failed restart is a `worker_died` event and is retried within `MAX_RESTARTS`; a command found undeliverable makes no suspects of its tasks; text-line tasks take the recognizer input's size; each run records how often `/metrics` was scraped; the E2 "no EDF" cell is described as removing both mechanisms.
+- **Consequences:** E0–E3 run again on this code (results of the stopped attempt are not used).
+
 ## Open
 
 - Every job a running server takes is accepted (no admission control, D-21): overload shows as late jobs, not refusals.

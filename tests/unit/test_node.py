@@ -23,7 +23,7 @@ from schedocr.eventlog import EventLog, read_events
 from schedocr.node.assembly import Assembled, Assembly, InlineAssembly
 from schedocr.node.images import PageImages
 from schedocr.node.loop import STALL_NS, Node
-from schedocr.node.pool import InProcessPool, WorkerPool
+from schedocr.node.pool import InProcessPool, ProcessPool
 from schedocr.node.sinks import LogSink, NodeSink
 from schedocr.node.sources import NOTHING_DUE_MS, Arrival, ScheduledJobs
 from schedocr.planner.planner import Planner, WorkerSpec
@@ -51,7 +51,7 @@ Done = list[tuple[PageOutputs, PageDocument]]
 
 
 def run(
-    pool: WorkerPool,
+    pool: InProcessPool | ProcessPool,
     catalog: Path,
     log: Path,
     jobs: int = 3,
@@ -538,3 +538,54 @@ def test_a_worker_dead_again_right_after_its_restart_is_restarted_again(tmp_path
     assert len(finished) == 4 and pool.restarts == 2
     lives = [e["ev"] for e in read_events(log) if e["ev"] in (Ev.WORKER_DIED, Ev.WORKER_RESTARTED)]
     assert lives == ["worker_died", "worker_restarted", "worker_died", "worker_restarted"]
+
+
+class FailsToStartOnce(InProcessPool):
+    """Its worker dies on its first batch; the first replacement does not start, the
+    second does."""
+
+    def __init__(self, make: Callable[[], Worker]) -> None:
+        super().__init__([make()])
+        self.make = make
+        self.died = False
+        self.restarts = 0
+        self.pending: list[Result] = []
+        self.ready: list[tuple[WorkerId, str | None]] = []
+
+    def send(self, worker: WorkerId, request: Request) -> None:
+        if isinstance(request.command, Run) and not self.died:
+            self.died = True
+            self.pending.append(WorkerDied(worker, "killed"))
+            return
+        super().send(worker, request)
+
+    def restart(self, worker: WorkerId) -> None:
+        self._workers[worker] = self.make()
+        self.restarts += 1
+        self.ready.append((worker, "CUDA init failed" if self.restarts == 1 else None))
+
+    @property
+    def starting(self) -> bool:
+        return bool(self.ready)
+
+    def started(self) -> list[tuple[WorkerId, str | None]]:
+        ready, self.ready = self.ready, []
+        return ready
+
+    def receive(self, timeout_ms: int) -> list[Result]:
+        pending, self.pending = self.pending, []
+        return pending + super().receive(timeout_ms)
+
+
+def test_a_restart_that_fails_is_recorded_and_tried_again(tmp_path: Path) -> None:
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    cat = load_catalog(catalog)
+    pool = FailsToStartOnce(
+        lambda: Worker(WorkerId("w0"), fakes.FakeRuntime(), cat.models, PPStructureV3())
+    )
+    log = tmp_path / "events.jsonl"
+    finished = run(pool, catalog, log, jobs=2)
+    assert len(finished) == 4 and pool.restarts == 2
+    lives = [e for e in read_events(log) if e["ev"] in (Ev.WORKER_DIED, Ev.WORKER_RESTARTED)]
+    assert [e["ev"] for e in lives] == ["worker_died", "worker_died", "worker_restarted"]
+    assert lives[1]["reason"] == "did not start: CUDA init failed"

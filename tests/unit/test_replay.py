@@ -23,7 +23,7 @@ from schedocr.eventlog import read_events
 from schedocr.node.build import NodeConfig
 from schedocr.planner.policies import BASELINES
 from schedocr.runtime.budget import outside_allocator
-from schedocr_bench.replay import RunConfig, replay, serve_command
+from schedocr_bench.replay import RunConfig, replay, scrapes_in, serve_command
 from schedocr_bench.trace import Trace, TraceJob, TracePage
 
 A = TracePage("a.png", 300, 200)
@@ -75,6 +75,7 @@ def test_a_trace_is_replayed_into_a_result_directory(
     # the budget split as the server applied it
     assert config["server"]["outside_allocator_bytes"] == outside_allocator(50)
     assert config["server"]["allocator_limit_bytes"] == GIB - outside_allocator(50)
+    assert config["metrics_scrapes"] == 0  # nothing scraped this run
 
     sent = [json.loads(line) for line in (out / "client.jsonl").read_text().splitlines()]
     assert [s["status"] for s in sent] == [202, 202]
@@ -83,6 +84,17 @@ def test_a_trace_is_replayed_into_a_result_directory(
     assert len(arrived) == 2 and arrived[1] - arrived[0] > 5_000_000
     with pytest.raises(FileExistsError, match="already holds a run"):
         replay(trace, cfg)
+
+
+def test_scrapes_of_the_metrics_are_counted_from_the_server_s_own_counter() -> None:
+    text = "\n".join([
+        "# TYPE schedocr_http_requests_total counter",
+        'schedocr_http_requests_total{method="GET",route="/metrics",status="200"} 7.0',
+        'schedocr_http_requests_total{method="GET",route="/metrics",status="500"} 1.0',
+        'schedocr_http_requests_total{method="GET",route="/info",status="200"} 3.0',
+        'schedocr_http_requests_created{method="GET",route="/metrics",status="200"} 1.7e9',
+    ])  # fmt: skip
+    assert scrapes_in(text) == 8
 
 
 def test_every_node_setting_reaches_the_server(tmp_path: Path) -> None:

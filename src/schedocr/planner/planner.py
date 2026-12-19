@@ -74,6 +74,10 @@ class Planner:
         self._use = {k: use[k] for k in workflow.kinds}
         self._policies = policies
         self._events: list[Event] = []
+        if len({(w.budget_bytes, w.overhead_bytes) for w in workers}) > 1:
+            # what the OOM handling learns about an input (its floor, below the most room a
+            # worker can give it) then holds on every worker
+            raise ConfigError("the workers of a node have one budget and one overhead")
         self._workers = {
             w.worker_id: WorkerState(w.worker_id, w.budget_bytes, w.overhead_bytes, frozenset())
             for w in workers
@@ -151,7 +155,7 @@ class Planner:
             case RunOom():
                 self._run_oom(worker, result, now_ns)
             case WorkerDied():
-                self._worker_died(worker, command, result.reason, now_ns)
+                self._worker_died(worker, command, result, now_ns)
 
     def command_dropped(self, worker_id: WorkerId) -> None:
         """The node did not send the worker's command (every task in it belonged to a job
@@ -169,8 +173,8 @@ class Planner:
             raise ValueError(f"{worker_id} is alive")
         worker.alive = True
         worker.running = None
-        for key in [k for k in self._load_floor if k[0] == worker_id]:
-            del self._load_floor[key]
+        # a new process: what failed to load in the old one says nothing about it
+        self._load_floor = {k: v for k, v in self._load_floor.items() if k[0] != worker_id}
         self._tried_at = {k: v for k, v in self._tried_at.items() if k[0] != worker_id}
         self._emit(Ev.WORKER_RESTARTED, now_ns, worker=worker_id)
         self._place(self._coverage.restarted(worker_id, self._workers), now_ns)
@@ -209,58 +213,71 @@ class Planner:
         return commands
 
     def _next_command(self, worker: WorkerState, now_ns: int) -> Command | None:
-        while True:  # a loop, not recursion: a backlog may fail many jobs in one step
-            for model in sorted(worker.resident):
-                if model.kind not in worker.kinds:
-                    return Evict(worker.worker_id, model)  # its kind moved away
-            for model in self._policies.residency.preload(worker, self._models_of(worker)):
-                if self._fits(worker, model):
-                    return Load(worker.worker_id, model)
-            kind = self._next_kind(worker)
-            if kind is None:
-                return None
+        command = self._tidy(worker)
+        # a loop, not recursion: a backlog may fail many jobs in one step
+        while command is None and (kind := self._next_kind(worker)) is not None:
             model = self._use[kind]
-            if model not in worker.resident:
-                if self._fits(worker, model):
-                    return Load(worker.worker_id, model)
-                victim = None
-                if not self._cannot_load(worker, model):  # else evicting would not help
-                    victim = self._policies.residency.victim(worker, model, self._next_use)
-                if victim is not None:
-                    return Evict(worker.worker_id, victim)
+            if model in worker.resident:
+                return self._run(worker, kind, model, now_ns)
+            command = self._make_way(worker, model)
+            if command is None:
                 # nothing may be evicted, or it cannot load even then: it can never run here
                 head = self._book.head(kind)
                 assert head is not None
                 self._book.fail(head.job_id, f"{model} does not fit {worker.worker_id}", now_ns)
-                continue  # the next head of the kind, or another kind
-            oom = self._policies.oom
-            room = worker.free_bytes()
-            window = self._book.peek(kind, self._policies.batching.window(model, oom.cap(model)))
-            if window[0].task_id in self._crashed:
-                window = window[:1]  # it was running when a worker died: alone, to isolate it
-            else:
-                window = [t for t in window if t.task_id not in self._crashed]
-            tasks = self._policies.batching.select(model, window, room, oom)
-            if not tasks or oom.floor(window[0].task_id) >= room:
-                # the head alone is expected not to fit (by the batching's estimate, or because
-                # it already ran out of memory with this much room, whatever the batching): make
-                # room, else try it alone anyway (OOM handling decides what a failure means)
-                victim = self._policies.residency.victim(worker, model, self._next_use)
-                if victim is not None:
-                    return Evict(worker.worker_id, victim)
-                tasks = tasks[:1] or window[:1]
-            self._book.take(kind, tasks)
-            self._room[worker.worker_id] = room
-            worker.last_used_ns[model] = now_ns
-            self._emit(
-                Ev.BATCH_START,
-                now_ns,
-                worker=worker.worker_id,
-                model=str(model),
-                size=len(tasks),
-                room_bytes=room,
-            )
-            return Run(worker.worker_id, model, tuple(tasks))
+        return command
+
+    def _tidy(self, worker: WorkerState) -> Command | None:
+        """Evict a model whose kind moved to other workers; load what the residency loads
+        before any work."""
+        for model in sorted(worker.resident):
+            if model.kind not in worker.kinds:
+                return Evict(worker.worker_id, model)
+        for model in self._policies.residency.preload(worker, self._models_of(worker)):
+            if self._fits(worker, model):
+                return Load(worker.worker_id, model)
+        return None
+
+    def _make_way(self, worker: WorkerState, model: ModelKey) -> Load | Evict | None:
+        """Load ``model``, or evict to make room for it; None: it cannot load here."""
+        if self._fits(worker, model):
+            return Load(worker.worker_id, model)
+        if self._cannot_load(worker, model):  # evicting would not help
+            return None
+        victim = self._policies.residency.victim(worker, model, self._next_use)
+        return None if victim is None else Evict(worker.worker_id, victim)
+
+    def _run(self, worker: WorkerState, kind: TaskKind, model: ModelKey, now_ns: int) -> Command:
+        """A batch of the kind's queue for the resident ``model``, or an eviction to make room
+        for its head."""
+        oom = self._policies.oom
+        room = worker.free_bytes()
+        window = self._book.peek(kind, self._policies.batching.window(model, oom.cap(model)))
+        if window[0].task_id in self._crashed:
+            window = window[:1]  # it was running when a worker died: alone, to isolate it
+        else:
+            window = [t for t in window if t.task_id not in self._crashed]
+        tasks = self._policies.batching.select(model, window, room, oom)
+        if not tasks or oom.floor(window[0].task_id) >= room:
+            # the head alone is expected not to fit (by the batching's estimate, or because
+            # it already ran out of memory with this much room, whatever the batching): make
+            # room, else try it alone anyway (OOM handling decides what a failure means)
+            victim = self._policies.residency.victim(worker, model, self._next_use)
+            if victim is not None:
+                return Evict(worker.worker_id, victim)
+            tasks = tasks[:1] or window[:1]
+        self._book.take(kind, tasks)
+        self._room[worker.worker_id] = room
+        worker.last_used_ns[model] = now_ns
+        self._emit(
+            Ev.BATCH_START,
+            now_ns,
+            worker=worker.worker_id,
+            model=str(model),
+            size=len(tasks),
+            room_bytes=room,
+        )
+        return Run(worker.worker_id, model, tuple(tasks))
 
     def _next_kind(self, worker: WorkerState) -> TaskKind | None:
         """The ordering's choice among the kinds with work that the worker may run."""
@@ -285,7 +302,7 @@ class Planner:
         kind = model.kind
         if (key := self._book.head_key(kind)) is not None:
             return key
-        parents = {p for p, c in self._stats.edges() if c is kind}
+        parents = self._stats.parents_of(kind)
         keys = [k for p in parents if (k := self._book.head_key(p)) is not None]
         for w in self._workers.values():
             if isinstance(w.running, Run) and w.running.model.kind in parents:
@@ -391,8 +408,8 @@ class Planner:
             self._book.requeue(result.tasks)
             return
         task = result.tasks[0]
-        if not self._book.live(task.task_id):  # its job failed meanwhile (its id may be back)
-            return
+        if not self._book.live(task.task_id):
+            return  # its job failed meanwhile: nothing to retry, no floor to learn
         if oom.input_failed(task.task_id, room, most_room):
             self._book.fail(task.job_id, f"{task.task_id} does not fit {worker.worker_id}", now_ns)
         else:
@@ -417,19 +434,21 @@ class Planner:
         )  # fmt: skip
 
     def _worker_died(
-        self, worker: WorkerState, command: Command | None, reason: str, now_ns: int
+        self, worker: WorkerState, command: Command | None, died: WorkerDied, now_ns: int
     ) -> None:
         worker.alive = False
         worker.resident.clear()
         worker.last_used_ns.clear()
         self._room.pop(worker.worker_id, None)
-        self._emit(Ev.WORKER_DIED, now_ns, worker=worker.worker_id, reason=reason)
+        self._emit(Ev.WORKER_DIED, now_ns, worker=worker.worker_id, reason=died.reason)
         if isinstance(command, Run):
             again = []
             for task in command.tasks:
                 if not self._book.live(task.task_id):
                     continue  # its job already failed
-                if task.task_id in self._crashed:
+                if not died.sent:
+                    again.append(task)  # it never reached the worker: not a suspect
+                elif task.task_id in self._crashed:
                     self._book.fail(
                         task.job_id, f"task {task.task_id} crashed a worker twice", now_ns
                     )

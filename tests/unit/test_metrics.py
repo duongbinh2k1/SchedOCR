@@ -54,8 +54,28 @@ def test_repeats_are_summarized_per_configuration() -> None:
     summary = summarize(runs)  # type: ignore[arg-type]
     assert configuration("P_4g_r12") == "P_4g"
     n, fields = summary["P_4g"]
-    assert n == 2 and fields["on_time_rate"] == pytest.approx((0.75, 0.5, 1.0))
+    assert n == 2 and fields["on_time_rate"] == pytest.approx((0.75, 0.5, 1.0, 2))
     assert summary["B0_4g"][0] == 1
+
+
+def test_a_repeat_without_a_value_is_left_out_of_that_field_only() -> None:
+    from types import SimpleNamespace
+
+    from schedocr_bench.metrics import SUMMARY_FIELDS
+
+    def metrics(short: float) -> object:
+        return SimpleNamespace(
+            **{**dict.fromkeys(SUMMARY_FIELDS, 1.0), "short_on_time_rate": short}
+        )
+
+    for order in (["r1", "r2", "r3"], ["r3", "r2", "r1"]):
+        values = {"r1": math.nan, "r2": 0.5, "r3": 1.0}
+        runs = {f"P_{r}": metrics(values[r]) for r in order}
+        n, fields = summarize(runs)["P"]  # type: ignore[arg-type]
+        assert n == 3 and fields["short_on_time_rate"] == pytest.approx((0.75, 0.5, 1.0, 2))
+        assert fields["on_time_rate"] == (1.0, 1.0, 1.0, 3)
+    _, none = summarize({"P_r1": metrics(math.nan)})["P"]  # type: ignore[dict-item]
+    assert math.isnan(none["short_on_time_rate"][0]) and none["short_on_time_rate"][3] == 0
 
 
 def test_percentile_is_nearest_rank() -> None:

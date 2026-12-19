@@ -1,17 +1,20 @@
 # Monitoring of a node started with `schedocr serve` on this machine (port 8000):
 #   docker compose -f deploy/docker-compose.yml up -d     (or `make monitoring`)
-#   Grafana   http://localhost:3000  dashboard "SchedOCR node" (anonymous viewer; admin/admin
-#             to edit): metrics from Prometheus, logs from Loki
+#   Grafana   http://localhost:3000  dashboard "SchedOCR node" (anonymous viewer; to edit,
+#             admin with GRAFANA_ADMIN_PASSWORD, else admin, as first set: it is kept in the
+#             grafana-data volume): metrics from Prometheus, logs from Loki
 #   Prometheus http://localhost:9090 (alerts: /alerts), scrapes host.docker.internal:8000
 #   Loki       logs shipped by Alloy from results/runs/ (bench runs) and logs/ (serve);
 #              `make monitoring` makes both folders first (else Docker makes them, as root)
 # The stack runs on its own, apart from any server: it restarts with Docker and keeps its
 # history in named volumes (metrics and logs 90 days) until `docker compose down -v`.
+# Grafana and Prometheus listen on this machine only (127.0.0.1): neither is meant for a
+# network, nor is the server's API (no authentication).
 services:
   prometheus:
     image: prom/prometheus:v2.55.1
     restart: unless-stopped
-    ports: ["9090:9090"]
+    ports: ["127.0.0.1:9090:9090"]
     extra_hosts: ["host.docker.internal:host-gateway"]  # Docker Engine on Linux
     command:
       - --config.file=/etc/prometheus/prometheus.yml
@@ -41,8 +44,9 @@ services:
   grafana:
     image: grafana/grafana:11.3.0
     restart: unless-stopped
-    ports: ["3000:3000"]
+    ports: ["127.0.0.1:3000:3000"]
     environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
     volumes:

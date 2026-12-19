@@ -10,13 +10,11 @@ import cv2
 import numpy as np
 
 from schedocr.core.contracts import Box, Image, Polygon
+from schedocr.workflow.ppstructure.workflow import VERTICAL_RATIO
 
 # Margin kept around a line's bounding box when it is cut out before its perspective crop:
 # cubic interpolation reads two pixels beyond the line.
 QUAD_MARGIN = 3
-
-# PaddleOCR rotates a line crop this much taller than wide by 90° (vertical text).
-VERTICAL_RATIO = 1.5
 
 
 def paint_white(image: Image, boxes: Sequence[Box], origin: tuple[int, int] = (0, 0)) -> Image:

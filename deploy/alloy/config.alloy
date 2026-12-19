@@ -18,7 +18,7 @@ discovery.relabel "schedocr" {
   // again under a new name
   rule {
     source_labels = ["__path__"]
-    regex         = ".*/[.](superseded|unreported)/.*"
+    regex         = ".*/[.](superseded|unreported|crashed)/.*"
     action        = "drop"
   }
   rule {

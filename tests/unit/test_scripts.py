@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
+from subprocess import CompletedProcess
 
 import pytest
 
-LIB = Path(__file__).resolve().parents[2] / "scripts" / "lib.sh"
+ROOT = Path(__file__).resolve().parents[2]
+LIB = ROOT / "scripts" / "lib.sh"
+PROVENANCE = Path("src") / "schedocr_bench" / "provenance.py"
 REPLAY = ["replay", "results/traces/e1_l02424.jsonl", "--policy", "P", "--budget-gib", "4"]
 
 
@@ -43,22 +47,41 @@ def test_a_run_is_reused_only_if_the_same_command_made_it(
     assert same(tmp_path, ".venv/bin/python", "-m", "schedocr_bench.cli", *REPLAY) is expected
 
 
+def make_repo(repo: Path) -> list[str]:
+    """A repository with the experiment library and the list of code paths it reads; its
+    git command."""
+    for path in (Path("scripts") / "lib.sh", PROVENANCE):
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text((ROOT / path).read_text())
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "lib"], check=True)
+    return git
+
+
+def test_the_code_paths_are_those_provenance_records() -> None:
+    from schedocr_bench.provenance import CODE
+
+    listed = subprocess.run(
+        ["bash", "-c", f'source "{LIB}"; printf "%s\\n" "${{CODE[@]}}"'],
+        capture_output=True, text=True, check=True,
+    ).stdout.split()  # fmt: skip
+    assert listed == [p.removeprefix(":/") for p in CODE] and "src" in listed
+
+
 def test_a_commit_that_changes_only_docs_keeps_the_runs(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
-    (repo / "scripts").mkdir(parents=True)
-    (repo / "scripts" / "lib.sh").write_text(LIB.read_text())
+    git = make_repo(repo)
     (repo / "docs").mkdir()
-    (repo / "src").mkdir()
 
     def commit(path: str, text: str) -> str:
         (repo / path).write_text(text)
-        git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
         subprocess.run([*git, "add", "-A"], check=True)
         subprocess.run([*git, "commit", "-qm", path], check=True)
         out = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True)
         return out.stdout.strip()
 
-    subprocess.run(["git", "init", "-q", str(repo)], check=True)
     first = commit("src/a.py", "x = 1\n")
     run = tmp_path / "run"
     run.mkdir()
@@ -81,12 +104,7 @@ def test_a_commit_that_changes_only_docs_keeps_the_runs(tmp_path: Path) -> None:
 
 def test_a_run_does_not_start_on_uncommitted_code(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
-    (repo / "scripts").mkdir(parents=True)
-    (repo / "scripts" / "lib.sh").write_text(LIB.read_text())
-    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
-    subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    subprocess.run([*git, "add", "-A"], check=True)
-    subprocess.run([*git, "commit", "-qm", "lib"], check=True)
+    make_repo(repo)
 
     def run_once() -> subprocess.CompletedProcess[str]:
         script = f'source "{repo}/scripts/lib.sh"; run e0 x 1 true'
@@ -98,3 +116,147 @@ def test_a_run_does_not_start_on_uncommitted_code(tmp_path: Path) -> None:
     (repo / "scripts" / "e9.sh").write_text("# new\n")
     done = run_once()
     assert done.returncode == 1 and "uncommitted changes to the code" in done.stderr
+
+
+# --- run() and report() with a stand-in for the bench ----------------------------------
+
+FAKE = """#!/bin/bash
+# a stand-in for `schedocr-bench replay`: each call takes the next verdict from $PLAN
+out=${@: -1}
+mkdir -p "$out"
+echo "$*" >> "$CALLS"
+python3 - "$out" "$@" <<'PY'
+import json, os, subprocess, sys
+out, argv = sys.argv[1], sys.argv[2:]
+head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+json.dump({"argv": ["cli.py", *argv], "commit": head}, open(out + "/config.json", "w"))
+plan = open(os.environ["PLAN"]).read().splitlines()
+open(os.environ["PLAN"], "w").write("\\n".join(plan[1:]))
+problems = [] if plan[0] == "ok" else [plan[0]]
+json.dump({"ok": not problems, "problems": problems}, open(out + "/verdict.json", "w"))
+print("one line of the run's log")
+PY
+"""
+
+
+class Bench:
+    def __init__(self, tmp_path: Path) -> None:
+        self.repo = tmp_path / "repo"
+        make_repo(self.repo)
+        self.fake = tmp_path / "fake.sh"
+        self.fake.write_text(FAKE)
+        self.fake.chmod(0o755)
+        self.plan = tmp_path / "plan"
+        self.calls = tmp_path / "calls"
+        self.calls.touch()
+        self.runs = self.repo / "results" / "runs" / "e9"
+
+    def run(
+        self, *plan: str, env: dict[str, str] | None = None, then: str = ""
+    ) -> CompletedProcess[str]:
+        self.plan.write_text("\n".join(plan))
+        script = (
+            f'source "{self.repo}/scripts/lib.sh"; BENCH=(true); '
+            f'run e9 c 1 "{self.fake}" replay t.jsonl; {then}'
+        )
+        environ = {**os.environ, "PLAN": str(self.plan), "CALLS": str(self.calls), **(env or {})}
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=environ)
+
+    @property
+    def tries(self) -> int:
+        return len(self.calls.read_text().splitlines())
+
+    def verdict(self) -> dict:  # type: ignore[type-arg]
+        return json.loads((self.runs / "c_r1" / "verdict.json").read_text())  # type: ignore[no-any-return]
+
+    def kept(self, where: str) -> list[Path]:
+        return sorted((self.runs / where).glob("c_r1.*")) if (self.runs / where).exists() else []
+
+
+def test_a_run_that_breaks_off_is_tried_again_and_kept_aside(tmp_path: Path) -> None:
+    bench = Bench(tmp_path)
+    done = bench.run("CRASHED: the server died", "ok")
+    assert done.returncode == 0 and bench.tries == 2 and bench.verdict()["ok"]
+    [crashed] = bench.kept(".crashed")
+    assert json.loads((crashed / "verdict.json").read_text())["problems"][0].startswith("CRASHED")
+    assert (crashed / "run.log").exists()
+
+
+def test_a_run_that_keeps_breaking_off_is_tried_run_tries_times(tmp_path: Path) -> None:
+    bench = Bench(tmp_path)
+    done = bench.run(*["CRASHED: the server died"] * 4)
+    assert done.returncode == 0 and bench.tries == 3 and len(bench.kept(".crashed")) == 2
+    # the next start of the script tries it again
+    bench.run("ok")
+    assert bench.tries == 4 and bench.verdict()["ok"] and len(bench.kept(".crashed")) == 3
+
+
+def test_a_gpu_that_stays_busy_stops_the_script(tmp_path: Path) -> None:
+    bench = Bench(tmp_path)
+    busy = "CRASHED: GpuBusyError('the GPU is busy: processes use 2048 MiB after 30 s')"
+    done = bench.run(busy, busy, "ok", then="echo went on")
+    assert done.returncode == 1 and bench.tries == 2
+    assert "the GPU stays busy" in done.stderr and "went on" not in done.stdout
+
+
+def test_a_run_done_already_is_not_run_again(tmp_path: Path) -> None:
+    bench = Bench(tmp_path)
+    bench.run("ok")
+    done = bench.run("ok")
+    assert bench.tries == 1 and "done already" in done.stdout
+
+
+def test_an_unreported_run_is_run_again_only_if_asked_and_kept_aside(tmp_path: Path) -> None:
+    bench = Bench(tmp_path)
+    bench.run("failed the memory check (memory.json)")
+    bench.run("ok")
+    assert bench.tries == 1  # it ended: not run again
+    bench.run("ok", env={"RETRY_UNREPORTED": "1"})
+    assert bench.tries == 2 and bench.verdict()["ok"] and len(bench.kept(".unreported")) == 1
+
+
+def test_a_run_of_other_code_is_superseded_with_its_log(tmp_path: Path) -> None:
+    bench = Bench(tmp_path)
+    bench.run("ok")
+    config = bench.runs / "c_r1" / "config.json"
+    config.write_text(json.dumps({**json.loads(config.read_text()), "commit": "0" * 40}))
+    bench.run("ok")
+    assert bench.tries == 2
+    [old] = bench.kept(".superseded")
+    assert (old / "run.log").read_text().strip() == "one line of the run's log"
+
+
+def test_a_run_left_half_done_is_cleared(tmp_path: Path) -> None:
+    bench = Bench(tmp_path)
+    (bench.runs / "c_r1").mkdir(parents=True)
+    (bench.runs / "c_r1" / "events.jsonl").write_text("{}\n")  # no verdict: it never ended
+    bench.run("ok")
+    assert bench.tries == 1 and not (bench.runs / "c_r1" / "events.jsonl").exists()
+
+
+def test_report_names_only_the_runs_the_script_asked_for(tmp_path: Path) -> None:
+    bench = Bench(tmp_path)
+    other = bench.runs / "old_r1"
+    other.mkdir(parents=True)
+    (other / "config.json").write_text("{}")
+    bench.plan.write_text("ok")
+    script = (
+        f'source "{bench.repo}/scripts/lib.sh"; run e9 c 1 "{bench.fake}" replay t.jsonl; '
+        "BENCH=(echo); report e9"
+    )
+    environ = {**os.environ, "PLAN": str(bench.plan), "CALLS": str(bench.calls)}
+    done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=environ)
+    assert done.stdout.splitlines()[-1] == "report results/runs/e9/c_r1"
+
+
+def test_a_dataset_image_cannot_be_written_outside_its_folder(tmp_path: Path) -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("fetch", ROOT / "scripts" / "fetch_dataset.py")
+    assert spec is not None and spec.loader is not None
+    fetch = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fetch)
+    assert fetch.image_path(tmp_path, "a/b.jpg") == (tmp_path / "images" / "a" / "b.jpg").resolve()
+    for name in ("../x.jpg", "/etc/x.jpg", "a/../../x.jpg"):
+        with pytest.raises(ValueError, match="outside"):
+            fetch.image_path(tmp_path, name)

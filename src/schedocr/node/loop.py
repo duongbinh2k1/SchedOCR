@@ -158,6 +158,14 @@ class Node:
             for worker, failure in self._pool.started():
                 if failure is None:
                     self._planner.worker_restarted(worker, self._now())
+                else:
+                    # still dead to the planner; seen in the event log and the metrics, and
+                    # tried again while the worker has restarts left
+                    reason = f"did not start: {failure}"
+                    self._record(
+                        Event(Ev.WORKER_DIED, self._now(), {"worker": worker, "reason": reason})
+                    )
+                    self._restart(worker)
                 self._progress_ns = self._now()
             for result in results:
                 self._planner.on_result(result, self._now())

@@ -90,6 +90,7 @@ class LoadOom:
 class WorkerDied:
     worker: WorkerId
     reason: str
+    sent: bool = True  # False: found dead when its command was sent, so nothing of it ran
 
 
 Result: TypeAlias = Loaded | LoadOom | Evicted | RunDone | RunOom | WorkerDied

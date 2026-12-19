@@ -100,6 +100,9 @@ def _serve_and_play(stack: ExitStack, trace: Trace, cfg: RunConfig) -> list[str]
         server.kill()
         server.wait()
         return [f"{e} ({SERVER_LOG})"]
+    # whether something (Prometheus, with PORT=8000) scraped the server during the run: it
+    # costs the server a little CPU, so latencies are compared between runs alike in this
+    _record(cfg.out, {"metrics_scrapes": _scrapes(base_url)})
     more = []
     server.terminate()  # the server finishes its jobs (none left) and exits
     try:
@@ -118,6 +121,24 @@ def _serve_and_play(stack: ExitStack, trace: Trace, cfg: RunConfig) -> list[str]
     }
     client.write(played, arrivals, cfg.out)
     return more
+
+
+def _scrapes(base_url: str) -> int | None:
+    """How many times /metrics was answered so far (this request is counted once answered,
+    so not here); None if the server would not say."""
+    try:
+        text = httpx.get(f"{base_url}/metrics", timeout=10).text
+    except httpx.HTTPError:
+        return None
+    return scrapes_in(text)
+
+
+def scrapes_in(metrics_text: str) -> int:
+    total = 0.0
+    for line in metrics_text.splitlines():
+        if line.startswith("schedocr_http_requests_total{") and 'route="/metrics"' in line:
+            total += float(line.rsplit(" ", 1)[1])
+    return int(total)
 
 
 def _start_run(trace: Trace, cfg: RunConfig) -> None:

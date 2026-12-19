@@ -129,3 +129,16 @@ def test_a_table_region_that_got_no_task_takes_no_table_result() -> None:
     assert isinstance(doc, PageDocument)
     [block] = [b for b in doc.blocks if b.label == "table"]
     assert block.box == (100, 300, 500, 400) and "<td>" in block.content
+
+
+def test_assembly_imports_no_paddle() -> None:
+    # an assembly process must not pay Paddle's import nor touch the GPU (03-design §3.12)
+    import subprocess
+    import sys
+
+    code = (
+        "import sys, schedocr.workflow.ppstructure.assemble\n"
+        "print(sorted(m for m in sys.modules if m.split('.')[0] == 'paddle'))"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "[]"

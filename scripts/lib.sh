@@ -6,11 +6,15 @@
 #     of the machine spreads over all configurations instead of falling on the last ones;
 #   - each run starts its own server (`schedocr serve`) and replays the trace against it over
 #     HTTP; results go to results/runs/<experiment>/<configuration>_r<k>;
-#   - a run that has a verdict.json ended (reported or not) and is not run again, unless it
-#     broke off (CRASHED), RETRY_UNREPORTED=1 and it is not reported (then it is kept under
-#     .unreported/), or another command or other code made it, another trace say (kept under
-#     .superseded/); a run left half done is cleared and run again, so an interrupted script
-#     can simply be restarted;
+#   - a run that has a verdict.json ended (reported or not) and is not run again, except:
+#       * it broke off (CRASHED): run again at once, up to RUN_TRIES times in all (each try
+#         kept under .crashed/); a GPU found busy by two runs in a row stops the script;
+#       * RETRY_UNREPORTED=1 and it is not reported: run again (the old one kept under
+#         .unreported/);
+#       * another command or other code made it, another trace say: run again (the old one
+#         kept under .superseded/);
+#     a run left half done is cleared and run again, so an interrupted script can simply be
+#     restarted;
 #   - a stored trace must be what the generator makes now, or the script stops;
 #   - at the end, `schedocr-bench report` over the experiment's runs goes to
 #     results/<experiment>.txt (runs that are not reported are named there, with the reason).
@@ -28,9 +32,23 @@ DRY=${DRY:-}
 PORT=${PORT:-}  # PORT=8000: the servers listen where `make monitoring` looks
 TRACES=results/traces
 RUNS=results/runs
-# The code a run depends on: a change here makes earlier runs stale (provenance.py: the same)
-CODE=(src configs scripts pyproject.toml)
+RUN_TRIES=${RUN_TRIES:-3}  # tries of a run that breaks off (CRASHED)
+# The code a run depends on (a change there makes earlier runs stale): the one list, CODE in
+# src/schedocr_bench/provenance.py, read without importing anything
+mapfile -t CODE < <(python3 - <<'PY'
+import ast, pathlib
+tree = ast.parse(pathlib.Path("src/schedocr_bench/provenance.py").read_text(encoding="utf-8"))
+for node in tree.body:
+    if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "CODE" for t in node.targets):
+        print(*(p.removeprefix(":/") for p in ast.literal_eval(node.value)), sep="\n")
+PY
+)
+if [ ${#CODE[@]} -eq 0 ]; then
+  echo "no CODE list in src/schedocr_bench/provenance.py" >&2
+  exit 1
+fi
 RAN=()  # the runs this script asked for, done now or before: what report() reports
+GPU_BUSY=0  # runs in a row that broke off on a busy GPU
 
 # Mixed traces: 70 % short jobs (1-2 pages), the rest 20-46 pages (about 11 pages a job).
 JOBS=${JOBS:-20}
@@ -51,12 +69,12 @@ do_or_print() {
 trace_file() {
   local path=$1
   shift
-  mkdir -p "$TRACES"
   if [ -n "$DRY" ]; then
     echo "  ${BENCH[*]} trace $path $*" >&2
     echo "$path"
     return
   fi
+  mkdir -p "$TRACES"
   "${BENCH[@]}" trace "$path.new" "$@" >/dev/null
   if [ -f "$path" ] && ! cmp -s "$path" "$path.new"; then
     rm -f "$path.new"
@@ -109,15 +127,29 @@ sys.exit(0 if setting(argv) == setting(now) else 1)
 PY
 }
 
+crashed() { [ -f "$1/verdict.json" ] && grep -q '"CRASHED' "$1/verdict.json"; }
+
+# aside experiment run where: keep an ended run out of the experiment's runs, with its log,
+# under results/runs/<experiment>/<where>/, so it can still be checked.
+aside() {
+  local kept
+  kept=$RUNS/$1/$3/$(basename "$2").$(date +%Y%m%dT%H%M%S.%N)
+  mkdir -p "$(dirname "$kept")"
+  mv "$2" "$kept"
+  if [ -f "$2.log" ]; then mv "$2.log" "$kept/run.log"; fi
+}
+
 # run experiment config repeat command...: one run into results/runs/<experiment>/<config>_r<k>.
 # The command gets --out appended. A failure is reported and the script goes on. A run with
 # a verdict made by the same command on the same code is done, unless it broke off (CRASHED), or
 # RETRY_UNREPORTED=1 and it is not reported. Otherwise an ended run is moved aside before
-# the rerun, so it can still be checked: to results/runs/<experiment>/.unreported/ if it
-# was not reported, to .superseded/ if another command (another trace, say) or other code
-# (src, configs, scripts, pyproject.toml; or uncommitted changes) made it.
+# the rerun: to results/runs/<experiment>/.crashed/ if it broke off, .unreported/ if it was
+# not reported, .superseded/ if another command (another trace, say) or other code (src,
+# configs, scripts, pyproject.toml; or uncommitted changes) made it. A run that breaks off
+# is tried again at once, RUN_TRIES times in all; a busy GPU (another process holds it)
+# found by two runs in a row stops the script.
 run() {
-  local exp=$1 out=$RUNS/$1/$2_r$3 same=1
+  local exp=$1 out=$RUNS/$1/$2_r$3 same=1 try
   shift 3
   RAN+=("$out")
   if [ -z "$DRY" ] && [ -n "$(git status --porcelain -- "${CODE[@]}")" ]; then
@@ -125,7 +157,7 @@ run() {
     exit 1
   fi
   if [ -f "$out/verdict.json" ] && ! same_command "$out" "$@"; then same=; fi
-  if [ -n "$same" ] && [ -f "$out/verdict.json" ] && ! grep -q '"CRASHED' "$out/verdict.json" &&
+  if [ -n "$same" ] && [ -f "$out/verdict.json" ] && ! crashed "$out" &&
     { [ -z "${RETRY_UNREPORTED:-}" ] || grep -q '"ok": true' "$out/verdict.json"; }; then
     say "$out: done already"
     return
@@ -135,24 +167,35 @@ run() {
     echo "  $* --out $out${PORT:+ --port $PORT}"
     return
   fi
-  if [ -f "$out/verdict.json" ] && ! grep -q '"CRASHED' "$out/verdict.json"; then
-    # an ended run is kept, out of the experiment's runs
-    local kept aside=.unreported
-    if [ -z "$same" ]; then aside=.superseded; fi
-    kept=$RUNS/$exp/$aside/$(basename "$out").$(date +%Y%m%dT%H%M%S)
-    mkdir -p "$(dirname "$kept")"
-    mv "$out" "$kept"
-    if [ -f "$out.log" ]; then mv "$out.log" "$kept/run.log"; fi
+  if [ -f "$out/verdict.json" ] && ! crashed "$out"; then
+    if [ -z "$same" ]; then aside "$exp" "$out" .superseded; else aside "$exp" "$out" .unreported; fi
   fi
-  rm -rf "$out"
-  mkdir -p "$(dirname "$out")"
-  say "$out: running"
-  if "$@" --out "$out" ${PORT:+--port "$PORT"} >"$out.log" 2>&1; then
-    "${BENCH[@]}" report "$out" >/dev/null || true
-    say "$out: $(tail -1 "$out.log")"
-  else
-    say "$out: FAILED (see $out.log)"
-  fi
+  for ((try = 1; try <= RUN_TRIES; try++)); do
+    if crashed "$out"; then aside "$exp" "$out" .crashed; fi
+    rm -rf "$out"  # left half done
+    mkdir -p "$(dirname "$out")"
+    say "$out: running$([ "$try" -gt 1 ] && echo " (try $try of $RUN_TRIES)")"
+    if "$@" --out "$out" ${PORT:+--port "$PORT"} >"$out.log" 2>&1; then
+      "${BENCH[@]}" report "$out" >/dev/null || true
+      say "$out: $(tail -1 "$out.log")"
+    else
+      say "$out: FAILED (see $out.log)"
+    fi
+    if ! crashed "$out"; then
+      GPU_BUSY=0
+      return
+    fi
+    if grep -q 'the GPU is busy' "$out/verdict.json"; then
+      GPU_BUSY=$((GPU_BUSY + 1))
+      if [ "$GPU_BUSY" -ge 2 ]; then
+        echo "$out: the GPU stays busy (another process holds it); free it, then start the script again" >&2
+        exit 1
+      fi
+    else
+      GPU_BUSY=0
+    fi
+    say "$out: CRASHED: $(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["problems"][0])' "$out/verdict.json")"
+  done
 }
 
 # report experiment: the metrics of the experiment's runs this script asked for (not those of

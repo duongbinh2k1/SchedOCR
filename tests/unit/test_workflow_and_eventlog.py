@@ -127,3 +127,26 @@ def test_each_event_is_in_the_file_as_soon_as_it_is_written(tmp_path: Path) -> N
     with EventLog(path, "r1") as log:
         log.write(Event(Ev.RUN_START, 0))
         assert path.read_text().count("\n") == 1  # before the log is closed
+
+
+def test_a_text_line_task_has_the_size_of_its_recognizer_input() -> None:
+    # the planner sizes batches by the task's width and height: they must be those of the
+    # crop the worker cuts, turned when vertical, not the line's bounding box
+    import numpy as np
+
+    page = np.zeros((400, 400, 3), dtype=np.uint8)
+    j = job()
+    ids = _ids()
+    new_id = lambda: TaskId(next(ids))  # noqa: E731
+    wf = PPStructureV3()
+    [layout] = wf.start(j, j.pages[0], new_id)
+    [det] = wf.children(layout, LayoutOutput(()), new_id)
+    vertical = ((10, 10), (40, 10), (40, 310), (10, 310))  # 30 x 300: turned
+    tilted = ((10, 100), (200, 140), (195, 165), (5, 125))  # bounding box 195 x 65
+    lines = wf.children(
+        det, TextDetOutput(tuple(TextLine(q, 1.0) for q in (vertical, tilted))), new_id
+    )
+    for line in lines:
+        h, w = wf.input_image(line, page).shape[:2]
+        assert (line.width, line.height) == (w, h)
+    assert (lines[0].width, lines[0].height) == (300, 30)

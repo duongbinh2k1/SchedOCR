@@ -199,8 +199,8 @@ def report(
         typer.echo("\nmean (min-max) over repeats")
         for config, (n, fields) in summary.items():
             cells = ", ".join(
-                f"{name} {mean:.3g} ({low:.3g}-{high:.3g})"
-                for name, (mean, low, high) in fields.items()
+                f"{name} {mean:.3g} ({low:.3g}-{high:.3g}{'' if k == n else f', of {k}'})"
+                for name, (mean, low, high, k) in fields.items()
             )
             typer.echo(f"{config} x{n}: {cells}")
 

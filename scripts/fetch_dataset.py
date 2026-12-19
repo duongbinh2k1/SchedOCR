@@ -30,6 +30,15 @@ def fetch(url: str, dest: Path) -> None:
     part.rename(dest)
 
 
+def image_path(root: Path, name: str) -> Path:
+    """Where a page's image goes: under root/images/, whatever its annotated name says."""
+    images = (root / "images").resolve()
+    dest = (images / name).resolve()
+    if not dest.is_relative_to(images):
+        raise ValueError(f"an image named {name!r} would go outside {images}")
+    return dest
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=Path("data/omnidocbench"))
@@ -39,7 +48,7 @@ def main() -> None:
     pages = json.loads(annotations.read_text(encoding="utf-8"))
     for i, page in enumerate(pages, 1):
         name = page["page_info"]["image_path"]
-        fetch(f"{BASE}/images/{urllib.parse.quote(name)}", root / "images" / name)
+        fetch(f"{BASE}/images/{urllib.parse.quote(name)}", image_path(root, name))
         print(f"[{i}/{len(pages)}] {name}", flush=True)
 
 

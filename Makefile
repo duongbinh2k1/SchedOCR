@@ -21,15 +21,15 @@ setup-paddle:   ## Paddle GPU (CUDA 12.9 build) and PaddleOCR
 	uv pip install --python $(PY) "paddleocr==$(PADDLEOCR_VERSION)" "paddlex[ocr]==$(PADDLEX_VERSION)"
 
 lint:
-	$(PY) -m ruff check src tests
-	$(PY) -m ruff format --check src tests
+	$(PY) -m ruff check src tests scripts
+	$(PY) -m ruff format --check src tests scripts
 
 format:
-	$(PY) -m ruff format src tests
-	$(PY) -m ruff check --fix src tests
+	$(PY) -m ruff format src tests scripts
+	$(PY) -m ruff check --fix src tests scripts
 
 typecheck:
-	$(PY) -m mypy src tests
+	$(PY) -m mypy src tests scripts
 
 test:
 	$(PY) -m pytest
