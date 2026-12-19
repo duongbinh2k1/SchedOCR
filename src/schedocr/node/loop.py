@@ -265,6 +265,8 @@ class Node:
                 return
             self._fail(page.job_id, f"assembly of {page.page_id}: {e!r}")
             return
+        if item.alone:  # assembled alone without killing its process: cleared
+            self._assembly_crashed.discard(page.page_id)
         more = len(done.result.requests) if isinstance(done.result, NeedsTasks) else 0
         self._record(
             Event(

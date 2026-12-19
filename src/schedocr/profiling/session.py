@@ -60,7 +60,7 @@ def run_session(cfg: SessionConfig) -> list[ModelReport]:
         if not cfg.out.exists():
             raise FileNotFoundError(f"{cfg.out}: profiling some kinds updates an existing profile")
         if (gpu := load_profiles(cfg.out).gpu) != cfg.gpu:
-            raise ValueError(f"{cfg.out} is for {gpu}, not {cfg.gpu}")
+            raise ValueError(f"{cfg.out} is labelled {gpu!r}, not --gpu {cfg.gpu!r}")
     catalog, workflow, runtime = _start(cfg)
     worker = Worker(WorkerId("profiler"), runtime, catalog.models, workflow)
     profiler = Profiler(worker, runtime)
@@ -115,7 +115,7 @@ def _update(
     samples = samples_path(out)
     lines = samples.read_text().splitlines() if samples.exists() else []
     other = [ln for ln in lines if ModelKey.parse(json.loads(ln)["model"]).kind not in kinds]
-    partial = samples.with_suffix(".partial")
+    partial = samples.with_name(samples.name + ".partial")
     save_samples(reports, partial)
     with partial.open("a", encoding="utf-8") as f:
         f.writelines(ln + "\n" for ln in other)

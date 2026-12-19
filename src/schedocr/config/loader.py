@@ -94,7 +94,9 @@ def save_profiles(profiles: ProfileSet, path: Path, source: str) -> None:
         "models": [_profile_doc(p) for p in sorted(profiles, key=lambda p: p.model)],
     }
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    partial = path.with_name(path.name + ".partial")
+    partial.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    partial.replace(path)  # a profile is never left half written
 
 
 def _profile_doc(p: ModelProfile) -> dict[str, Any]:

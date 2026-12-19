@@ -272,11 +272,11 @@ class PoolFuture(Future[Assembled]):
 
 class DyingPool:
     """Like a process pool: the pages in flight are assembled together, and if one of them
-    is a page of job ``poison``, the process dies and every page in flight fails with it."""
+    is a page of a ``poison`` job, the process dies and every page in flight fails with it."""
 
-    def __init__(self, poison: str) -> None:
+    def __init__(self, *poison: str) -> None:
         self.assembler = fakes.FakeAssembler()
-        self.poison = poison
+        self.poison = set(poison)
         self.pending: list[tuple[PoolFuture, PageOutputs, bool]] = []
 
     def warm_up(self) -> None:
@@ -292,7 +292,7 @@ class DyingPool:
 
     def work(self) -> None:
         batch, self.pending = self.pending, []
-        dies = any(page.page.job_id == self.poison for _, page, _ in batch)
+        dies = any(page.page.job_id in self.poison for _, page, _ in batch)
         for future, page, final in batch:
             if dies:
                 future.set_exception(BrokenProcessPool("a process died"))
@@ -310,6 +310,19 @@ def test_a_page_that_kills_its_assembly_process_fails_only_its_own_job(tmp_path:
     finished = run(InProcessPool([worker]), catalog, log, jobs=3, assembly=DyingPool("j1"))
     assert sorted(str(p.page.job_id) for p, _ in finished) == ["j0", "j0", "j2", "j2"]
     assert {e["job"] for e in read_events(log, Ev.JOB_FAILED)} == {"j1"}
+
+
+@pytest.mark.parametrize("poison", list(itertools.combinations([f"j{i}" for i in range(5)], 2)))
+def test_a_page_cleared_alone_is_not_failed_by_a_later_crash(
+    tmp_path: Path, poison: tuple[str, str]
+) -> None:
+    # every page asks for more tasks once, so it is assembled again after a solo retry
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    cat = load_catalog(catalog)
+    worker = Worker(WorkerId("w0"), fakes.FakeRuntime(), cat.models, PPStructureV3())
+    log = tmp_path / "events.jsonl"
+    run(InProcessPool([worker]), catalog, log, jobs=5, assembly=DyingPool(*poison))
+    assert {e["job"] for e in read_events(log, Ev.JOB_FAILED)} == set(poison)
 
 
 class NeverAnswers(InProcessPool):

@@ -138,5 +138,5 @@ def test_profiling_some_kinds_keeps_to_the_profile_s_gpu(tmp_path: Path) -> None
         runtime="fake",
         kinds=(TaskKind.FORMULA,),
     )
-    with pytest.raises(ValueError, match="is for gpu A, not gpu B"):
+    with pytest.raises(ValueError, match="labelled 'gpu A', not --gpu 'gpu B'"):
         session.run_session(cfg)
