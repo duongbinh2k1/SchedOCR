@@ -469,10 +469,14 @@ class Planner:
         """Some worker is alive (work left with none alive can never finish)."""
         return any(w.alive for w in self._workers.values())
 
+    def queued(self) -> dict[TaskKind, int]:
+        """Tasks waiting to run, per kind."""
+        return {k: self._book.queued(k) for k in sorted(self._workflow.kinds)}
+
     def describe(self) -> dict[str, object]:
         """A summary of the state, for a stalled run's error report."""
         return {
-            "queued": {str(k): self._book.queued(k) for k in sorted(self._workflow.kinds)},
+            "queued": {str(k): n for k, n in self.queued().items()},
             "workers": {
                 str(w.worker_id): {
                     "alive": w.alive,

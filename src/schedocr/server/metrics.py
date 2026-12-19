@@ -1,5 +1,6 @@
-"""Prometheus metrics of a serving node: a node sink that counts what its events say, and
-device memory read from NVML when Prometheus scrapes (``GET /metrics``).
+"""Prometheus metrics of a serving node: a node sink that counts what its events say, the
+HTTP requests the server answered, and device memory and utilisation read from NVML when
+Prometheus scrapes (``GET /metrics``).
 
 Device memory is device-wide: WSL2 gives no per-process figure (07-environment §7.2).
 """
@@ -23,10 +24,15 @@ from prometheus_client.registry import Collector
 from schedocr.core.events import Ev, Event
 from schedocr.core.jobs import SHORT_JOB_PAGES
 from schedocr.core.units import NS_PER_S
+from schedocr.server.app import Answered
 from schedocr.workflow.base import PageDocument, PageOutputs
 
 LATENCY_BUCKETS_S = (1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600)
 BATCH_BUCKETS_S = (0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60)
+ASSEMBLY_BUCKETS_S = (0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5)
+# how long before its deadline a job ended (below 0: late by that much)
+SLACK_BUCKETS_S = (-300, -120, -60, -30, -10, 0, 10, 30, 60, 120, 300)
+HTTP_BUCKETS_S = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10)
 
 
 class PrometheusSink:
@@ -34,7 +40,7 @@ class PrometheusSink:
         self.registry = CollectorRegistry()
         r = self.registry
         self._lock = threading.Lock()
-        self._pages: dict[str, int] = {}  # jobs in flight -> pages
+        self._jobs: dict[str, tuple[int, int]] = {}  # in flight -> pages, deadline - arrival
         self._held: dict[str, int] = {}  # worker -> allocator high-water mark
         self.jobs = Counter("schedocr_jobs_finished", "Jobs ended", ["outcome"], registry=r)
         self.on_time = Counter("schedocr_jobs_on_time", "Jobs done by their deadline", registry=r)
@@ -60,10 +66,49 @@ class PrometheusSink:
             "schedocr_model_evictions", "Model evictions", ["model"], registry=r
         )
         self.deaths = Counter("schedocr_worker_deaths", "Worker processes lost", registry=r)
+        self.restarts = Counter(
+            "schedocr_worker_restarts", "Worker processes started again", registry=r
+        )
+        self.busy = Counter(
+            "schedocr_worker_busy_seconds", "Time a worker spent running batches or loading",
+            ["worker", "activity"], registry=r,
+        )  # fmt: skip
+        self.slack = Histogram(
+            "schedocr_job_slack_seconds", "Deadline minus end of a done job (< 0: late)",
+            ["size"], buckets=SLACK_BUCKETS_S, registry=r,
+        )  # fmt: skip
+        self.queued = Gauge(
+            "schedocr_queued_tasks", "Tasks waiting for a worker", ["kind"], registry=r
+        )
+        self.assembling = Gauge(
+            "schedocr_pages_assembling", "Pages being assembled (CPU)", registry=r
+        )
+        self.to_assemble = Gauge(
+            "schedocr_pages_to_assemble", "Pages waiting for assembly", registry=r
+        )
+        self.assembly_time = Histogram(
+            "schedocr_assembly_seconds", "Assembly time of a page (one attempt)",
+            buckets=ASSEMBLY_BUCKETS_S, registry=r,
+        )  # fmt: skip
+        self.requests = Counter(
+            "schedocr_http_requests", "HTTP requests answered",
+            ["route", "method", "status"], registry=r,
+        )  # fmt: skip
+        self.request_time = Histogram(
+            "schedocr_http_request_seconds", "HTTP request time, to the last byte sent",
+            ["route", "method"], buckets=HTTP_BUCKETS_S, registry=r,
+        )  # fmt: skip
         self.held = Gauge(
             "schedocr_worker_allocator_peak_bytes", "A worker allocator's high-water mark",
             ["worker"], registry=r,
         )  # fmt: skip
+        # labels known up front start at 0: a series that appears only with its first
+        # increment hides that increment from rate() and increase()
+        for outcome in ("done", "failed"):
+            self.jobs.labels(outcome)
+        for size in ("short", "long"):
+            self.latency.labels(size)
+            self.slack.labels(size)
         Gauge("schedocr_workers", "Worker processes", registry=r).set(workers)
         Gauge("schedocr_worker_budget_bytes", "VRAM budget per worker", registry=r).set(
             budget_bytes
@@ -80,11 +125,11 @@ class PrometheusSink:
         match event.ev:
             case Ev.JOB_ARRIVED:
                 with self._lock:
-                    self._pages[f["job"]] = f["pages"]
+                    self._jobs[f["job"]] = (f["pages"], f["deadline_ns"] - f["arrival_ns"])
                 self.in_flight.inc()
             case Ev.JOB_DONE | Ev.JOB_FAILED:
                 with self._lock:
-                    pages = self._pages.pop(f["job"], 0)
+                    pages, allowed_ns = self._jobs.pop(f["job"], (0, 0))
                 self.in_flight.dec()
                 done = event.ev is Ev.JOB_DONE
                 self.jobs.labels("done" if done else "failed").inc()
@@ -93,6 +138,7 @@ class PrometheusSink:
                 if done:
                     size = "short" if pages <= SHORT_JOB_PAGES else "long"
                     self.latency.labels(size).observe(f["latency_ns"] / NS_PER_S)
+                    self.slack.labels(size).observe((allowed_ns - f["latency_ns"]) / NS_PER_S)
             case Ev.PAGE_DONE:
                 self.pages.inc()
             case Ev.BATCH_DONE:
@@ -100,6 +146,7 @@ class PrometheusSink:
                 self.batch_items.labels(f["model"]).inc(f["size"])
                 self.batch_time.labels(f["model"]).observe(f["wall_ns"] / NS_PER_S)
                 worker = f["worker"]
+                self.busy.labels(worker, "batch").inc(f["wall_ns"] / NS_PER_S)
                 with self._lock:
                     held = max(self._held.get(worker, 0), f.get("reserved_peak_bytes", 0))
                     self._held[worker] = held
@@ -108,19 +155,37 @@ class PrometheusSink:
                 self.ooms.labels(f["model"]).inc()
             case Ev.LOAD:
                 self.loads.labels(f["model"]).inc()
+                self.busy.labels(f["worker"], "load").inc(f["time_ns"] / NS_PER_S)
             case Ev.EVICT:
                 self.evictions.labels(f["model"]).inc()
             case Ev.WORKER_DIED:
                 self.deaths.inc()
+            case Ev.WORKER_RESTARTED:
+                self.restarts.inc()
+            case Ev.ASSEMBLY:
+                self.assembly_time.observe(f["time_ns"] / NS_PER_S)
+            case Ev.QUEUES:
+                for kind, n in f["tasks"].items():
+                    self.queued.labels(kind).set(n)
+                self.assembling.set(f["assembling"])
+                self.to_assemble.set(f["to_assemble"])
             case _:
                 pass
 
     def on_page(self, page: PageOutputs, doc: PageDocument) -> None:
         pass
 
+    # --- HTTP -----------------------------------------------------------------------------
+
+    def on_request(self, answered: Answered) -> None:
+        a = answered
+        self.requests.labels(a.route, a.method, str(a.status)).inc()
+        self.request_time.labels(a.route, a.method).observe(a.seconds)
+
 
 class _DeviceMemory(Collector):
-    """Device-wide used and total memory, read when scraped; nothing if NVML is missing."""
+    """Device-wide used and total memory and utilisation, read when scraped; nothing if NVML
+    is missing."""
 
     def __init__(self, device_index: int) -> None:
         self._handle = None
@@ -141,3 +206,9 @@ class _DeviceMemory(Collector):
             "schedocr_gpu_memory_used_bytes", "Device memory in use (whole GPU)", info.used
         )
         yield GaugeMetricFamily("schedocr_gpu_memory_total_bytes", "Device memory", info.total)
+        rates = self._nvml.nvmlDeviceGetUtilizationRates(self._handle)
+        yield GaugeMetricFamily(
+            "schedocr_gpu_utilization_ratio",
+            "Share of the last sample period a kernel ran on the GPU (whole GPU)",
+            rates.gpu / 100,
+        )

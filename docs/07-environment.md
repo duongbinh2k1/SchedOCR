@@ -20,7 +20,7 @@ curl localhost:8000/jobs/j1/result     # Markdown and blocks per page, once done
 
 The API is described at the top of `src/schedocr/server/app.py`. A job's deadline is its arrival + 10 s + 5 s per page. On the first SIGINT/SIGTERM the server stops taking jobs (`/ready` and new submissions answer 503), finishes those it has while still answering status and result requests, then exits; without `--out`, where results exist only in the server, it first waits (up to 60 s) until every ended job's result has been asked for. A second signal stops the HTTP side at once and the node finishes its jobs; a third aborts at once (the workers exit with the server). A Ctrl-C reaches only the server: workers and assembly processes ignore SIGINT.
 
-Monitoring: `make monitoring` starts Prometheus (`:9090`) and Grafana (`:3000`, dashboard "SchedOCR node") with Docker Compose (`deploy/`); Prometheus scrapes `/metrics` of a server on port 8000 as `host.docker.internal:8000` (`schedocr serve --port 8000`; for experiments, `PORT=8000 scripts/e<k>.sh ...` has each run's server listen there): with Docker Desktop (WSL2) the default `--host 127.0.0.1` is reachable; with Docker Engine on Linux, start the server with `--host 0.0.0.0` (or the docker bridge address). Device memory there is the whole GPU (WSL2).
+Monitoring: `make monitoring` starts Prometheus, Loki and Grafana (§7.3).
 
 Running experiments (`schedocr-bench`, a separate package that drives the product):
 
@@ -40,3 +40,37 @@ A trace is JSON lines (a `meta` header, then one job per line with its arrival t
 - **Sysmem fallback.** When the whole GPU is full, the Windows driver silently spills to system RAM instead of failing. Budgets keep the GPU below capacity, so this only matters for runs that fill the GPU; for those, set "CUDA – Sysmem Fallback Policy" to "Prefer No Sysmem Fallback" in the NVIDIA control panel and restart WSL.
 - **`make check-budget`** (`BUDGET_GIB=4` by default) first runs `env-check`, then fills a fresh worker's allocator, limited as `serve` limits it (the default profile's context + 64 MiB outside the allocator; `--profile` for another), in 64 MiB chunks: the allocator must refuse within one chunk of its limit, the worker's device memory (NVML, read again after 1 s because WSL2 readings lag) must stay within the budget + 64 MiB, and the GPU below capacity − 512 MiB. It must pass before every budget experiment.
 - Other GPU users (e.g. image-generation tools) must be stopped before experiments; `make env-check` reports GPU processes and free memory.
+
+## 7.3. Monitoring
+
+`make monitoring` starts, with Docker Compose (`deploy/`): Prometheus (`:9090`), Loki with Alloy shipping logs to it, and Grafana (`:3000`, dashboard "SchedOCR node", anonymous viewer; admin/admin to edit). It watches one server on port 8000: Prometheus scrapes `/metrics` as `host.docker.internal:8000` every 5 s. Start the server with `schedocr serve --port 8000 --log-file logs/server.log --events logs/events.jsonl`; for experiments, `PORT=8000 scripts/e<k>.sh ...` has each run's server listen there (its logs are in the run's directory). With Docker Desktop (WSL2) the default `--host 127.0.0.1` is reachable; with Docker Engine on Linux, start the server with `--host 0.0.0.0` (or the docker bridge address).
+
+The figures reported for experiments come from each run's event log, not from Prometheus (a 5 s sampling of counters); the dashboard is for watching a node while it runs.
+
+**Metrics** (`server/metrics.py`; device figures are the whole GPU on WSL2, §7.2):
+
+| Metric | What |
+|---|---|
+| `schedocr_jobs_in_flight`, `schedocr_jobs_finished_total{outcome}`, `schedocr_jobs_on_time_total`, `schedocr_pages_done_total` | jobs taken and not ended; ended (done, failed); done by their deadline; pages |
+| `schedocr_job_latency_seconds{size}`, `schedocr_job_slack_seconds{size}` | latency of done jobs from acceptance; deadline minus end (below 0: late), short (≤ 2 pages) and long jobs |
+| `schedocr_queued_tasks{kind}` | tasks waiting for a worker, per kind (from the node's `queues` event, at most once a second) |
+| `schedocr_pages_to_assemble`, `schedocr_pages_assembling`, `schedocr_assembly_seconds` | pages waiting for and in assembly (CPU processes); assembly time per attempt |
+| `schedocr_worker_busy_seconds_total{worker,activity}` | time a worker spent running batches or loading models |
+| `schedocr_batches_total{model}`, `schedocr_batch_items_total{model}`, `schedocr_batch_seconds{model}` | batches, inputs, batch wall time |
+| `schedocr_model_loads_total`, `schedocr_model_evictions_total`, `schedocr_ooms_total` (per model) | residency changes and out-of-memory errors (batches and loads) |
+| `schedocr_worker_deaths_total`, `schedocr_worker_restarts_total` | worker processes lost and started again |
+| `schedocr_worker_allocator_peak_bytes{worker}`, `schedocr_worker_budget_bytes`, `schedocr_workers` | allocator high-water mark per worker; budget; worker count |
+| `schedocr_gpu_memory_used_bytes`, `schedocr_gpu_memory_total_bytes`, `schedocr_gpu_utilization_ratio` | NVML at scrape time, whole device |
+| `schedocr_http_requests_total{route,method,status}`, `schedocr_http_request_seconds{route,method}` | requests answered, by route template (`/jobs/{job}`), and their time to the last byte |
+
+**Reading the dashboard for a bottleneck.** Its rows: overview (serving, jobs in flight, on-time rate, failures, worker deaths, GPU busy, latency, throughput, firing alerts), where work waits, workers and GPU, memory, HTTP, logs.
+
+- Overload: jobs in flight keep growing while jobs finished per minute stays flat, and the time left at the deadline goes below 0. Then look at where work waits.
+- GPU side short: tasks wait (one kind's queue grows) and the workers are busy near 100 %. "GPU time by model" shows which models take the time; more workers (if memory allows) or a cheaper model for that kind would help.
+- Memory short: tasks wait but the workers are not fully busy, with many loads and evictions (models do not stay resident) or OOMs; the allocator high-water mark sits at the budget. A larger budget per worker, or fewer kinds per worker (`placement=fixed`), would help.
+- CPU side short: pages wait for assembly while the GPU queues are short; more assembly processes (`--assembly-processes`) would help.
+- Small batches: a low mean batch size with long queues means memory limits the batch size (see the OOM count) or the work arrives spread over kinds.
+
+**Alerts** (`deploy/prometheus/alerts.yml`; no Alertmanager: they show in Prometheus' `/alerts` and in the dashboard's "Alerts" table): `SchedOCRDown` (no scrape for 2 min; fires between experiment runs too, as each run restarts the server), `WorkerDied`, `NoProgress` (jobs in flight but no page done for 10 min), `FallingBehind` (jobs in flight growing for 15 min, above 10), `LateJobs` (under 80 % on time over 15 min, at least 5 jobs), `RepeatedOoms` (5 in 5 min), `ModelThrashing` (over 2 loads a minute for 10 min), `FailedJobs`.
+
+**Logs.** Alloy ships to Loki every `server.log` and `events.jsonl` under `results/runs/` (bench runs) and `logs/` (a server started as above). Labels: `stream` (`server`, `events`), `run` (`<experiment>/<run>`, or `serve`), `level` (server log) and `ev` (event log). A server log line is `<ISO 8601 time> <level> <logger> <message>`; the access log (logger `schedocr.access`) has one line per request but Prometheus' and the readiness probe's, a 5xx at WARNING; job failures, worker deaths and restarts are logged too (`NotableEvents`); lines without a time (a traceback, output of a library) join the line before. The dashboard shows the server log and the failure events of the chosen run; any search goes in Grafana's Explore, e.g. `{stream="events", ev="job_failed"}`, `{stream="server"} |= "/jobs/j42"`, or `{stream="events"} | json | job="j42"` for every event of one job. Event-log lines keep the time they were read (their own times count from the run's start).

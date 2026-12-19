@@ -1,7 +1,9 @@
-# Prometheus and Grafana for a node started with `schedocr serve` on this machine (port 8000).
-#   docker compose -f deploy/docker-compose.yml up -d
-#   Prometheus: http://localhost:9090   Grafana: http://localhost:3000 (anonymous viewer;
-#   admin/admin to edit). Prometheus reaches the server as host.docker.internal:8000.
+# Monitoring of a node started with `schedocr serve` on this machine (port 8000):
+#   docker compose -f deploy/docker-compose.yml up -d     (or `make monitoring`)
+#   Grafana   http://localhost:3000  dashboard "SchedOCR node" (anonymous viewer; admin/admin
+#             to edit): metrics from Prometheus, logs from Loki
+#   Prometheus http://localhost:9090 (alerts: /alerts), scrapes host.docker.internal:8000
+#   Loki       logs shipped by Alloy from results/runs/ (bench runs) and logs/ (serve)
 services:
   prometheus:
     image: prom/prometheus:v2.55.1
@@ -9,6 +11,22 @@ services:
     extra_hosts: ["host.docker.internal:host-gateway"]  # Docker Engine on Linux
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+  loki:
+    image: grafana/loki:3.3.2
+    command: ["-config.file=/etc/loki/loki.yml"]
+    volumes:
+      - ./loki/loki.yml:/etc/loki/loki.yml:ro
+      - loki-data:/loki
+  alloy:
+    image: grafana/alloy:v1.5.1
+    command: ["run", "--storage.path=/var/lib/alloy/data", "/etc/alloy/config.alloy"]
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - ../results/runs:/logs/results/runs:ro
+      - ../logs:/logs/serve:ro
+      - alloy-data:/var/lib/alloy/data
+    depends_on: [loki]
   grafana:
     image: grafana/grafana:11.3.0
     ports: ["3000:3000"]
@@ -18,3 +36,7 @@ services:
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on: [prometheus, loki]
+volumes:
+  loki-data:
+  alloy-data:

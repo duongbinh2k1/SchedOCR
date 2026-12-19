@@ -106,10 +106,17 @@ def test_the_queue_finishes_once_closed_and_drained(tmp_path: Path) -> None:
 def test_prometheus_counts_what_the_events_say() -> None:
     from schedocr.server.metrics import PrometheusSink
 
+    fresh = PrometheusSink(workers=1, budget_bytes=1, device_index=99).scrape()[0].decode()
+    assert 'schedocr_jobs_finished_total{outcome="done"} 0.0' in fresh  # before any job
+
     sink = PrometheusSink(workers=2, budget_bytes=4 << 30, device_index=99)  # no such GPU
-    for ev, fields in [
-        (Ev.JOB_ARRIVED, {"job": "a", "pages": 1}),
-        (Ev.JOB_ARRIVED, {"job": "b", "pages": 30}),
+    events: list[tuple[Ev, dict[str, object]]] = [
+        (Ev.JOB_ARRIVED, {"job": "a", "pages": 1, "arrival_ns": 0, "deadline_ns": 15 * NS_PER_S}),
+        (Ev.JOB_ARRIVED, {"job": "b", "pages": 30, "arrival_ns": 0, "deadline_ns": NS_PER_S}),
+        (Ev.LOAD, {"worker": "w0", "model": "layout/m", "time_ns": 2 * NS_PER_S}),
+        (Ev.ASSEMBLY, {"page": "a-p0", "attempt": 1, "time_ns": NS_PER_S // 10}),
+        (Ev.QUEUES, {"tasks": {"layout": 4, "text_rec": 0}, "assembling": 1, "to_assemble": 2}),
+        (Ev.WORKER_RESTARTED, {"worker": "w0"}),
         (
             Ev.BATCH_DONE,
             {
@@ -123,7 +130,8 @@ def test_prometheus_counts_what_the_events_say() -> None:
         (Ev.OOM, {"worker": "w0", "model": "layout/m", "size": 3}),
         (Ev.JOB_DONE, {"job": "a", "latency_ns": 3 * NS_PER_S, "on_time": True}),
         (Ev.JOB_FAILED, {"job": "b", "latency_ns": NS_PER_S, "reason": "x"}),
-    ]:
+    ]
+    for ev, fields in events:
         sink.on_event(Event(ev, 0, fields))
     text = sink.scrape()[0].decode()
     for line in [
@@ -136,6 +144,16 @@ def test_prometheus_counts_what_the_events_say() -> None:
         'schedocr_ooms_total{model="layout/m"} 1.0',
         'schedocr_worker_allocator_peak_bytes{worker="w0"} 5.0',
         "schedocr_workers 2.0",
+        'schedocr_worker_busy_seconds_total{activity="batch",worker="w0"} 1.0',
+        'schedocr_worker_busy_seconds_total{activity="load",worker="w0"} 2.0',
+        'schedocr_job_slack_seconds_bucket{le="10.0",size="short"} 0.0',  # 15 - 3 = 12 s
+        'schedocr_job_slack_seconds_bucket{le="30.0",size="short"} 1.0',
+        'schedocr_queued_tasks{kind="layout"} 4.0',
+        "schedocr_pages_assembling 1.0",
+        "schedocr_pages_to_assemble 2.0",
+        "schedocr_assembly_seconds_count 1.0",
+        "schedocr_worker_restarts_total 1.0",
+        'schedocr_job_latency_seconds_count{size="long"} 0.0',  # there before any long job
     ]:
         assert line in text, line
 
@@ -269,3 +287,100 @@ def test_after_uvicorn_stops_one_more_signal_aborts() -> None:
     finally:
         for s in run.STOP_SIGNALS:
             signal.signal(s, before)
+
+
+def test_every_answered_request_is_reported_with_its_route_template(tmp_path: Path) -> None:
+    from schedocr.server.app import Answered
+
+    s = Server(tmp_path)
+    seen: list[Answered] = []
+    http = TestClient(
+        make_app(s.intake, s.store, lambda: s.now, lambda: True, {}, on_request=seen.append)
+    )
+    http.post("/jobs", params={"id": "j1"}, files=[("file", ("a.png", png(), "image/png"))])
+    http.get("/jobs/j1")
+    http.get("/jobs/nope")
+    http.get("/no/such/path")
+    got = [(a.route, a.method, a.path, a.status) for a in seen]
+    assert got == [
+        ("/jobs", "POST", "/jobs", 202),
+        ("/jobs/{job}", "GET", "/jobs/j1", 200),
+        ("/jobs/{job}", "GET", "/jobs/nope", 404),
+        ("unmatched", "GET", "/no/such/path", 404),
+    ]
+    assert all(a.seconds >= 0 for a in seen)
+
+
+def test_the_access_log_leaves_out_probes_and_metrics(caplog: pytest.LogCaptureFixture) -> None:
+    from schedocr.server.app import Answered
+    from schedocr.server.metrics import PrometheusSink
+    from schedocr.server.run import _observer
+
+    metrics = PrometheusSink(workers=1, budget_bytes=1, device_index=99)
+    observe = _observer(metrics)
+    with caplog.at_level("INFO", logger="schedocr.access"):
+        for route, path in [("/metrics", "/metrics"), ("/ready", "/ready"), ("/jobs", "/jobs")]:
+            observe(Answered(route, "GET", path, 200, 0.002))
+    assert [r.getMessage() for r in caplog.records] == ["GET /jobs 200 2.0 ms"]
+    text = metrics.scrape()[0].decode()
+    assert 'schedocr_http_requests_total{method="GET",route="/metrics",status="200"} 1.0' in text
+
+
+def test_device_memory_and_utilisation_come_from_nvml_when_scraped() -> None:
+    from types import SimpleNamespace
+
+    from schedocr.server import metrics as m
+
+    nvml = SimpleNamespace(
+        nvmlDeviceGetMemoryInfo=lambda h: SimpleNamespace(used=3, total=16),
+        nvmlDeviceGetUtilizationRates=lambda h: SimpleNamespace(gpu=37),
+    )
+    device = m._DeviceMemory(99)  # no such GPU: then given a fake one
+    device._nvml, device._handle = nvml, object()
+    got = {f.name: f.samples[0].value for f in device.collect()}
+    assert got == {
+        "schedocr_gpu_memory_used_bytes": 3,
+        "schedocr_gpu_memory_total_bytes": 16,
+        "schedocr_gpu_utilization_ratio": 0.37,
+    }
+
+
+def test_the_server_log_has_an_iso_time_level_and_logger(tmp_path: Path) -> None:
+    import logging
+    import re
+    from datetime import datetime
+
+    from schedocr.server.run import setup_logging
+
+    root = logging.getLogger()
+    before = (root.handlers[:], root.level)
+    try:
+        setup_logging(tmp_path / "logs" / "server.log")  # its folder is made
+        logging.getLogger("schedocr.access").info("GET /jobs 200 1.0 ms")
+    finally:
+        for handler in root.handlers:
+            handler.close()
+        root.handlers, root.level = before[0], before[1]
+    [line] = (tmp_path / "logs" / "server.log").read_text().splitlines()
+    when, rest = line.split(" ", 1)
+    assert rest == "INFO schedocr.access GET /jobs 200 1.0 ms"
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}[+-]\d\d:\d\d", when)
+    assert abs(datetime.fromisoformat(when).timestamp() - datetime.now().timestamp()) < 60
+
+
+def test_the_server_log_tells_failures_and_server_errors(caplog: pytest.LogCaptureFixture) -> None:
+    from schedocr.server.app import Answered
+    from schedocr.server.metrics import PrometheusSink
+    from schedocr.server.run import NotableEvents, _observer
+
+    notable = NotableEvents()
+    with caplog.at_level("INFO"):
+        notable.on_event(Event(Ev.JOB_FAILED, 0, {"job": "j1", "reason": "out of memory"}))
+        notable.on_event(Event(Ev.WORKER_DIED, 0, {"worker": "w0", "reason": "exit 1"}))
+        notable.on_event(Event(Ev.PAGE_DONE, 0, {"page": "j2-p0", "job": "j2"}))  # not told
+        _observer(PrometheusSink(1, 1, 99))(Answered("/jobs", "POST", "/jobs", 500, 0.1))
+    assert [(r.levelname, r.getMessage()) for r in caplog.records] == [
+        ("WARNING", "job j1 failed: out of memory"),
+        ("WARNING", "worker w0 died: exit 1"),
+        ("WARNING", "POST /jobs 500 100.0 ms"),
+    ]

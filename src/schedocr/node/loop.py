@@ -42,6 +42,8 @@ RESTART_WINDOW_NS = 3600 * NS_PER_S
 STALL_NS = 300_000_000_000
 # The same while a worker runs a command: one batch may take minutes, a hung one never ends.
 RUN_STALL_NS = 1_800_000_000_000
+# Queue lengths are reported (a ``queues`` event) when they change, at most this often.
+QUEUES_EVERY_NS = NS_PER_S
 
 
 @dataclass(slots=True)
@@ -100,6 +102,8 @@ class Node:
         self._pages: dict[PageId, Page] = {}
         self._attempts: dict[PageId, int] = {}
         self._assembling: list[_Assembling] = []
+        self._queues: dict[str, object] = {}  # last reported (QUEUES)
+        self._queues_at = -QUEUES_EVERY_NS
         # pages whose assembly process died once: assembled again alone, and a second
         # death fails their job
         self._assembly_crashed: set[PageId] = set()
@@ -130,6 +134,7 @@ class Node:
                 self._progress_ns = now
             self._flush()
             self._collect_assembled()
+            self._report_queues(now)
             if not self._planner.idle and not self._planner.can_progress:
                 raise RuntimeError("no live worker can run the remaining work")
             limit = RUN_STALL_NS if self._planner.running else STALL_NS
@@ -144,6 +149,7 @@ class Node:
                     self._restart(result.worker)  # may take minutes: it warms the worker up
                 self._progress_ns = self._now()
         self._flush()
+        self._report_queues(self._now(), force=True)
         self._record(Event(Ev.RUN_END, self._now()))
 
     def _restart(self, worker: WorkerId) -> None:
@@ -306,6 +312,21 @@ class Node:
         self._assembly_crashed.discard(page_id)
         self._images.release(page_id)
         self._shipping.finished(page_id)
+
+    def _report_queues(self, now: int, *, force: bool = False) -> None:
+        """What waits where: tasks per kind for the GPU, pages for assembly (in it, and
+        waiting for it). Only when it changed, and at most once per ``QUEUES_EVERY_NS``."""
+        if not force and now - self._queues_at < QUEUES_EVERY_NS:
+            return
+        queues = {
+            "tasks": {str(k): n for k, n in self._planner.queued().items()},
+            "assembling": len(self._assembling),
+            "to_assemble": len(self._to_assemble) + len(self._suspects),
+        }
+        if queues == self._queues:
+            return
+        self._queues_at, self._queues = now, queues
+        self._record(Event(Ev.QUEUES, now, queues))
 
     def _record(self, event: Event) -> None:
         for sink in self._sinks:

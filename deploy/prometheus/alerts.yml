@@ -1,0 +1,52 @@
+# Alerts on a serving node. There is no Alertmanager: firing alerts show in Prometheus
+# (:9090/alerts) and in the dashboard's "Alerts" table (the ALERTS series).
+# Between bench runs the server restarts, so SchedOCRDown can fire during experiments.
+groups:
+  - name: schedocr
+    rules:
+      - alert: SchedOCRDown
+        expr: up{job="schedocr"} == 0
+        for: 2m
+        annotations:
+          summary: Prometheus cannot reach the server on :8000
+
+      - alert: WorkerDied
+        expr: increase(schedocr_worker_deaths_total[10m]) > 0
+        annotations:
+          summary: a worker process died in the last 10 minutes (it is restarted, at most 3 times an hour)
+
+      - alert: NoProgress
+        expr: schedocr_jobs_in_flight > 0 and sum(increase(schedocr_pages_done_total[5m])) == 0
+        for: 5m
+        annotations:
+          summary: jobs are in flight but no page has finished for 10 minutes
+
+      - alert: FallingBehind
+        expr: deriv(schedocr_jobs_in_flight[15m]) > 0 and schedocr_jobs_in_flight > 10
+        for: 15m
+        annotations:
+          summary: jobs arrive faster than they finish (jobs in flight keep growing)
+
+      - alert: LateJobs
+        expr: >
+          sum(increase(schedocr_jobs_on_time_total[15m]))
+          / sum(increase(schedocr_jobs_finished_total[15m])) < 0.8
+          and sum(increase(schedocr_jobs_finished_total[15m])) >= 5
+        annotations:
+          summary: fewer than 80 % of the jobs of the last 15 minutes met their deadline
+
+      - alert: RepeatedOoms
+        expr: sum(increase(schedocr_ooms_total[5m])) >= 5
+        annotations:
+          summary: 5 or more out-of-memory errors in 5 minutes (budget too small for the load?)
+
+      - alert: ModelThrashing
+        expr: sum(rate(schedocr_model_loads_total[10m])) * 60 > 2
+        for: 10m
+        annotations:
+          summary: more than 2 model loads a minute for 10 minutes (budget too small to keep the models resident?)
+
+      - alert: FailedJobs
+        expr: sum(increase(schedocr_jobs_finished_total{outcome="failed"}[15m])) > 0
+        annotations:
+          summary: a job failed in the last 15 minutes (see the server log)
