@@ -14,7 +14,8 @@
 #   - a stored trace must be what the generator makes now, or the script stops;
 #   - at the end, `schedocr-bench report` over the experiment's runs goes to
 #     results/<experiment>.txt (runs that are not reported are named there, with the reason).
-# DRY=1 prints the commands instead of running them.
+# DRY=1 prints the commands instead of running them; PORT=8000 has every server listen where
+# `make monitoring` (Prometheus, Grafana) looks.
 
 set -euo pipefail
 shopt -s inherit_errexit  # a failure inside $(...) stops the script too
@@ -24,6 +25,7 @@ export LD_LIBRARY_PATH=/usr/lib/wsl/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 BENCH=(.venv/bin/python -m schedocr_bench.cli)
 REPEATS=${REPEATS:-1}
 DRY=${DRY:-}
+PORT=${PORT:-}  # PORT=8000: the servers listen where `make monitoring` looks
 TRACES=results/traces
 RUNS=results/runs
 
@@ -83,9 +85,14 @@ if recorded.get("commit") != head:
     sys.exit(1)
 if "replay" not in argv:
     sys.exit(1)
-then = argv[argv.index("replay"):]
-then = then[: then.index("--out")] + then[then.index("--out") + 2 :] if "--out" in then else then
-sys.exit(0 if then == now[now.index("replay"):] else 1)
+def setting(args):  # what makes the run: neither where it goes nor the server's port
+    args = list(args[args.index("replay"):])
+    for option in ("--out", "--port"):
+        while option in args:
+            i = args.index(option)
+            del args[i : i + 2]
+    return args
+sys.exit(0 if setting(argv) == setting(now) else 1)
 PY
 }
 
@@ -106,7 +113,7 @@ run() {
   fi
   if [ -n "$DRY" ]; then
     if [ -z "$same" ]; then echo "  (another command or commit made $out: it would be moved aside)"; fi
-    echo "  $* --out $out"
+    echo "  $* --out $out${PORT:+ --port $PORT}"
     return
   fi
   if [ -f "$out/verdict.json" ] && ! grep -q '"CRASHED' "$out/verdict.json"; then
@@ -121,7 +128,7 @@ run() {
   rm -rf "$out"
   mkdir -p "$(dirname "$out")"
   say "$out: running"
-  if "$@" --out "$out" >"$out.log" 2>&1; then
+  if "$@" --out "$out" ${PORT:+--port "$PORT"} >"$out.log" 2>&1; then
     "${BENCH[@]}" report "$out" >/dev/null || true
     say "$out: $(tail -1 "$out.log")"
   else
