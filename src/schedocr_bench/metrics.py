@@ -38,7 +38,7 @@ class RunMetrics:
     short_job_p95_s: float  # latency of jobs of <= SHORT_JOB_PAGES pages
     long_job_s_per_page: float  # median latency per page of longer jobs
     batches: int
-    ooms: int
+    ooms: int  # out of memory: batches and model loads (an oom event of size 0)
     loads: int
     evictions: int
     peak_bytes: Mapping[str, int]  # per worker: largest device reading after a batch
