@@ -11,6 +11,7 @@ from schedocr.core.contracts import (
     FormulaOutput,
     LayoutOutput,
     Region,
+    TableOutput,
     TaskOutput,
     TextDetOutput,
     TextLine,
@@ -92,3 +93,36 @@ def test_the_final_attempt_assembles_with_what_it_has() -> None:
 
     doc = PaddleXAssembler().assemble(_page(), np.full((600, 800, 3), 255, np.uint8), final=True)
     assert isinstance(doc, PageDocument) and "Second line." in doc.markdown
+
+
+def test_a_table_region_that_got_no_task_takes_no_table_result() -> None:
+    import itertools
+
+    from schedocr.workflow.ppstructure.assemble import PaddleXAssembler
+    from schedocr.workflow.ppstructure.workflow import PPStructureV3
+
+    ids = itertools.count(1)
+    new_id = lambda: TaskId(next(ids))  # noqa: E731
+    layout = Task(new_id(), TaskKind.LAYOUT, PAGE.page_id, PAGE.job_id, 800, 600)
+    regions = LayoutOutput(
+        (
+            Region((100, 100, 100, 200), "table", 0.9),  # no width: no task
+            Region((100, 300, 500, 400), "table", 0.9),
+        )
+    )
+    children = PPStructureV3().children(layout, regions, new_id)
+    assert [c.kind for c in children] == [TaskKind.TEXT_DET, TaskKind.TABLE]
+    cell = ((0, 0), (400, 0), (400, 100), (0, 100))
+    outputs: dict[TaskId, TaskOutput] = {layout.task_id: regions}
+    for c in children:
+        outputs[c.task_id] = (
+            TextDetOutput(())
+            if c.kind is TaskKind.TEXT_DET
+            else TableOutput(("<tr>", "<td></td>", "</tr>"), (cell,))
+        )
+    tasks = {t.task_id: t for t in (layout, *children)}
+    image = np.full((600, 800, 3), 255, np.uint8)
+    doc = PaddleXAssembler().assemble(PageOutputs(PAGE, tasks, outputs), image, final=True)
+    assert isinstance(doc, PageDocument)
+    [block] = [b for b in doc.blocks if b.label == "table"]
+    assert block.box == (100, 300, 500, 400) and "<td>" in block.content

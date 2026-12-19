@@ -74,6 +74,7 @@ def test_a_trace_is_replayed_into_a_result_directory(
     assert config["workers"] == 2 and config["trace"] == {"kind": "test"}
     # the budget split as the server applied it
     assert config["server"]["outside_allocator_bytes"] == outside_allocator(50)
+    assert config["outside_allocator_bytes"] == outside_allocator(50)
     assert config["server"]["allocator_limit_bytes"] == GIB - outside_allocator(50)
 
     sent = [json.loads(line) for line in (out / "client.jsonl").read_text().splitlines()]

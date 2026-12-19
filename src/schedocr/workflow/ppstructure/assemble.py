@@ -51,7 +51,7 @@ from schedocr.core.jobs import Task
 from schedocr.core.kinds import TaskKind
 from schedocr.workflow.base import Block, NeedsTasks, PageDocument, PageOutputs, TaskRequest
 from schedocr.workflow.ppstructure.inputs import paint_white
-from schedocr.workflow.ppstructure.workflow import MASK_ATTR
+from schedocr.workflow.ppstructure.workflow import MASK_ATTR, TABLE_LABELS, clip
 
 # A recognition task assembly asked for carries this attribute.
 ASSEMBLY_ATTR = "assembly"
@@ -108,10 +108,14 @@ class PaddleXAssembler:
         if image.shape[:2] != (page.page.height, page.page.width):
             raise ValueError(f"image {image.shape[:2]} is not page {page.page.page_id}")
         parts = _parts(page)
+        page_box = (0, 0, page.page.width, page.page.height)
         layout = {
             "boxes": [
                 {"label": r.label, "score": r.score, "coordinate": list(map(float, r.box))}
                 for r in parts.regions
+                # PaddleX gives the n-th table region the n-th table result: a table region
+                # that got no task (nothing of it inside the page) must not take a place
+                if r.label not in TABLE_LABELS or clip(r.box, page_box) is not None
             ]
         }
         formulas = [

@@ -58,13 +58,16 @@ def test_page_images_are_read_once_and_checked_against_the_page() -> None:
     images.close()
 
 
-def test_pages_are_read_ahead_only_up_to_the_limit() -> None:
+def test_pages_are_read_ahead_only_up_to_the_limit_and_a_needed_page_does_not_wait() -> None:
     import threading
 
     reads: list[str] = []
     lock = threading.Lock()
+    slow = threading.Event()
 
     def read(page: Page) -> np.ndarray:
+        if page.page_id == "p0":
+            assert slow.wait(10)  # the read-ahead is stuck on p0
         with lock:
             reads.append(page.page_id)
         return np.zeros((10, 20, 3), dtype=np.uint8)
@@ -73,8 +76,10 @@ def test_pages_are_read_ahead_only_up_to_the_limit() -> None:
     pages = [Page(PageId(f"p{i}"), JobId("j"), i, 20, 10) for i in range(5)]
     for page in pages:
         images.prefetch(page)
-    images.get(pages[4])  # needed now: decoded at once, the read-ahead stays at 2
-    assert sorted(reads) == ["p0", "p1", "p4"]
+    images.get(pages[4])  # needed now: decoded while the read-ahead waits
+    images.get(pages[1])  # read ahead, not started: moved to the threads for pages needed now
+    assert reads == ["p4", "p1"]  # the read-ahead itself is still stuck on p0
+    slow.set()
     for page in pages[:4]:
         images.get(page)
     images.close()
