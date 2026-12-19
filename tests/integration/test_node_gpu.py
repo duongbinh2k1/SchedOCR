@@ -15,9 +15,9 @@ from schedocr.core.jobs import Job, Page
 from schedocr.core.units import GIB
 from schedocr.eventlog import EventLog, read_events
 from schedocr.node.build import NodeConfig, start_node
-from schedocr.node.render import describe, render
 from schedocr.node.sinks import LogSink
 from schedocr.node.sources import Arrival, ScheduledJobs
+from schedocr.pages import describe, render
 from schedocr.planner.policies import BASELINES
 
 pytestmark = pytest.mark.gpu

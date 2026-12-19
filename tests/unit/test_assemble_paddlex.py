@@ -102,7 +102,10 @@ def test_a_table_region_that_got_no_task_takes_no_table_result() -> None:
     from schedocr.workflow.ppstructure.workflow import PPStructureV3
 
     ids = itertools.count(1)
-    new_id = lambda: TaskId(next(ids))  # noqa: E731
+
+    def new_id() -> TaskId:
+        return TaskId(next(ids))
+
     layout = Task(new_id(), TaskKind.LAYOUT, PAGE.page_id, PAGE.job_id, 800, 600)
     regions = LayoutOutput(
         (

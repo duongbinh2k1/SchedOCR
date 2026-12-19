@@ -21,9 +21,9 @@ from schedocr.core.events import Ev, Event
 from schedocr.core.ids import JobId, PageId, WorkerId
 from schedocr.core.jobs import Job, Page
 from schedocr.core.units import NS_PER_S, Clock
-from schedocr.node.assembly import Assembled, Assembly
+from schedocr.node.assembly import Assembled, Assembly, crashed
+from schedocr.node.images import PageImages
 from schedocr.node.pool import WorkerPool
-from schedocr.node.render import PageImages
 from schedocr.node.sinks import NodeSink
 from schedocr.node.sources import JobSource
 from schedocr.planner.planner import Planner
@@ -52,10 +52,11 @@ class _Shipping:
     to_drop: dict[WorkerId, list[PageId]] = field(default_factory=dict)
 
     def missing(self, worker: WorkerId, pages: Iterable[PageId]) -> list[PageId]:
-        held = self.held.setdefault(worker, set())
-        new = [p for p in dict.fromkeys(pages) if p not in held]
-        held.update(new)
-        return new
+        held = self.held.get(worker, set())
+        return [p for p in dict.fromkeys(pages) if p not in held]
+
+    def shipped(self, worker: WorkerId, pages: Iterable[PageId]) -> None:
+        self.held.setdefault(worker, set()).update(pages)
 
     def finished(self, page_id: PageId) -> None:
         for worker, held in self.held.items():
@@ -98,6 +99,8 @@ class Node:
         self._pages: dict[PageId, Page] = {}
         self._attempts: dict[PageId, int] = {}
         self._assembling: list[_Assembling] = []
+        # pages whose assembly process died once: a second death fails their job
+        self._assembly_crashed: set[PageId] = set()
         self._start = 0
         self._restarts: dict[WorkerId, list[int]] = {}  # when each worker was restarted
         self._progress_ns = 0  # when something last happened
@@ -178,6 +181,9 @@ class Node:
                 return
             if len(tasks) < len(command.tasks):
                 command = Run(worker, command.model, tasks)
+            # a page read before a sibling failed its job is not sent either
+            put = {p: image for p, image in put.items() if p in self._pages}
+            self._shipping.shipped(worker, put)
         self._pool.send(worker, Request(command, put, self._shipping.drops(worker)))
 
     def _image(self, page: Page) -> Image | None:
@@ -199,7 +205,7 @@ class Node:
             if event.ev is Ev.JOB_FAILED:
                 self._forget_job_pages(JobId(event.fields["job"]))
         for page in self._planner.take_ready():
-            if page.page.page_id not in self._pages:
+            if not self._live(page.page):
                 continue  # its job failed
             image = self._image(page.page)
             if image is None:
@@ -215,21 +221,33 @@ class Node:
             if not item.future.done():
                 still.append(item)
                 continue
-            self._assembled(item)
+            again = self._assembled(item)
+            if again is not None:
+                still.append(again)
         self._assembling = still
         self._flush()
 
-    def _assembled(self, item: _Assembling) -> None:
+    def _assembled(self, item: _Assembling) -> _Assembling | None:
+        """Handle a finished assembly; the page's new assembly if it must be done again."""
         page = item.page.page
         now = self._now()
         self._progress_ns = now
-        if page.page_id not in self._pages:
-            return  # its job failed meanwhile
+        if not self._live(page):
+            return None  # its job failed meanwhile (its id may have come back with a new job)
         try:
             done = item.future.result()
         except Exception as e:
+            if crashed(e) and page.page_id not in self._assembly_crashed:
+                # its process died, maybe over another page: once more, as for workers (§2.5)
+                self._assembly_crashed.add(page.page_id)
+                image = self._image(page)
+                if image is None:
+                    return None
+                final = item.attempt >= MAX_ASSEMBLY_ATTEMPTS
+                future = self._assembly.submit(item.page, image, final=final)
+                return _Assembling(item.page, item.attempt, future)
             self._fail(page.job_id, f"assembly of {page.page_id}: {e!r}")
-            return
+            return None
         more = len(done.result.requests) if isinstance(done.result, NeedsTasks) else 0
         self._record(
             Event(
@@ -248,11 +266,17 @@ class Node:
                 self._planner.extend_page(page.page_id, done.result.requests, now)
             except ValueError as e:  # the assembler asked for tasks the workflow cannot run
                 self._fail(page.job_id, f"assembly of {page.page_id}: {e}")
-            return
+            return None
         self._planner.complete_page(page.page_id, now)
         self._release(page.page_id)
         for sink in self._sinks:
             sink.on_page(item.page, done.result)
+        return None
+
+    def _live(self, page: Page) -> bool:
+        """The page belongs to a job still in the run: the same object, not just the same id,
+        since a client may submit a failed job's id again while its assembly is under way."""
+        return self._pages.get(page.page_id) is page
 
     def _forget_job_pages(self, job_id: JobId) -> None:
         for page_id in [p for p, page in self._pages.items() if page.job_id == job_id]:
@@ -261,6 +285,7 @@ class Node:
     def _release(self, page_id: PageId) -> None:
         self._pages.pop(page_id, None)
         self._attempts.pop(page_id, None)
+        self._assembly_crashed.discard(page_id)
         self._images.release(page_id)
         self._shipping.finished(page_id)
 

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Annotated
 
 import typer
 
+from schedocr.config import defaults
 from schedocr.core.units import gib_to_bytes
 
 if TYPE_CHECKING:
@@ -67,8 +68,8 @@ def replay(
         typer.Option("--set", help="Override one policy switch of the baseline: switch=value."),
     ] = None,
     pages_root: Path = DATASET / "images",
-    catalog: Path = Path("configs/models.yaml"),
-    profile: Path = Path("configs/profiles/rtx5060ti_20261216.yaml"),
+    catalog: Path = defaults.CATALOG,
+    profile: Path = defaults.PROFILE,
     assembly_processes: int = 2,
     device: int = 0,
     overwrite: Annotated[bool, typer.Option(help="Replace results already in --out.")] = False,

@@ -13,7 +13,7 @@ from schedocr.core.contracts import Image
 from schedocr.core.ids import JobId, PageId, TaskId
 from schedocr.core.jobs import Job, Page, Task
 from schedocr.core.kinds import ModelKey, TaskKind
-from schedocr.node.render import IMAGE_SUFFIXES, PageRef, render
+from schedocr.pages import IMAGE_SUFFIXES, PageRef, render
 from schedocr.worker.worker import Worker
 from schedocr.workflow.base import NewTaskId, Workflow
 
@@ -28,7 +28,7 @@ def page_paths(directory: Path, seed: int) -> list[Path]:
 
 
 def read_page(path: Path, index: int) -> tuple[Page, Image]:
-    """A page image decoded as the node decodes it (``node.render``)."""
+    """A page image decoded as the node decodes it (``schedocr.pages``)."""
     image = render(PageRef(path))
     h, w = image.shape[:2]
     return Page(PageId(f"p{index}"), JobId(f"j{index}"), 0, w, h), image

@@ -76,9 +76,18 @@ class RunOom:
 
 
 @dataclass(frozen=True, slots=True)
+class LoadOom:
+    """Loading ran out of memory (the weights, or the warm-up input run after them); the
+    worker holds nothing of the model."""
+
+    worker: WorkerId
+    model: ModelKey
+
+
+@dataclass(frozen=True, slots=True)
 class WorkerDied:
     worker: WorkerId
     reason: str
 
 
-Result: TypeAlias = Loaded | Evicted | RunDone | RunOom | WorkerDied
+Result: TypeAlias = Loaded | LoadOom | Evicted | RunDone | RunOom | WorkerDied

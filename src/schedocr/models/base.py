@@ -17,7 +17,8 @@ class ModelAdapter(Protocol):
 
     - ``load`` puts the model on the runtime's device and warms it up, so the first real
       batch pays no one-off setup; ``spec`` is known from then on (it may depend on the
-      model's own files).
+      model's own files). When it runs out of memory, it lets go of whatever it loaded and
+      raises :class:`schedocr.core.errors.OutOfMemory`.
     - ``run`` returns one output per input, in order; it raises
       :class:`schedocr.core.errors.OutOfMemory` when the batch does not fit, and the model
       must still work afterwards.

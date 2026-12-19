@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 
 from helpers import job, profile
@@ -9,6 +11,7 @@ from schedocr.core.commands import (
     Evict,
     Load,
     Loaded,
+    LoadOom,
     Run,
     RunOom,
     WorkerDied,
@@ -146,6 +149,50 @@ def test_fixed_batches_make_room_for_an_input_that_failed_alone() -> None:
     events = p.take_events()
     assert [e.fields["job"] for e in events if e.ev is Ev.JOB_DONE] == ["a"]
     assert ooms > 0 and any(e.ev is Ev.EVICT for e in events)
+
+
+def _run_with_load_ooms(p: Planner, fails: Callable[[set[ModelKey]], bool]) -> list[Event]:
+    """Drive ``p``; loading formula runs out of memory when ``fails(resident)``."""
+    resident: set[ModelKey] = set()
+    now = 0
+    while not p.idle:
+        now += 10
+        commands = p.step(now)
+        if not commands and p.idle:
+            break
+        assert commands, "the planner stalled"
+        for cmd in commands:
+            if isinstance(cmd, Load) and cmd.model.kind is TaskKind.FORMULA and fails(resident):
+                p.on_result(LoadOom(cmd.worker, cmd.model), now)
+                continue
+            if isinstance(cmd, Load):
+                resident.add(cmd.model)
+            elif isinstance(cmd, Evict):
+                resident.discard(cmd.model)
+            p.on_result(execute(cmd), now)
+        complete_ready(p, now)
+        assert now < 10_000
+    return p.take_events()
+
+
+def test_a_load_that_runs_out_of_memory_is_retried_with_more_room() -> None:
+    p = planner()
+    p.submit(job("a"), 0)
+    events = _run_with_load_ooms(p, lambda resident: len(resident) > 1)
+    assert [e.fields["job"] for e in events if e.ev is Ev.JOB_DONE] == ["a"]
+    rooms = [e.fields["room_bytes"] for e in events if e.ev is Ev.OOM and e.fields["size"] == 0]
+    assert rooms and rooms == sorted(set(rooms))  # each attempt with more room than the last
+    assert any(e.ev is Ev.EVICT for e in events)
+
+
+def test_a_model_that_cannot_load_even_alone_fails_its_jobs_and_the_run_goes_on() -> None:
+    p = planner()
+    p.submit(job("a"), 0)
+    p.submit(job("b"), 1)
+    events = _run_with_load_ooms(p, lambda resident: True)
+    failed = [e for e in events if e.ev is Ev.JOB_FAILED]
+    assert {e.fields["job"] for e in failed} == {"a", "b"}
+    assert all("does not fit" in e.fields["reason"] for e in failed)
 
 
 def test_work_of_a_dead_worker_moves_to_another() -> None:

@@ -3,18 +3,25 @@ theirs), without running leaf kinds more than needed."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from types import ModuleType
 
 import cv2
 import numpy as np
 import pytest
 
 import fakes
+from helpers import profile
 from schedocr.config.loader import load_catalog
 from schedocr.core.commands import Command, Result, Run
 from schedocr.core.ids import WorkerId
-from schedocr.core.kinds import TaskKind
+from schedocr.core.kinds import ModelKey, TaskKind
+from schedocr.core.profile import ProfileSet
+from schedocr.profiling.build import ModelReport
+from schedocr.profiling.fit import CostFit
 from schedocr.profiling.inputs import LEAF_AFTER, collect_tasks
+from schedocr.profiling.measure import LoadSample
 from schedocr.worker.worker import Worker
 from schedocr.workflow.ppstructure.workflow import PPStructureV3
 
@@ -61,7 +68,12 @@ def test_a_profiling_session_loads_its_plugins_and_builds_their_runtime(
 
     imported: list[str] = []
     real = importlib.import_module
-    monkeypatch.setattr(session.importlib, "import_module", lambda m: imported.append(m) or real(m))
+
+    def spy(name: str) -> ModuleType:
+        imported.append(name)
+        return real(name)
+
+    monkeypatch.setattr(importlib, "import_module", spy)
     cfg = session.SessionConfig(
         catalog=fakes.fake_catalog(tmp_path / "models.yaml"),
         pages=tmp_path,
@@ -73,3 +85,40 @@ def test_a_profiling_session_loads_its_plugins_and_builds_their_runtime(
     _, _, runtime = session._start(cfg)
     assert imported[-1] == "fakes" and isinstance(runtime, fakes.FakeRuntime)
     assert runtime.budget is not None  # configured before any model loads
+
+
+def _report(model: ModelKey, load_ns: int) -> ModelReport:
+    fit = CostFit(0.0, 0.0, 0.0, 0.0, 0.0)
+    return ModelReport(model, (LoadSample(load_ns, 1, 100),), (), fit, fit)
+
+
+def test_profiling_some_kinds_updates_them_in_the_existing_profile(tmp_path: Path) -> None:
+    from schedocr.config.loader import load_profiles, save_profiles
+    from schedocr.profiling import session
+
+    out = tmp_path / "p.yaml"
+    old = [profile(k, "old") for k in (TaskKind.FORMULA, TaskKind.LAYOUT)]
+    save_profiles(ProfileSet("gpu", 777, old), out, "first run")
+    session.save_samples([_report(p.model, 1) for p in old], session.samples_path(out))
+    new = profile(TaskKind.FORMULA, "new")
+    session._update(out, [new], [_report(new.model, 2)], "second run")
+    updated = load_profiles(out)
+    assert updated.context_bytes == 777  # measured after every model ran: kept
+    assert sorted(str(p.model) for p in updated) == ["formula/new", "layout/old"]
+    samples = session.samples_path(out).read_text().splitlines()
+    assert sorted(json.loads(s)["model"] for s in samples) == ["formula/new", "layout/old"]
+
+
+def test_profiling_some_kinds_needs_a_profile_to_update(tmp_path: Path) -> None:
+    from schedocr.profiling import session
+
+    cfg = session.SessionConfig(
+        catalog=fakes.fake_catalog(tmp_path / "models.yaml"),
+        pages=tmp_path,
+        out=tmp_path / "missing.yaml",
+        gpu="none",
+        runtime="fake",
+        kinds=(TaskKind.FORMULA,),
+    )
+    with pytest.raises(FileNotFoundError, match="updates an existing profile"):
+        session.run_session(cfg)

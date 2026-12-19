@@ -2,7 +2,9 @@
 
 ``ProcessAssembly`` assembles pages in CPU processes (the assembler may take seconds per page
 and import heavy libraries; it must not stall the GPU loop). ``InlineAssembly`` assembles in
-the calling thread (tests, debugging). Both return futures the loop polls.
+the calling thread (tests, debugging). Both return futures the loop polls. A future fails
+with an error for which :func:`crashed` is true when the process holding its page died; the
+page itself may not be the one that killed it.
 """
 
 from __future__ import annotations
@@ -36,6 +38,11 @@ class Assembly(Protocol):
     def submit(self, page: PageOutputs, image: Image, final: bool) -> Future[Assembled]: ...
 
     def close(self) -> None: ...
+
+
+def crashed(error: BaseException) -> bool:
+    """The page's assembly failed because its process died, not because of the page alone."""
+    return isinstance(error, BrokenProcessPool)
 
 
 class InlineAssembly:

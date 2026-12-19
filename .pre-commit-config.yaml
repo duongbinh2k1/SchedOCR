@@ -23,7 +23,7 @@ repos:
         types: [python]
       - id: mypy
         name: mypy
-        entry: .venv/bin/python -m mypy src
+        entry: .venv/bin/python -m mypy src tests
         language: system
         types: [python]
         pass_filenames: false

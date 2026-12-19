@@ -19,7 +19,7 @@ from typing import BinaryIO
 from schedocr.core.events import Ev, Event
 from schedocr.core.ids import JobId, PageId
 from schedocr.core.jobs import DEFAULT_SLO, Job, Page, Slo
-from schedocr.node.render import IMAGE_SUFFIXES, PageRef, describe
+from schedocr.pages import IMAGE_SUFFIXES, PageRef, describe
 from schedocr.server.jobs import JobStore, QueuedJobs
 from schedocr.workflow.base import PageDocument, PageOutputs
 

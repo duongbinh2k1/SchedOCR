@@ -66,7 +66,8 @@ class FakeRuntime:
 
 @adapters.register("fake-formula")
 class FakeFormula:
-    """Weights of ``weights`` bytes; a batch larger than ``fits`` runs out of memory."""
+    """Weights of ``weights`` bytes; a batch larger than ``fits`` runs out of memory, and so
+    does loading when more than ``load_oom_above`` bytes are already in use."""
 
     kind = TaskKind.FORMULA
     runtime = "fake"
@@ -74,6 +75,7 @@ class FakeFormula:
     def __init__(self, options: Mapping[str, Any]) -> None:
         self._weights = int(options.get("weights", 100))
         self._fits = int(options.get("fits", 4))
+        self._load_oom_above = options.get("load_oom_above")
         self._runtime: FakeRuntime | None = None
 
     @property
@@ -82,6 +84,8 @@ class FakeFormula:
 
     def load(self, runtime: Runtime) -> None:
         assert isinstance(runtime, FakeRuntime)
+        if self._load_oom_above is not None and runtime.used > int(self._load_oom_above):
+            raise OutOfMemory("loading")
         self._runtime = runtime
         runtime.used += self._weights
 

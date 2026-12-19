@@ -10,7 +10,7 @@ from types import TracebackType
 
 from schedocr.core.events import Ev, Event
 from schedocr.core.ids import PageId
-from schedocr.node.render import PageRef
+from schedocr.pages import PageRef
 from schedocr.workflow.base import PageDocument, PageOutputs
 
 
