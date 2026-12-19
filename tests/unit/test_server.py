@@ -435,3 +435,23 @@ def test_a_gpu_without_utilisation_still_gives_its_memory() -> None:
     device._nvml, device._handle = nvml, object()
     names = [f.name for f in device.collect()]
     assert names == ["schedocr_gpu_memory_used_bytes", "schedocr_gpu_memory_total_bytes"]
+
+
+def test_a_stop_signal_is_only_noted_in_the_handler_and_acted_on_at_the_next_tick() -> None:
+    # the handler runs wherever the main thread was: inside a write to stderr, or holding
+    # the job queue's lock; logging or closing the queue there can fail or deadlock
+    import asyncio
+    import signal
+
+    from schedocr.server.run import _server_class, uvicorn_config
+
+    closed: list[bool] = []
+    server = _server_class()(uvicorn_config(Starlette()), lambda: closed.append(True))
+    server.handle_exit(signal.SIGINT, None)
+    assert not closed and not server.should_exit
+    asyncio.run(server.on_tick(0))
+    assert closed == [True] and not server.should_exit  # draining: HTTP stays up
+    asyncio.run(server.on_tick(1))
+    assert closed == [True]  # once
+    server.handle_exit(signal.SIGINT, None)
+    assert server.should_exit  # a second signal stops the HTTP side

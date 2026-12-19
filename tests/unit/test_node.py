@@ -509,11 +509,9 @@ class DiesRightAfterItsRestart(InProcessPool):
         self._workers[worker] = self.make()  # a fresh process: nothing loaded
         self.restarts += 1
         self.starting_now = True
+        self.ready.append((worker, None))
         if self.restarts == 1:  # ready, and dead again before the loop hears of it
-            self.ready.append((worker, None))
             self.pending.append(WorkerDied(worker, "killed again"))
-        else:
-            self.ready.append((worker, None))
 
     @property
     def starting(self) -> bool:
