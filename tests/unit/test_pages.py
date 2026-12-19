@@ -122,8 +122,13 @@ def test_a_hung_decode_does_not_keep_the_process_from_exiting() -> None:
         "from schedocr.core.ids import JobId, PageId\n"
         "from schedocr.core.jobs import Page\n"
         "from schedocr.node.images import PageImages\n"
-        "images = PageImages(lambda page: threading.Event().wait())\n"
+        "started = threading.Event()\n"
+        "def read(page):\n"
+        "    started.set()\n"
+        "    threading.Event().wait()\n"
+        "images = PageImages(read)\n"
         "images.prefetch(Page(PageId('j-p0'), JobId('j'), 0, 20, 10))\n"
+        "assert started.wait(10)  # the decode is under way, not just queued\n"
         "images.close()\n"
     )
     started = time.monotonic()

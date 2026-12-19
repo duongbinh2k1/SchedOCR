@@ -24,7 +24,8 @@
 
 set -euo pipefail
 shopt -s inherit_errexit  # a failure inside $(...) stops the script too
-INTERRUPTED=130  # what the bench exits with on Ctrl-C (it handles SIGINT, so bash goes on)
+INTERRUPTED=130  # Ctrl-C: the trap stops the script once the bench exits; run() also stops
+# on the bench's own exit 130, for a SIGINT that reached the bench alone
 trap 'echo "interrupted" >&2; exit $INTERRUPTED' INT
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 

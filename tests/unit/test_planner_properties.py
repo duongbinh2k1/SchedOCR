@@ -160,7 +160,7 @@ def simulate(
                     estimate = math.ceil(prof.activation_bytes(len(c.tasks), px) * scale)
                     assert estimate <= free(c.worker), "a batch expected not to fit"
                 if rng.random() < 0.005:  # every job of the batch failed before it was sent
-                    for job_id in {t.job_id for t in c.tasks}:
+                    for job_id in sorted({t.job_id for t in c.tasks}):
                         p.fail_job(job_id, "dropped", now)
                     p.command_dropped(c.worker)
                     acted = True
