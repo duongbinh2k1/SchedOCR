@@ -10,7 +10,8 @@ import pytest
 SRC = Path(__file__).resolve().parents[2] / "src" / "schedocr"
 PURE = ["core", "planner", "workflow"]
 FORBIDDEN = {
-    "paddle", "paddlex", "paddleocr", "cv2", "zmq", "time", "os", "io", "socket", "subprocess"
+    "paddle", "paddlex", "paddleocr", "cv2", "zmq", "time", "datetime", "os", "io", "pathlib",
+    "shutil", "tempfile", "socket", "subprocess", "threading", "multiprocessing",
 }  # fmt: skip
 # A workflow's assembly module runs in the assembly processes, never in the planner: it may
 # use the pure-Python part of PaddleX (still not Paddle itself).
@@ -42,6 +43,8 @@ def _imports(path: Path) -> list[str]:
                 names.append(module)
                 # ``from schedocr import node`` imports schedocr.node
                 names += [f"{module}.{a.name}" for a in node.names if module == "schedocr"]
+        elif isinstance(node, ast.Call) and getattr(node.func, "id", None) == "open":
+            names.append("open()")
     return names
 
 
@@ -58,6 +61,8 @@ def test_pure_packages_import_nothing_impure(package: str) -> None:
                 bad.append(f"{path.relative_to(SRC)}: {name}")
             if package == "planner" and name.endswith((".assemble", ".inputs")):
                 bad.append(f"{path.relative_to(SRC)}: {name} (for worker or assembly processes)")
+            if name == "open()":
+                bad.append(f"{path.relative_to(SRC)}: open() (file I/O)")
             if top == "schedocr":
                 sub = name.split(".")[1] if "." in name else ""
                 if sub not in ALLOWED_INTERNAL[package]:

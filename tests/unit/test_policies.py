@@ -10,6 +10,7 @@ from schedocr.core.jobs import Task
 from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ProfileSet
 from schedocr.planner.policies import (
+    BASELINES,
     MAX_INPUT_OOMS,
     BasicOom,
     Edf,
@@ -17,6 +18,7 @@ from schedocr.planner.policies import (
     Lookahead,
     MemoryAwareBatch,
     RecoverOom,
+    resolve_switches,
 )
 from schedocr.planner.state import WorkerState
 
@@ -26,7 +28,7 @@ REC = ModelKey(R, "m")
 PROFILES = ProfileSet("t", 0, [profile(R, "m", max_batch=4), profile(F, "m", max_batch=8)])
 
 
-def task(i: int, width: int = 10, height: int = 10, deadline: int = 0) -> Task:
+def task(i: int, width: int = 10, height: int = 10) -> Task:
     return Task(TaskId(i), R, PageId("p"), JobId("j"), width, height)
 
 
@@ -86,31 +88,31 @@ def test_a_failed_batch_scales_the_activation_estimate() -> None:
 def test_an_input_failing_alone_gets_a_growing_floor_then_fails() -> None:
     oom = RecoverOom(PROFILES)
     t = TaskId(7)
-    assert not oom.input_failed(t, room=400, empty_room=1000)
+    assert not oom.input_failed(t, room=400, most_room=1000)
     assert oom.floor(t) == 400
-    assert not oom.input_failed(t, room=300, empty_room=1000)
+    assert not oom.input_failed(t, room=300, most_room=1000)
     assert oom.floor(t) == 500  # 400 x 1.25
-    assert not oom.input_failed(t, room=900, empty_room=1000)
+    assert not oom.input_failed(t, room=900, most_room=1000)
     assert oom.floor(t) == 900
-    assert not oom.input_failed(t, room=900, empty_room=1000)
+    assert not oom.input_failed(t, room=900, most_room=1000)
     assert oom.floor(t) == 999  # 1125, capped below an empty worker's room
-    assert not oom.input_failed(t, room=1000, empty_room=1000)  # maybe transient: once more
+    assert not oom.input_failed(t, room=1000, most_room=1000)  # maybe transient: once more
     assert oom.floor(t) == 999
-    assert oom.input_failed(t, room=1000, empty_room=1000)  # failed twice with all it can get
-    assert BasicOom().input_failed(t, room=10, empty_room=1000)
+    assert oom.input_failed(t, room=1000, most_room=1000)  # failed twice with all it can get
+    assert BasicOom().input_failed(t, room=10, most_room=1000)
 
 
 def test_an_input_that_keeps_failing_alone_fails_its_job_after_a_bound() -> None:
     oom = RecoverOom(PROFILES)
     t = TaskId(8)
-    results = [oom.input_failed(t, room=100, empty_room=1000) for _ in range(MAX_INPUT_OOMS)]
+    results = [oom.input_failed(t, room=100, most_room=1000) for _ in range(MAX_INPUT_OOMS)]
     assert results == [False] * (MAX_INPUT_OOMS - 1) + [True]
 
 
 def test_a_floored_input_runs_alone_and_only_with_more_room() -> None:
     batching = MemoryAwareBatch(PROFILES)
     oom = RecoverOom(PROFILES)
-    oom.input_failed(TaskId(1), room=500, empty_room=1000)
+    oom.input_failed(TaskId(1), room=500, most_room=1000)
     assert batching.select(REC, [task(1), task(2)], room=500, oom=oom) == []
     assert [t.task_id for t in batching.select(REC, [task(1), task(2)], 600, oom)] == [1]
     assert [t.task_id for t in batching.select(REC, [task(2), task(1)], 600, oom)] == [2]
@@ -139,7 +141,7 @@ def test_fixed_batches_leave_out_a_mate_with_a_floor_above_the_room() -> None:
     profiles = ProfileSet("g", 0, [p])
     oom = RecoverOom(profiles)
     tasks = [Task(TaskId(i), TaskKind.TEXT_REC, PageId("p"), JobId("j"), 10, 10) for i in range(3)]
-    oom.input_failed(TaskId(1), room=500, empty_room=900)  # task 1: floor 500
+    oom.input_failed(TaskId(1), room=500, most_room=900)  # task 1: floor 500
     assert [t.task_id for t in FixedBatch(profiles).select(p.model, tasks, 300, oom)] == [0, 2]
     assert [t.task_id for t in FixedBatch(profiles).select(p.model, tasks, 600, oom)] == [0, 1, 2]
 
@@ -151,3 +153,13 @@ def test_a_large_batch_failing_after_a_small_one_does_not_raise_the_cap(make: ob
     oom.batch_failed(REC, [task(i) for i in range(2)], room=1000)
     oom.batch_failed(REC, [task(i) for i in range(8)], room=1000)
     assert oom.cap(REC) == 1
+
+
+@pytest.mark.parametrize("item", ["order=edfx", "speed=fast", "order="])
+def test_an_unknown_switch_or_value_is_refused_before_a_run(item: str) -> None:
+    with pytest.raises(ValueError, match=item):
+        resolve_switches("P", [item])
+
+
+def test_overrides_replace_the_preset_switches() -> None:
+    assert resolve_switches("B0", ["order=edf"]) == {**BASELINES["B0"], "order": "edf"}

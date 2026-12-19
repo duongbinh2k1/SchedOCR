@@ -5,7 +5,7 @@ one of each. Baselines and the full planner are named combinations of switches
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol, TypeVar
 
@@ -85,8 +85,8 @@ class OomHandling(Protocol):
         """A batch of several inputs ran out of memory with ``room`` free (it is requeued)."""
         ...
 
-    def input_failed(self, task: TaskId, room: int, empty_room: int) -> bool:
-        """One input alone ran out of memory with ``room`` bytes free (``empty_room``: the
+    def input_failed(self, task: TaskId, room: int, most_room: int) -> bool:
+        """One input alone ran out of memory with ``room`` bytes free (``most_room``: the
         most the worker can ever free for it). True: give up on its job."""
         ...
 
@@ -120,7 +120,7 @@ class BasicOom:
         n = len(tasks)
         self.caps[model] = min(self.caps.get(model, n), max(1, n // 2))
 
-    def input_failed(self, task: TaskId, room: int, empty_room: int) -> bool:
+    def input_failed(self, task: TaskId, room: int, most_room: int) -> bool:
         return True
 
     def forget(self, tasks: Iterable[TaskId]) -> None:
@@ -138,8 +138,8 @@ class RecoverOom:
     again to a size that failed. A failed batch also scales up the model's activation
     estimate so that it would not have been chosen (activations of decoders grow with
     their outputs, which the profile does not see). An input that fails alone gets a
-    memory floor (the room it failed with, grown x1.25 on repeat, capped below an empty
-    worker's room) and is retried. An OOM with all the room
+    memory floor (the room it failed with, grown x1.25 on repeat, capped below the most room
+    the worker can give it) and is retried. An OOM with all the room
     the worker can give may be transient (the worker frees its cache after an OOM): the
     input is retried once more at that room, and its job fails on a second such OOM, or
     after MAX_INPUT_OOMS failures alone in any case."""
@@ -179,17 +179,17 @@ class RecoverOom:
         if estimate > 0:
             self.scales[model] = max(self.scale(model), SCALE_MARGIN * room / estimate)
 
-    def input_failed(self, task: TaskId, room: int, empty_room: int) -> bool:
+    def input_failed(self, task: TaskId, room: int, most_room: int) -> bool:
         self.failures[task] = self.failures.get(task, 0) + 1
         if self.failures[task] >= MAX_INPUT_OOMS:
             return True
-        if room >= empty_room:
+        if room >= most_room:
             if task in self.failed_full:
                 return True
             self.failed_full.add(task)
         known = self.floors.get(task)
         grown = room if known is None else max(room, math.ceil(known * FLOOR_GROWTH))
-        self.floors[task] = min(grown, empty_room - 1)
+        self.floors[task] = min(grown, most_room - 1)
         return False
 
     def forget(self, tasks: Iterable[TaskId]) -> None:
@@ -376,7 +376,14 @@ OOMS: dict[str, Callable[[ProfileSet], OomHandling]] = {
     "basic": lambda _: BasicOom(),
     "recover": RecoverOom,
 }
-SWITCHES = ("order", "batch", "residency", "oom", "placement")
+# each switch with the names it takes
+SWITCHES: dict[str, Collection[str]] = {
+    "order": ORDERINGS.keys(),
+    "batch": BATCHINGS.keys(),
+    "residency": RESIDENCIES.keys(),
+    "oom": OOMS.keys(),
+    "placement": PLACEMENTS.keys(),
+}
 # Named combinations (04-experiments §4.3).
 _SIMPLE = {
     "order": "fifo",
@@ -403,6 +410,9 @@ def resolve_switches(preset: str, overrides: Sequence[str] = ()) -> dict[str, st
         switch, _, value = item.partition("=")
         if switch not in SWITCHES or not value:
             raise ValueError(f"{item}: expected one of {', '.join(SWITCHES)}=value")
+        if value not in SWITCHES[switch]:
+            known = ", ".join(SWITCHES[switch])
+            raise ValueError(f"{item}: unknown {switch} policy (known: {known})")
         switches[switch] = value
     return switches
 

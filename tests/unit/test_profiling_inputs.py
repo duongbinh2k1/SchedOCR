@@ -140,3 +140,32 @@ def test_profiling_some_kinds_keeps_to_the_profile_s_gpu(tmp_path: Path) -> None
     )
     with pytest.raises(ValueError, match="labelled 'gpu A', not --gpu 'gpu B'"):
         session.run_session(cfg)
+
+
+def test_a_kind_with_no_input_is_named_before_any_model_is_measured() -> None:
+    from schedocr.profiling import session
+
+    tasks = {TaskKind.LAYOUT: [object()], TaskKind.TABLE: []}
+    with pytest.raises(ValueError, match="no input for formula, table in 7 pages"):
+        session._check_inputs(tasks, [TaskKind.LAYOUT, TaskKind.TABLE, TaskKind.FORMULA], 7)  # type: ignore[arg-type]
+
+
+def test_context_only_checks_its_profile_before_measuring(tmp_path: Path) -> None:
+    from typer.testing import CliRunner
+
+    from schedocr.cli import app
+
+    missing = tmp_path / "none.yaml"
+    result = CliRunner().invoke(
+        app, ["profile", str(missing), "--pages", str(tmp_path), "--context-only"]
+    )
+    assert result.exit_code != 0 and "updates an existing profile" in str(result.exception)
+
+
+def test_an_unknown_kind_is_a_usage_error() -> None:
+    from typer.testing import CliRunner
+
+    from schedocr.cli import app
+
+    result = CliRunner().invoke(app, ["profile", "unused.yaml", "--pages", ".", "--kind", "tabel"])
+    assert result.exit_code == 2 and "known:" in result.output

@@ -1,4 +1,4 @@
-.PHONY: setup setup-paddle lint format typecheck test test-gpu env-check check-budget \
+.PHONY: setup setup-paddle lint format typecheck test test-slow test-gpu env-check check-budget \
 	monitoring mlflow-log mlflow-ui
 
 PY ?= .venv/bin/python
@@ -33,6 +33,9 @@ typecheck:
 
 test:
 	$(PY) -m pytest
+
+test-slow:      ## the slow tests (PaddleX assembly on CPU)
+	$(PY) -m pytest -m slow
 
 test-gpu:
 	$(PY) -m pytest -m gpu

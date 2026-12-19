@@ -105,11 +105,19 @@ def profile(
     from schedocr.core.kinds import TaskKind
     from schedocr.profiling.session import (
         SessionConfig,
+        check_context_target,
         measure_context,
         run_session,
         set_context,
     )
 
+    try:
+        kinds = tuple(dict.fromkeys(TaskKind(k) for k in kind or ()))
+    except ValueError as e:
+        known = ", ".join(k.value for k in TaskKind)
+        raise typer.BadParameter(f"{e} (known: {known})", param_hint="--kind") from None
+    if context_only:
+        check_context_target(out)  # before any GPU work
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     cfg = SessionConfig(
         catalog=catalog,
@@ -123,7 +131,7 @@ def profile(
         model_dir=model_dir,
         runtime=runtime,
         plugins=tuple(plugin or ()),
-        kinds=tuple(TaskKind(k) for k in kind or ()),
+        kinds=kinds,
     )
     pool = mp.get_context("spawn").Pool(1)  # the runtime must be configured before Paddle loads
     if context_only:
