@@ -1,0 +1,103 @@
+{"model": "formula/pp-formulanet-plus-l", "load": {"load_ns": 7490651960, "evict_ns": 140789294, "weights_bytes": 828375040}}
+{"model": "formula/pp-formulanet-plus-l", "load": {"load_ns": 7474050329, "evict_ns": 146190634, "weights_bytes": 828375040}}
+{"model": "formula/pp-formulanet-plus-l", "load": {"load_ns": 7899643286, "evict_ns": 143558698, "weights_bytes": 826277888}}
+{"model": "formula/pp-formulanet-plus-l", "run": {"n": 1, "batch_px": 380, "max_out": 2, "run_ns": 134476235, "activation_bytes": 383778816, "oom": false}}
+{"model": "formula/pp-formulanet-plus-l", "run": {"n": 1, "batch_px": 2340, "max_out": 8, "run_ns": 252043783, "activation_bytes": 383778816, "oom": false}}
+{"model": "formula/pp-formulanet-plus-l", "run": {"n": 1, "batch_px": 5735, "max_out": 13, "run_ns": 289046887, "activation_bytes": 383778816, "oom": false}}
+{"model": "formula/pp-formulanet-plus-l", "run": {"n": 1, "batch_px": 1826213, "max_out": 462, "run_ns": 3328930079, "activation_bytes": 383778816, "oom": false}}
+{"model": "formula/pp-formulanet-plus-l", "run": {"n": 2, "batch_px": 960, "max_out": 2, "run_ns": 239321217, "activation_bytes": 759169024, "oom": false}}
+{"model": "formula/pp-formulanet-plus-l", "run": {"n": 2, "batch_px": 5220, "max_out": 13, "run_ns": 325978488, "activation_bytes": 759169024, "oom": false}}
+{"model": "formula/pp-formulanet-plus-l", "run": {"n": 2, "batch_px": 11470, "max_out": 13, "run_ns": 419948443, "activation_bytes": 759169024, "oom": false}}
+{"model": "formula/pp-formulanet-plus-l", "run": {"n": 2, "batch_px": 3652426, "max_out": 462, "run_ns": 3115527335, "activation_bytes": 759169024, "oom": false}}
+{"model": "formula/pp-formulanet-plus-l", "run": {"n": 4, "batch_px": 2400, "max_out": 2, "run_ns": 443179138, "activation_bytes": 1512046592, "oom": false}}
+{"model": "formula/pp-formulanet-plus-l", "run": {"n": 4, "batch_px": 10440, "max_out": 13, "run_ns": 525600343, "activation_bytes": 1512046592, "oom": false}}
+{"model": "formula/pp-formulanet-plus-l", "run": {"n": 4, "batch_px": 24420, "max_out": 30, "run_ns": 746492466, "activation_bytes": 1512046592, "oom": false}}
+{"model": "formula/pp-formulanet-plus-l", "run": {"n": 4, "batch_px": 7304852, "max_out": 462, "run_ns": 3970335946, "activation_bytes": 1569193984, "oom": false}}
+{"model": "formula/pp-formulanet-plus-l", "run": {"n": 8, "batch_px": 4800, "max_out": 5, "run_ns": 892422690, "activation_bytes": 3009740800, "oom": false}}
+{"model": "formula/pp-formulanet-plus-l", "run": {"n": 8, "batch_px": 23520, "max_out": 13, "run_ns": 960387386, "activation_bytes": 3009937408, "oom": false}}
+{"model": "formula/pp-formulanet-plus-l", "run": {"n": 8, "batch_px": 54672, "max_out": 63, "run_ns": 1364263354, "activation_bytes": 3009740800, "oom": false}}
+{"model": "formula/pp-formulanet-plus-l", "run": {"n": 8, "batch_px": 14609704, "max_out": 462, "run_ns": 3834256822, "activation_bytes": 3009413120, "oom": false}}
+{"model": "layout/pp-doclayout-plus-l", "load": {"load_ns": 1730820269, "evict_ns": 108739743, "weights_bytes": 162529280}}
+{"model": "layout/pp-doclayout-plus-l", "load": {"load_ns": 1651334810, "evict_ns": 119228919, "weights_bytes": 165675008}}
+{"model": "layout/pp-doclayout-plus-l", "load": {"load_ns": 1805529341, "evict_ns": 113647776, "weights_bytes": 165675008}}
+{"model": "layout/pp-doclayout-plus-l", "run": {"n": 1, "batch_px": 2478572, "max_out": 0, "run_ns": 45216861, "activation_bytes": 262144000, "oom": false}}
+{"model": "layout/pp-doclayout-plus-l", "run": {"n": 1, "batch_px": 2905284, "max_out": 0, "run_ns": 42226035, "activation_bytes": 262144000, "oom": false}}
+{"model": "layout/pp-doclayout-plus-l", "run": {"n": 1, "batch_px": 2999106, "max_out": 0, "run_ns": 45743924, "activation_bytes": 262144000, "oom": false}}
+{"model": "layout/pp-doclayout-plus-l", "run": {"n": 1, "batch_px": 3713230, "max_out": 0, "run_ns": 46064844, "activation_bytes": 262144000, "oom": false}}
+{"model": "layout/pp-doclayout-plus-l", "run": {"n": 1, "batch_px": 3740000, "max_out": 0, "run_ns": 44041343, "activation_bytes": 262144000, "oom": false}}
+{"model": "layout/pp-doclayout-plus-l", "run": {"n": 1, "batch_px": 3868706, "max_out": 0, "run_ns": 49634597, "activation_bytes": 262144000, "oom": false}}
+{"model": "layout/pp-doclayout-plus-l", "run": {"n": 1, "batch_px": 3868706, "max_out": 0, "run_ns": 42142953, "activation_bytes": 262144000, "oom": false}}
+{"model": "layout/pp-doclayout-plus-l", "run": {"n": 1, "batch_px": 8763388, "max_out": 0, "run_ns": 67767844, "activation_bytes": 262144000, "oom": false}}
+{"model": "layout/pp-doclayout-plus-l", "run": {"n": 1, "batch_px": 32855000, "max_out": 0, "run_ns": 65260730, "activation_bytes": 262144000, "oom": false}}
+{"model": "layout/pp-doclayout-plus-l", "run": {"n": 2, "batch_px": 5026512, "max_out": 0, "run_ns": 74514939, "activation_bytes": 522190848, "oom": false}}
+{"model": "layout/pp-doclayout-plus-l", "run": {"n": 2, "batch_px": 5810568, "max_out": 0, "run_ns": 74310828, "activation_bytes": 525074432, "oom": false}}
+{"model": "layout/pp-doclayout-plus-l", "run": {"n": 2, "batch_px": 8228000, "max_out": 0, "run_ns": 70467585, "activation_bytes": 522190848, "oom": false}}
+{"model": "layout/pp-doclayout-plus-l", "run": {"n": 2, "batch_px": 7520750, "max_out": 0, "run_ns": 81073639, "activation_bytes": 522190848, "oom": false}}
+{"model": "layout/pp-doclayout-plus-l", "run": {"n": 2, "batch_px": 7480000, "max_out": 0, "run_ns": 233868541, "activation_bytes": 525074432, "oom": false}}
+{"model": "layout/pp-doclayout-plus-l", "run": {"n": 2, "batch_px": 7737412, "max_out": 0, "run_ns": 87927087, "activation_bytes": 522190848, "oom": false}}
+{"model": "layout/pp-doclayout-plus-l", "run": {"n": 2, "batch_px": 7737412, "max_out": 0, "run_ns": 75532778, "activation_bytes": 522190848, "oom": false}}
+{"model": "layout/pp-doclayout-plus-l", "run": {"n": 2, "batch_px": 24807258, "max_out": 0, "run_ns": 126142813, "activation_bytes": 525074432, "oom": false}}
+{"model": "layout/pp-doclayout-plus-l", "run": {"n": 2, "batch_px": 65710000, "max_out": 0, "run_ns": 121108536, "activation_bytes": 522190848, "oom": false}}
+{"model": "table/slanet-plus", "load": {"load_ns": 768801366, "evict_ns": 96071946, "weights_bytes": 8388608}}
+{"model": "table/slanet-plus", "load": {"load_ns": 798292470, "evict_ns": 98638063, "weights_bytes": 11272192}}
+{"model": "table/slanet-plus", "load": {"load_ns": 762274720, "evict_ns": 105241691, "weights_bytes": 5505024}}
+{"model": "table/slanet-plus", "run": {"n": 1, "batch_px": 40736, "max_out": 14, "run_ns": 33221394, "activation_bytes": 37748736, "oom": false}}
+{"model": "table/slanet-plus", "run": {"n": 1, "batch_px": 41004, "max_out": 14, "run_ns": 40640151, "activation_bytes": 37748736, "oom": false}}
+{"model": "table/slanet-plus", "run": {"n": 1, "batch_px": 218790, "max_out": 46, "run_ns": 71638699, "activation_bytes": 37748736, "oom": false}}
+{"model": "table/slanet-plus", "run": {"n": 1, "batch_px": 309557, "max_out": 62, "run_ns": 82568122, "activation_bytes": 37748736, "oom": false}}
+{"model": "table/slanet-plus", "run": {"n": 1, "batch_px": 338679, "max_out": 36, "run_ns": 61414114, "activation_bytes": 40632320, "oom": false}}
+{"model": "table/slanet-plus", "run": {"n": 1, "batch_px": 432388, "max_out": 70, "run_ns": 92578143, "activation_bytes": 37748736, "oom": false}}
+{"model": "table/slanet-plus", "run": {"n": 1, "batch_px": 447604, "max_out": 66, "run_ns": 99866273, "activation_bytes": 37748736, "oom": false}}
+{"model": "table/slanet-plus", "run": {"n": 1, "batch_px": 472845, "max_out": 35, "run_ns": 57623787, "activation_bytes": 37748736, "oom": false}}
+{"model": "table/slanet-plus", "run": {"n": 1, "batch_px": 570600, "max_out": 126, "run_ns": 173447367, "activation_bytes": 37748736, "oom": false}}
+{"model": "table/slanet-plus", "run": {"n": 1, "batch_px": 576544, "max_out": 130, "run_ns": 173703038, "activation_bytes": 40632320, "oom": false}}
+{"model": "table/slanet-plus", "run": {"n": 1, "batch_px": 580992, "max_out": 38, "run_ns": 60616039, "activation_bytes": 37748736, "oom": false}}
+{"model": "table/slanet-plus", "run": {"n": 1, "batch_px": 701946, "max_out": 56, "run_ns": 75028748, "activation_bytes": 37748736, "oom": false}}
+{"model": "table/slanet-plus", "run": {"n": 1, "batch_px": 738558, "max_out": 124, "run_ns": 156078682, "activation_bytes": 40763392, "oom": false}}
+{"model": "table/slanet-plus", "run": {"n": 1, "batch_px": 842400, "max_out": 168, "run_ns": 202676584, "activation_bytes": 37748736, "oom": false}}
+{"model": "table/slanet-plus", "run": {"n": 1, "batch_px": 936330, "max_out": 13, "run_ns": 28227903, "activation_bytes": 37748736, "oom": false}}
+{"model": "table/slanet-plus", "run": {"n": 1, "batch_px": 1226823, "max_out": 125, "run_ns": 171353337, "activation_bytes": 40632320, "oom": false}}
+{"model": "table/slanet-plus", "run": {"n": 1, "batch_px": 2465978, "max_out": 358, "run_ns": 505028502, "activation_bytes": 37748736, "oom": false}}
+{"model": "table/slanet-plus", "run": {"n": 1, "batch_px": 2738528, "max_out": 189, "run_ns": 270834888, "activation_bytes": 37748736, "oom": false}}
+{"model": "text_det/pp-ocrv5-server-det-1280", "load": {"load_ns": 960826199, "evict_ns": 106259780, "weights_bytes": 111149056}}
+{"model": "text_det/pp-ocrv5-server-det-1280", "load": {"load_ns": 904772138, "evict_ns": 101335309, "weights_bytes": 113246208}}
+{"model": "text_det/pp-ocrv5-server-det-1280", "load": {"load_ns": 1076694155, "evict_ns": 104200407, "weights_bytes": 111149056}}
+{"model": "text_det/pp-ocrv5-server-det-1280", "run": {"n": 1, "batch_px": 1176320, "max_out": 0, "run_ns": 100916641, "activation_bytes": 1684013056, "oom": false}}
+{"model": "text_det/pp-ocrv5-server-det-1280", "run": {"n": 1, "batch_px": 1159680, "max_out": 0, "run_ns": 101101371, "activation_bytes": 1616904192, "oom": false}}
+{"model": "text_det/pp-ocrv5-server-det-1280", "run": {"n": 1, "batch_px": 1159680, "max_out": 0, "run_ns": 120188428, "activation_bytes": 1616904192, "oom": false}}
+{"model": "text_det/pp-ocrv5-server-det-1280", "run": {"n": 1, "batch_px": 1159680, "max_out": 0, "run_ns": 99410884, "activation_bytes": 1616904192, "oom": false}}
+{"model": "text_det/pp-ocrv5-server-det-1280", "run": {"n": 1, "batch_px": 1164800, "max_out": 0, "run_ns": 125364022, "activation_bytes": 1616904192, "oom": false}}
+{"model": "text_det/pp-ocrv5-server-det-1280", "run": {"n": 1, "batch_px": 1228800, "max_out": 0, "run_ns": 106112465, "activation_bytes": 1736441856, "oom": false}}
+{"model": "text_det/pp-ocrv5-server-det-1280", "run": {"n": 1, "batch_px": 1262080, "max_out": 0, "run_ns": 110593753, "activation_bytes": 1790967808, "oom": false}}
+{"model": "text_det/pp-ocrv5-server-det-1280", "run": {"n": 1, "batch_px": 1207040, "max_out": 0, "run_ns": 116242186, "activation_bytes": 1735655424, "oom": false}}
+{"model": "text_det/pp-ocrv5-server-det-1280", "run": {"n": 1, "batch_px": 1265920, "max_out": 0, "run_ns": 111517874, "activation_bytes": 1790967808, "oom": false}}
+{"model": "text_det/pp-ocrv5-server-det-1280", "run": {"n": 1, "batch_px": 1265920, "max_out": 0, "run_ns": 117400681, "activation_bytes": 1790967808, "oom": false}}
+{"model": "text_det/pp-ocrv5-server-det-1280", "run": {"n": 1, "batch_px": 1158400, "max_out": 0, "run_ns": 131258856, "activation_bytes": 1616904192, "oom": false}}
+{"model": "text_det/pp-ocrv5-server-det-1280", "run": {"n": 1, "batch_px": 1158400, "max_out": 0, "run_ns": 120427539, "activation_bytes": 1616904192, "oom": false}}
+{"model": "text_det/pp-ocrv5-server-det-1280", "run": {"n": 1, "batch_px": 1158400, "max_out": 0, "run_ns": 105710335, "activation_bytes": 1616904192, "oom": false}}
+{"model": "text_det/pp-ocrv5-server-det-1280", "run": {"n": 1, "batch_px": 1158400, "max_out": 0, "run_ns": 124076726, "activation_bytes": 1616904192, "oom": false}}
+{"model": "text_det/pp-ocrv5-server-det-1280", "run": {"n": 1, "batch_px": 1168640, "max_out": 0, "run_ns": 118958638, "activation_bytes": 1616904192, "oom": false}}
+{"model": "text_det/pp-ocrv5-server-det-1280", "run": {"n": 1, "batch_px": 817920, "max_out": 0, "run_ns": 107359358, "activation_bytes": 1145044992, "oom": false}}
+{"model": "text_det/pp-ocrv5-server-det-1280", "run": {"n": 1, "batch_px": 1246720, "max_out": 0, "run_ns": 107115730, "activation_bytes": 1736441856, "oom": false}}
+{"model": "text_det/pp-ocrv5-server-det-1280", "run": {"n": 1, "batch_px": 1246720, "max_out": 0, "run_ns": 106891843, "activation_bytes": 1736441856, "oom": false}}
+{"model": "text_rec/pp-ocrv5-server-rec-fp16", "load": {"load_ns": 2120894585, "evict_ns": 95500470, "weights_bytes": 66584576}}
+{"model": "text_rec/pp-ocrv5-server-rec-fp16", "load": {"load_ns": 2444595397, "evict_ns": 96607918, "weights_bytes": 71303168}}
+{"model": "text_rec/pp-ocrv5-server-rec-fp16", "load": {"load_ns": 2118003433, "evict_ns": 189030960, "weights_bytes": 71303168}}
+{"model": "text_rec/pp-ocrv5-server-rec-fp16", "run": {"n": 1, "batch_px": 15360, "max_out": 0, "run_ns": 25447697, "activation_bytes": 12582912, "oom": false}}
+{"model": "text_rec/pp-ocrv5-server-rec-fp16", "run": {"n": 1, "batch_px": 15360, "max_out": 0, "run_ns": 25652162, "activation_bytes": 12582912, "oom": false}}
+{"model": "text_rec/pp-ocrv5-server-rec-fp16", "run": {"n": 1, "batch_px": 58752, "max_out": 0, "run_ns": 48219160, "activation_bytes": 50331648, "oom": false}}
+{"model": "text_rec/pp-ocrv5-server-rec-fp16", "run": {"n": 2, "batch_px": 30720, "max_out": 0, "run_ns": 28411387, "activation_bytes": 29360128, "oom": false}}
+{"model": "text_rec/pp-ocrv5-server-rec-fp16", "run": {"n": 2, "batch_px": 30720, "max_out": 0, "run_ns": 30000795, "activation_bytes": 29360128, "oom": false}}
+{"model": "text_rec/pp-ocrv5-server-rec-fp16", "run": {"n": 2, "batch_px": 187296, "max_out": 0, "run_ns": 30566869, "activation_bytes": 155189248, "oom": false}}
+{"model": "text_rec/pp-ocrv5-server-rec-fp16", "run": {"n": 4, "batch_px": 61440, "max_out": 0, "run_ns": 30175921, "activation_bytes": 46137344, "oom": false}}
+{"model": "text_rec/pp-ocrv5-server-rec-fp16", "run": {"n": 4, "batch_px": 61440, "max_out": 0, "run_ns": 48258487, "activation_bytes": 49020928, "oom": false}}
+{"model": "text_rec/pp-ocrv5-server-rec-fp16", "run": {"n": 4, "batch_px": 374592, "max_out": 0, "run_ns": 62685938, "activation_bytes": 295698432, "oom": false}}
+{"model": "text_rec/pp-ocrv5-server-rec-fp16", "run": {"n": 8, "batch_px": 122880, "max_out": 0, "run_ns": 52406216, "activation_bytes": 94371840, "oom": false}}
+{"model": "text_rec/pp-ocrv5-server-rec-fp16", "run": {"n": 8, "batch_px": 122880, "max_out": 0, "run_ns": 52520485, "activation_bytes": 94371840, "oom": false}}
+{"model": "text_rec/pp-ocrv5-server-rec-fp16", "run": {"n": 8, "batch_px": 749184, "max_out": 0, "run_ns": 134234643, "activation_bytes": 589299712, "oom": false}}
+{"model": "text_rec/pp-ocrv5-server-rec-fp16", "run": {"n": 16, "batch_px": 245760, "max_out": 0, "run_ns": 39783393, "activation_bytes": 192937984, "oom": false}}
+{"model": "text_rec/pp-ocrv5-server-rec-fp16", "run": {"n": 16, "batch_px": 304128, "max_out": 0, "run_ns": 48398387, "activation_bytes": 243269632, "oom": false}}
+{"model": "text_rec/pp-ocrv5-server-rec-fp16", "run": {"n": 16, "batch_px": 1498368, "max_out": 0, "run_ns": 222119827, "activation_bytes": 1168113664, "oom": false}}
+{"model": "text_rec/pp-ocrv5-server-rec-fp16", "run": {"n": 32, "batch_px": 491520, "max_out": 0, "run_ns": 78365457, "activation_bytes": 382468096, "oom": false}}
+{"model": "text_rec/pp-ocrv5-server-rec-fp16", "run": {"n": 32, "batch_px": 709632, "max_out": 0, "run_ns": 105837683, "activation_bytes": 551550976, "oom": false}}
+{"model": "text_rec/pp-ocrv5-server-rec-fp16", "run": {"n": 32, "batch_px": 2996736, "max_out": 0, "run_ns": 461573008, "activation_bytes": 2300575744, "oom": false}}

@@ -7,6 +7,7 @@ Ctrl-C to it.
 
 from __future__ import annotations
 
+import logging
 import multiprocessing
 import os
 import signal
@@ -25,6 +26,9 @@ def start_child() -> None:
 
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     log_to()
+    # the frameworks' INFO chatter (model loading, say) stays out of the server's log
+    logging.getLogger().setLevel(logging.WARNING)
+    logging.getLogger("schedocr").setLevel(logging.INFO)
     exit_with_parent()
 
 

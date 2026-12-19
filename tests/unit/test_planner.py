@@ -691,3 +691,32 @@ def test_a_model_s_next_use_is_its_queue_head_or_its_parents_work() -> None:
     queued = p._book.head_key(TaskKind.LAYOUT)  # the late job's page
     assert run.model == layout and queued is not None and running < queued
     assert p._next_use(text_det) == running
+
+
+def test_a_batch_oom_is_judged_against_the_most_room_the_model_can_have(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from schedocr.planner.policies import RecoverOom
+
+    seen: list[tuple[int, int]] = []
+    batch_failed = RecoverOom.batch_failed
+
+    def spy(self: RecoverOom, model: ModelKey, tasks: object, room: int, most_room: int) -> None:
+        seen.append((room, most_room))
+        batch_failed(self, model, tasks, room, most_room)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(RecoverOom, "batch_failed", spy)
+    p = planner("P", budget=10_000)
+    p.submit(job("first"), 0)
+    drive(p)  # every model loaded once: some stay resident
+    p.submit(job("a", pages=4), 0)
+    now = 10_000
+    while not seen:
+        now += 10
+        for c in p.step(now):
+            p.on_result(execute(c, oom=lambda run: len(run.tasks) > 1), now)
+    worker = p._workers[WorkerId("w0")]
+    [(room, most_room)] = seen
+    assert most_room == worker.room_with_only(PROFILES[USE[TaskKind.LAYOUT]].weights_bytes)
+    assert room < most_room  # other models held the rest: no ceiling from this OOM
+    assert USE[TaskKind.LAYOUT] not in p._policies.oom.ceilings  # type: ignore[attr-defined]

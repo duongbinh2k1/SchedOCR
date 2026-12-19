@@ -7,8 +7,9 @@ not one reading after each batch. After the run:
   the check is on the sum, device peak - baseline <= workers x (budget + tolerance); each
   worker's allocator high-water mark is recorded beside it;
 - the whole GPU stayed below capacity - headroom;
-- the GPU was free when the run started (baseline <= BUSY_BYTES): memory still held by an
-  earlier run, or by another process, would count in the baseline and loosen the check.
+- the GPU was free when the run started (memory used by processes <= BUSY_BYTES, the
+  driver's reservation apart, as ``env-check`` reads it): memory still held by an earlier
+  run, or by another process, would count in the baseline and loosen the check.
 
 A run that fails is kept on disk but marked, and ``report`` leaves it out.
 """
@@ -46,6 +47,7 @@ class MemoryCheck:
     samples: int
     watched_s: float  # how long the device was watched
     sampler_error: str | None = None  # the sampler stopped on this error
+    busy_at_start_bytes: int = 0  # used by processes when the run started (no reservation)
 
     @property
     def sampled(self) -> bool:
@@ -63,7 +65,7 @@ class MemoryCheck:
 
     @property
     def free_at_start(self) -> bool:
-        return self.baseline_bytes <= BUSY_BYTES
+        return self.busy_at_start_bytes <= BUSY_BYTES
 
     @property
     def ok(self) -> bool:
@@ -90,9 +92,14 @@ class DeviceWatch:
         read_used: Callable[[], int],
         total_bytes: int,
         every_s: float = SAMPLE_EVERY_S,
+        read_busy: Callable[[], int] = lambda: 0,
     ) -> None:
+        """``read_used``: device memory in use (the samples); ``read_busy``: memory used by
+        processes, without the driver's reservation (once, at the start)."""
         self._out = out
         self._read = read_used
+        self._read_busy = read_busy
+        self.busy_at_start_bytes = 0
         self.total_bytes = total_bytes
         self._every_s = every_s
         self._stop = threading.Event()
@@ -105,6 +112,7 @@ class DeviceWatch:
 
     def __enter__(self) -> DeviceWatch:
         _smi(self._out / "nvidia-smi.before.txt")
+        self.busy_at_start_bytes = self._read_busy()
         self.baseline_bytes = self.peak_bytes = self._read()
         self._started = time.monotonic()
         self._thread.start()
@@ -142,6 +150,7 @@ class DeviceWatch:
             self.samples,
             self._watched_s,
             self.error,
+            self.busy_at_start_bytes,
         )
         (self._out / MEMORY_FILE).write_text(
             json.dumps(result.as_dict(), indent=2), encoding="utf-8"
@@ -153,7 +162,12 @@ def nvml_watch(out: Path, device_index: int = 0) -> DeviceWatch:
     from schedocr.runtime.checks import gpu_state
     from schedocr.runtime.device import nvml_used
 
-    return DeviceWatch(out, nvml_used(device_index), gpu_state(device_index).total_bytes)
+    return DeviceWatch(
+        out,
+        nvml_used(device_index),
+        gpu_state(device_index).total_bytes,
+        read_busy=lambda: gpu_state(device_index).used_bytes,
+    )
 
 
 def _smi(path: Path) -> None:

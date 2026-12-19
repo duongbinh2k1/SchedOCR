@@ -124,7 +124,8 @@ class Node:
         self._sinks = list(sinks)
         self._start = self._clock() if start_ns is None else start_ns
         self._record(Event(Ev.RUN_START, 0))
-        while not source.finished or not self._planner.idle:
+        # a worker still warming up after a restart is waited for: it then ends cleanly
+        while not source.finished or not self._planner.idle or self._pool.starting:
             now = self._now()
             for job in source.poll(now):
                 self._submit(job, now)
@@ -151,14 +152,17 @@ class Node:
                 state = self._planner.describe()
                 self._record(Event(Ev.STALLED, now, {"state": state}))
                 raise RuntimeError(f"no progress for {limit // 10**9} s: {state}")
-            for result in self._pool.receive(self._wait_ms(source, now)):
-                self._planner.on_result(result, self._now())
-                if isinstance(result, WorkerDied):
-                    self._restart(result.worker)  # the others go on while it warms up
-                self._progress_ns = self._now()
+            results = self._pool.receive(self._wait_ms(source, now))
+            # restarts first: a worker that died again right after its start is then dead
+            # to the planner as well, and restarted again
             for worker, failure in self._pool.started():
                 if failure is None:
                     self._planner.worker_restarted(worker, self._now())
+                self._progress_ns = self._now()
+            for result in results:
+                self._planner.on_result(result, self._now())
+                if isinstance(result, WorkerDied):
+                    self._restart(result.worker)  # the others go on while it warms up
                 self._progress_ns = self._now()
         self._flush()
         self._report_queues(self._now(), force=True)
