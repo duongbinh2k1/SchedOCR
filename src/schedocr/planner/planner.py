@@ -181,7 +181,7 @@ class Planner:
         """Pages whose tasks have all finished, to assemble (each once per time ready)."""
         return self._book.take_ready()
 
-    def extend_page(self, page_id: PageId, requests: Sequence[TaskRequest], now_ns: int) -> None:
+    def extend_page(self, page_id: PageId, requests: Sequence[TaskRequest]) -> None:
         """Assembly of a ready page needs more tasks: queue them on the page."""
         self._book.extend_page(page_id, requests)
 
@@ -223,10 +223,12 @@ class Planner:
             if model not in worker.resident:
                 if self._fits(worker, model):
                     return Load(worker.worker_id, model)
-                victim = self._policies.residency.victim(worker, model, self._next_use)
+                victim = None
+                if not self._cannot_load(worker, model):  # else evicting would not help
+                    victim = self._policies.residency.victim(worker, model, self._next_use)
                 if victim is not None:
                     return Evict(worker.worker_id, victim)
-                # nothing may be evicted: the work can never run here
+                # nothing may be evicted, or it cannot load even then: it can never run here
                 head = self._book.head(kind)
                 assert head is not None
                 self._book.fail(head.job_id, f"{model} does not fit {worker.worker_id}", now_ns)

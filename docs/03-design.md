@@ -9,7 +9,7 @@ class Planner:
     def on_result(self, result: Result, now_ns: int) -> None
     def step(self, now_ns: int) -> list[Command]                # one command per idle worker
     def take_ready(self) -> list[PageOutputs]                   # pages whose tasks are all done
-    def extend_page(self, page_id, requests: Sequence[TaskRequest], now_ns) -> None   # assembly needs more
+    def extend_page(self, page_id, requests: Sequence[TaskRequest]) -> None   # assembly needs more
     def complete_page(self, page_id, now_ns) -> None             # assembled: the page is done
     def fail_job(self, job_id, reason, now_ns) -> None
     def worker_restarted(self, worker_id, now_ns) -> None       # it takes back its kinds
@@ -30,7 +30,7 @@ class Planner:
 
 - Per job: pages, deadline, pages left. Per page: tasks outstanding, results gathered so far. Per kind: ready queue. These are kept by the job book (`planner/jobs.py`), which also emits the job and page events.
 - Per worker: budget, overhead outside the allocator (`WorkerSpec.overhead_bytes`: the profiled CUDA context + 64 MiB of growth, the same figure the worker's allocator limit leaves out), resident models, running command, kinds it may run (placement). Resident memory is counted with the **profiled** weights: the weights a worker reports right after a load are logged only, since device readings lag on WSL2.
-- Learned: which kinds create which; per-input memory floors after OOM.
+- Learned: which kinds create which; after OOMs, per-input memory floors, per-model batch caps, ceilings and activation scales, and per-worker load floors.
 
 ## 3.3. Cost model
 
@@ -63,7 +63,7 @@ Memory comes from NVML (Paddle's counters miss predictor memory); readings settl
 
 ## 3.5. Batching: memory-aware
 
-- The head of the queue always leads the batch. Mates come from a window of 4 × `max_batch` tasks at the front of the queue, closest resized area first (padding waste is real memory and time), added while the activation estimate × the model's learned scale fits the worker's free budget (budget − context − resident weights), up to `max_batch` and the OOM cap.
+- The head of the queue always leads the batch. Mates come from a window of 4 × `max_batch` tasks at the front of the queue, closest resized area first (padding waste is real memory and time), added while the activation estimate × the model's learned scale fits the worker's free budget (budget − overhead − resident weights; the overhead is the context plus `RUN_GROWTH_BYTES`), up to `max_batch` and the OOM cap.
 - An input with a floor (§3.7) runs alone, and only with more free memory than its floor.
 
 ## 3.6. Residency
@@ -75,7 +75,7 @@ Memory comes from NVML (Paddle's counters miss predictor memory); readings settl
 
 `oom=basic` (B0, B1): a batch OOM requeues the batch and halves the model's batch cap for the rest of the run (it never rises: with several workers, a large batch sent earlier can fail after a smaller one); a single-input OOM fails its job. `oom=recover` (P):
 
-- Batch OOM (n > 1): requeue all tasks; the cap becomes n / 2 (never higher than it was, nor than the ceiling) and grows back by one per batch that succeeds at the cap, never again to n or more (the ceiling). The model's activation scale becomes at least 1.1 × free memory / estimate of the failed batch, so memory-aware batching would not choose that batch again: a decoder's activations grow with its outputs, which the profile does not see (formula batches of 4 failed on a 4 GiB worker that the profile said holds 7).
+- Batch OOM (n > 1): requeue all tasks; the cap becomes n / 2 (never higher than it was, nor than the ceiling) and grows back by one per batch that succeeds at the cap, never again to n or more (the ceiling). The model's activation scale becomes at least 1.1 × free memory / estimate of the failed batch, so memory-aware batching would not choose that batch again, but one failure at most doubles it (`SCALE_STEP`; a small batch failing with much room, perhaps transiently, would otherwise make every later batch look huge, and repeated failures still get there): a decoder's activations grow with its outputs, which the profile does not see (formula batches of 4 failed on a 4 GiB worker that the profile said holds 7).
 - Single-input OOM: record the free memory as that input's floor (grown ×1.25 on repeat, capped below the most room the worker can give it) and requeue it. Whatever the batching, the planner does not run an input again until it has more free memory than its floor: it evicts first, and runs it anyway only when nothing can be evicted.
 - An OOM with all the room the worker can give (with every other model evicted, or, under residency `all`, what is free) may be transient, since the worker frees its allocator cache after an OOM: the input is retried once more; a second such OOM fails its job, with the reason in the event log. The run continues. An input that runs out of memory alone 8 times (`MAX_INPUT_OOMS`) fails its job in any case, so no input can hold a worker forever.
 - Load OOM (the weights, or the warm-up input run right after them; any `oom` policy): the adapter lets go of what it loaded and the worker replies `LoadOom`. Below the most room the worker can ever give a load (everything evicted; with residency `all`, which never evicts, what is free now), the planner records the free memory as the model's load floor on that worker and loads it there again only with more free memory. At that most room the OOM may be transient and the load is tried once more (again if that most room grows later, but not at a smaller one); a second such OOM means the model cannot load on that worker. Its work then waits for another live worker of the kind that can still load it; with none, it fails like work whose model does not fit. A successful load or a restart forgets the worker's floor for the model. Logged as an `oom` event of size 0.
@@ -103,7 +103,7 @@ With `N ≥ 2` workers on one GPU, each worker gets its own budget (`--budget-gi
 ## 3.11. Worker
 
 - One process, one CUDA context, one runtime (§3.12), one VRAM budget enforced by that runtime.
-- Executes one command at a time; reports wall time, compute time, input-transfer time, output lengths, and two memory figures: the device reading after the batch (device-wide on WSL2) and the allocator's high-water mark during it (exact, per process).
+- Executes one command at a time; reports wall time, compute time, input-transfer time, output lengths, and two memory figures: the device reading after the batch (device-wide on WSL2) and the allocator's high-water mark during it (exact and per process for what the allocator holds; memory outside the allocator, such as predictor and library workspaces, is not in it).
 - **Start-up**: the worker configures its runtime (which also creates the CUDA context) and warms up by loading and unloading one model, then answers the node's first `Ping`; the node starts the run clock only when every worker is ready. The first model of a process otherwise pays ~10 s of one-off costs (importing the model library, GPU library handles, kernel selection) that belong to no later load; every system compared starts warm. A worker that dies while starting is reported at once.
 - Page images arrive once per page (`put_page`) and stay cached until the page is released (`drop_page`); each task's input is cut from its page by the workflow (`input_image`: the page itself, a box crop, or a perspective crop for a text line).
 - The worker logic (`worker/worker.py`) is transport-free: it maps a command to a result and is unit-tested with a fake runtime; the process loop around it (`worker/process.py`) only moves messages.

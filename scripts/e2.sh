@@ -16,7 +16,7 @@ for r in $(seq 1 "$REPEATS"); do
     set -- $cell
     extra=()
     [ "$2" = - ] || extra=(--set "$2")
-    run e2 "$1_${budget}g" "$r" "${BENCH[@]}" replay "$trace" --baseline P \
+    run e2 "$1_${budget}g" "$r" "${BENCH[@]}" replay "$trace" --policy P \
       --budget-gib "$budget" "${extra[@]}"
   done
 done

@@ -180,24 +180,23 @@ def _node_config(
     plugins: list[str] | None,
 ) -> NodeConfig:
     from schedocr.node.build import NodeConfig
-    from schedocr.planner.policies import resolve_switches
 
     try:
-        switches = resolve_switches(policy, overrides or ())
+        return NodeConfig.from_policy(
+            policy,
+            overrides or (),
+            catalog=catalog,
+            profile=profile,
+            budget_gib=budget_gib,
+            workers=workers,
+            assembly_processes=assembly_processes,
+            device_index=device,
+            model_dir=model_dir,
+            runtime=runtime,
+            plugins=plugins or (),
+        )
     except ValueError as e:
         raise typer.BadParameter(str(e)) from None
-    return NodeConfig(
-        catalog=catalog,
-        profile=profile,
-        budget_bytes=gib_to_bytes(budget_gib),
-        workers=workers,
-        switches=switches,
-        assembly_processes=assembly_processes,
-        device_index=device,
-        model_dir=model_dir,
-        runtime=runtime,
-        plugins=tuple(plugins or ()),
-    )
 
 
 @app.command()
@@ -240,7 +239,8 @@ def parse(
             page = Page(PageId(f"{job_id}-p{i}"), job_id, i, info.width, info.height)
             refs[page.page_id] = info.ref
             pages.append(page)
-        arrivals.append(Arrival(0, Job.arrive(job_id, tuple(pages), 0)))
+        # in the order given: FIFO keeps jobs whole, not interleaved page by page
+        arrivals.append(Arrival(0, Job.arrive(job_id, tuple(pages), n)))
     cfg = _node_config(
         catalog=catalog,
         profile=profile,

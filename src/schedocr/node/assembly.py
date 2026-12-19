@@ -23,6 +23,13 @@ from typing import Protocol
 from schedocr.core.contracts import Image
 from schedocr.workflow.base import Assembler, NeedsTasks, PageDocument, PageOutputs
 
+log = logging.getLogger(__name__)
+_assembler: Assembler | None = None  # one per assembly process
+
+STOP_TIMEOUT_S = 5.0  # for idle processes to exit when closing, before they are terminated
+WARM_UP_TIMEOUT_S = 300.0  # each process loads its workflow's assembler (seconds)
+PING_S = 0.2
+
 
 @dataclass(frozen=True, slots=True)
 class Assembled:
@@ -120,14 +127,6 @@ class ProcessAssembly:
             if proc.is_alive():
                 proc.terminate()
                 proc.join(timeout=5)
-
-
-log = logging.getLogger(__name__)
-_assembler: Assembler | None = None  # one per assembly process
-
-STOP_TIMEOUT_S = 5.0  # for idle processes to exit when closing, before they are terminated
-WARM_UP_TIMEOUT_S = 300.0  # each process loads its workflow's assembler (seconds)
-PING_S = 0.2
 
 
 def _ping() -> int:

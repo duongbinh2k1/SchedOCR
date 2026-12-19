@@ -36,13 +36,19 @@ def params_of(config: Mapping[str, Any]) -> dict[str, str]:
             flat[prefix] = str(value)[:500]
 
     walk("", config)
+    flat.pop("server.clock_origin_ns", None)  # a clock reading, not a setting
+    argv = config.get("argv", [])
+    if "replay" in argv[:-1]:
+        flat["trace.file"] = str(argv[argv.index("replay") + 1])
     return flat
 
 
 def metrics_of(run: Path) -> dict[str, float]:
     m = compute(read_events(run / "events.jsonl")).as_dict()
     out = {k: float(v) for k, v in m.items() if isinstance(v, int | float) and math.isfinite(v)}
-    for kind in ("peak_bytes", "reserved_peak_bytes"):
+    # the device reading after a batch is device-wide on WSL2: a worker's own only when alone
+    alone = len(m["peak_bytes"]) <= 1
+    for kind in ("peak_bytes", "reserved_peak_bytes") if alone else ("reserved_peak_bytes",):
         for worker, value in m[kind].items():
             out[f"{kind}.{worker}"] = float(value)
     return out
@@ -50,7 +56,8 @@ def metrics_of(run: Path) -> dict[str, float]:
 
 def log_runs(runs: Iterable[Path], tracking_uri: str, artifacts: Path) -> list[str]:
     """Log every run not logged yet, under an experiment named after its parent directory
-    (``results/runs/e1/P_4g_r1`` -> ``e1``); returns what was logged."""
+    (``results/runs/e1/P_4g_r1`` -> ``e1``); an earlier run logged from the same directory
+    is deleted (the directory now holds another); returns what was logged."""
     import mlflow
 
     mlflow.set_tracking_uri(tracking_uri)
@@ -68,11 +75,13 @@ def log_runs(runs: Iterable[Path], tracking_uri: str, artifacts: Path) -> list[s
             else client.create_experiment(name, (artifacts / name).resolve().as_uri())
         )
         finished = str((run / VERDICT_FILE).stat().st_mtime_ns)
-        query = (
-            f"tags.`{PATH_TAG}` = '{_quoted(str(run))}' and tags.`{FINISHED_TAG}` = '{finished}'"
+        same_path = client.search_runs(
+            [experiment_id], f"tags.`{PATH_TAG}` = '{_quoted(str(run))}'"
         )
-        if client.search_runs([experiment_id], query, max_results=1):
+        if any(r.data.tags.get(FINISHED_TAG) == finished for r in same_path):
             continue
+        for old in same_path:  # an earlier run in this directory, since run again
+            client.delete_run(old.info.run_id)
         config = json.loads((run / "config.json").read_text(encoding="utf-8"))
         found = problems(run)
         with mlflow.start_run(experiment_id=experiment_id, run_name=run.name):

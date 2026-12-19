@@ -282,7 +282,7 @@ class Node:
         )
         if isinstance(done.result, NeedsTasks):
             try:
-                self._planner.extend_page(page.page_id, done.result.requests, now)
+                self._planner.extend_page(page.page_id, done.result.requests)
             except ValueError as e:  # the assembler asked for tasks the workflow cannot run
                 self._fail(page.job_id, f"assembly of {page.page_id}: {e}")
             return

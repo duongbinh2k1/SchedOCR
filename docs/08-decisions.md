@@ -47,7 +47,7 @@ Each entry: context, decision, consequences. Newest last.
 
 - **Context:** trying another model (or running one on another runtime) should not touch the planner; VRAM budgets must stay correct whatever runtime runs a model.
 - **Decision:** fixed task contracts per kind; `ModelAdapter`, `Runtime` and `Workflow` interfaces with a name registry (03-design §3.12). Adapters declare `max_batch`, resize rule and `autoregressive`. A model is usable only after it passes the contract test suite and has a profile on the target GPU. Only the Paddle runtime and the PP-StructureV3 adapters and workflow are written at first; plugin discovery from installed packages is left out until needed.
-- **Consequences:** growth is additive (new files and config). A model swap would show the planner adapts without changes (not done, 05-plan §5.4).
+- **Consequences:** growth is additive (new files and config). A model swap would show the planner adapts without changes (not done, 05-plan §5.5).
 
 ### D-10 · 2026-12-16 · Page assembly with PaddleX's code; its extra recognitions are planner tasks
 
@@ -86,7 +86,7 @@ Each entry: context, decision, consequences. Newest last.
 
 - **Context:** the first plan had nine experiments with three repeats each, several days of GPU time. In E1 the second repeat at 12 GiB matched the first (on-time jobs 7, 7 and 10–11 for B0, B1, P), so repeats added time and little information.
 - **Decision:** one run per configuration by default (`REPEATS=n` where a gap is near noise). Experiments renumbered E0–E5: E0 checks and capacity, E1 budget, E2 ablation, E3 workers and placement (1×8, 2×4, 3×4), E4 load (0.5, 1, 2× capacity), E5 emulated nodes (1, 2, 3 nodes at 4 GiB). Dropped, with their code: output-length prediction and P+length, the model swap, the industrial baseline (PaddleX serving), the quality scorer and reference run (`score`, `reference`, `setup-eval`). RQ3 (output length), its contribution and the hypotheses on output length and on the industrial baseline are removed; the later ones are renumbered. E0 measures capacity on the mixed and formula mixes only.
-- **Consequences:** under a day of GPU time for E2–E5; a smaller code base. The quality of P's output and the comparison with an industrial system are no longer measured (05-plan §5.4). D-11, D-12 and D-13 are superseded.
+- **Consequences:** under a day of GPU time for E2–E5; a smaller code base. The quality of P's output and the comparison with an industrial system are no longer measured (05-plan §5.5). D-11, D-12 and D-13 are superseded.
 
 ### D-16 · 2026-12-17 · E3 above one worker's capacity, E2 repeated
 
