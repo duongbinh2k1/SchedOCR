@@ -100,8 +100,9 @@ class Planner:
         # fails their job (02-architecture §2.5)
         self._crashed: set[TaskId] = set()
         # per worker, the free memory at which loading a model ran out of memory: it is
-        # loaded there again only with more room; an OOM with the worker empty may be
-        # transient and is retried once (§3.7). Forgotten when the worker restarts.
+        # loaded there again only with more room; an OOM with the most room the worker can
+        # get may be transient and is retried once (§3.7). Forgotten when the model loads
+        # there or the worker restarts.
         self._load_floor: dict[tuple[WorkerId, ModelKey], int] = {}
         self._empty_load_oom: set[tuple[WorkerId, ModelKey]] = set()
         self._place(policies.placement.initial(self._placement_view()), 0)
@@ -207,55 +208,56 @@ class Planner:
         return commands
 
     def _next_command(self, worker: WorkerState, now_ns: int) -> Command | None:
-        for model in sorted(worker.resident):
-            if model.kind not in worker.kinds:
-                return Evict(worker.worker_id, model)  # its kind moved away
-        for model in self._policies.residency.preload(worker, self._models_of(worker)):
-            if self._fits(worker, model):
-                return Load(worker.worker_id, model)
-        kind = self._next_kind(worker)
-        if kind is None:
-            return None
-        model = self._use[kind]
-        if model not in worker.resident:
-            if self._fits(worker, model):
-                return Load(worker.worker_id, model)
-            victim = self._policies.residency.victim(worker, model, self._next_use)
-            if victim is not None:
-                return Evict(worker.worker_id, victim)
-            # nothing may be evicted: the work can never run here
-            head = self._book.head(kind)
-            assert head is not None
-            self._book.fail(head.job_id, f"{model} does not fit {worker.worker_id}", now_ns)
-            return self._next_command(worker, now_ns)
-        oom = self._policies.oom
-        room = worker.free_bytes()
-        window = self._book.peek(kind, self._policies.batching.window(model, oom.cap(model)))
-        if window[0].task_id in self._crashed:
-            window = window[:1]  # it was running when a worker died: alone, to isolate it
-        else:
-            window = [t for t in window if t.task_id not in self._crashed]
-        tasks = self._policies.batching.select(model, window, room, oom)
-        if not tasks or oom.floor(window[0].task_id) >= room:
-            # the head alone is expected not to fit (by the batching's estimate, or because
-            # it already ran out of memory with this much room, whatever the batching): make
-            # room, else try it alone anyway (OOM handling decides what a failure means)
-            victim = self._policies.residency.victim(worker, model, self._next_use)
-            if victim is not None:
-                return Evict(worker.worker_id, victim)
-            tasks = tasks[:1] or window[:1]
-        self._book.take(kind, tasks)
-        self._room[worker.worker_id] = room
-        worker.last_used_ns[model] = now_ns
-        self._emit(
-            Ev.BATCH_START,
-            now_ns,
-            worker=worker.worker_id,
-            model=str(model),
-            size=len(tasks),
-            room_bytes=room,
-        )
-        return Run(worker.worker_id, model, tuple(tasks))
+        while True:  # a loop, not recursion: a backlog may fail many jobs in one step
+            for model in sorted(worker.resident):
+                if model.kind not in worker.kinds:
+                    return Evict(worker.worker_id, model)  # its kind moved away
+            for model in self._policies.residency.preload(worker, self._models_of(worker)):
+                if self._fits(worker, model):
+                    return Load(worker.worker_id, model)
+            kind = self._next_kind(worker)
+            if kind is None:
+                return None
+            model = self._use[kind]
+            if model not in worker.resident:
+                if self._fits(worker, model):
+                    return Load(worker.worker_id, model)
+                victim = self._policies.residency.victim(worker, model, self._next_use)
+                if victim is not None:
+                    return Evict(worker.worker_id, victim)
+                # nothing may be evicted: the work can never run here
+                head = self._book.head(kind)
+                assert head is not None
+                self._book.fail(head.job_id, f"{model} does not fit {worker.worker_id}", now_ns)
+                continue  # the next head of the kind, or another kind
+            oom = self._policies.oom
+            room = worker.free_bytes()
+            window = self._book.peek(kind, self._policies.batching.window(model, oom.cap(model)))
+            if window[0].task_id in self._crashed:
+                window = window[:1]  # it was running when a worker died: alone, to isolate it
+            else:
+                window = [t for t in window if t.task_id not in self._crashed]
+            tasks = self._policies.batching.select(model, window, room, oom)
+            if not tasks or oom.floor(window[0].task_id) >= room:
+                # the head alone is expected not to fit (by the batching's estimate, or because
+                # it already ran out of memory with this much room, whatever the batching): make
+                # room, else try it alone anyway (OOM handling decides what a failure means)
+                victim = self._policies.residency.victim(worker, model, self._next_use)
+                if victim is not None:
+                    return Evict(worker.worker_id, victim)
+                tasks = tasks[:1] or window[:1]
+            self._book.take(kind, tasks)
+            self._room[worker.worker_id] = room
+            worker.last_used_ns[model] = now_ns
+            self._emit(
+                Ev.BATCH_START,
+                now_ns,
+                worker=worker.worker_id,
+                model=str(model),
+                size=len(tasks),
+                room_bytes=room,
+            )
+            return Run(worker.worker_id, model, tuple(tasks))
 
     def _next_kind(self, worker: WorkerState) -> TaskKind | None:
         """The ordering's choice among the kinds with work that the worker may run."""
@@ -288,9 +290,16 @@ class Planner:
                          if self._book.live(t.task_id)]  # fmt: skip
         return min(keys, default=None)
 
+    def _most_room(self, worker: WorkerState) -> int:
+        """The most free memory a load on the worker can ever get: all of it once everything
+        is evicted, or, if nothing is ever evicted (residency ``all``), what is free now."""
+        if self._policies.residency.evicts:
+            return worker.room_with_only(0)
+        return worker.free_bytes()
+
     def _cannot_load(self, worker: WorkerState, model: ModelKey) -> bool:
-        """Loading ``model`` ran out of memory twice with the worker empty."""
-        return self._load_floor.get((worker.worker_id, model), -1) >= worker.room_with_only(0)
+        """Loading ``model`` ran out of memory twice with the most room the worker can get."""
+        return self._load_floor.get((worker.worker_id, model), -1) >= self._most_room(worker)
 
     def _left_to_others(self, worker: WorkerState, kind: TaskKind) -> bool:
         """The kind's model cannot load here, but another live worker of the kind may load
@@ -387,13 +396,12 @@ class Planner:
 
     def _load_oom(self, worker: WorkerState, result: LoadOom, now_ns: int) -> None:
         """Loading needs more room than the worker had: the model is loaded there again only
-        with more free memory, after evictions. With the worker empty the OOM may be
-        transient: it is tried once more as it is; a second such OOM means the model cannot
-        load on this worker, and its work there fails like work whose model does not fit
-        (§3.7)."""
+        with more free memory. At the most room the worker can ever have for it the OOM may
+        be transient: it is tried once more; a second such OOM means the model cannot load
+        on this worker (§3.7)."""
         room = worker.free_bytes()
         key = (worker.worker_id, result.model)
-        if room < worker.room_with_only(0):
+        if room < self._most_room(worker):
             self._load_floor[key] = max(self._load_floor.get(key, -1), room)
         elif key in self._empty_load_oom:
             self._load_floor[key] = room

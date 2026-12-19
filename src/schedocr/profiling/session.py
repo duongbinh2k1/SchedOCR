@@ -106,15 +106,16 @@ def _update(
     old = load_profiles(out)
     kept = [p for p in old if p.model.kind not in kinds]
     old_source = str(yaml.safe_load(out.read_text()).get("source", ""))
+    samples = samples_path(out)
+    lines = samples.read_text().splitlines() if samples.exists() else []
+    # read and checked before anything is written
+    other = [ln for ln in lines if ModelKey.parse(json.loads(ln)["model"]).kind not in kinds]
     names = ", ".join(sorted(k.value for k in kinds))
     save_profiles(
         ProfileSet(old.gpu, old.context_bytes, [*kept, *profiles]),
         out,
         f"{old_source}; {names} re-profiled ({source})",
     )
-    samples = samples_path(out)
-    lines = samples.read_text().splitlines() if samples.exists() else []
-    other = [ln for ln in lines if ModelKey.parse(json.loads(ln)["model"]).kind not in kinds]
     partial = samples.with_name(samples.name + ".partial")
     save_samples(reports, partial)
     with partial.open("a", encoding="utf-8") as f:

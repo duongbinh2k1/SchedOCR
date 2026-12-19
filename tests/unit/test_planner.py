@@ -156,9 +156,10 @@ def _run_with_load_ooms(
     fails: Callable[[set[ModelKey]], bool],
     now: int = 0,
     worker: WorkerId | None = None,
+    kind: TaskKind = TaskKind.FORMULA,
 ) -> list[Event]:
-    """Drive ``p`` from ``now``; loading formula (on ``worker``, default any) runs out of
-    memory when ``fails(models resident on that worker)``."""
+    """Drive ``p`` from ``now``; loading ``kind``'s model (on ``worker``, default any) runs
+    out of memory when ``fails(models resident on that worker)``."""
     resident: dict[WorkerId, set[ModelKey]] = {}
     while not p.idle:
         now += 10
@@ -168,7 +169,7 @@ def _run_with_load_ooms(
         assert commands, "the planner stalled"
         for cmd in commands:
             here = resident.setdefault(cmd.worker, set())
-            oom = isinstance(cmd, Load) and cmd.model.kind is TaskKind.FORMULA
+            oom = isinstance(cmd, Load) and cmd.model.kind is kind
             if oom and worker in (None, cmd.worker) and fails(here):
                 p.on_result(LoadOom(cmd.worker, cmd.model), now)
                 continue
@@ -230,6 +231,46 @@ def test_work_a_worker_cannot_load_waits_for_another_that_can() -> None:
     events = _run_with_load_ooms(p, lambda resident: True, worker=W0)
     assert [e for e in events if e.ev is Ev.JOB_FAILED] == []
     assert len([e for e in events if e.ev is Ev.JOB_DONE]) == 30
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_with_every_model_resident_a_load_oom_is_tried_once_more(workers: int) -> None:
+    # B0 never evicts, so a load can never get more room than it had: one more try as is
+    p = planner("B0", workers=workers)
+    for i in range(3):
+        p.submit(job(f"j{i}"), i)
+    once = iter([True])  # text_rec loads last, beside the others
+    events = _run_with_load_ooms(
+        p, lambda resident: next(once, False), worker=W0, kind=TaskKind.TEXT_REC
+    )
+    assert [e.fields["size"] for e in events if e.ev is Ev.OOM] == [0]
+    assert [e for e in events if e.ev is Ev.JOB_FAILED] == []
+    assert len([e for e in events if e.ev is Ev.JOB_DONE]) == 3
+
+
+def test_a_backlog_of_work_that_cannot_run_fails_without_deep_recursion() -> None:
+    p = planner(budget=PROFILES.context_bytes + 150, workers=2)  # one model at a time
+    for i in range(1500):
+        p.submit(job(f"j{i}"), i)
+    now = 0
+    while now < 3_000_000:  # w1 holds a formula batch while formula work piles up
+        now += 10
+        commands = p.step(now)
+        if not commands:
+            break
+        for cmd in commands:
+            if cmd.worker == W0 and isinstance(cmd, Load) and cmd.model.kind is TaskKind.FORMULA:
+                p.on_result(LoadOom(cmd.worker, cmd.model), now)
+            elif not (cmd.worker == W1 and isinstance(cmd, Run)
+                      and cmd.model.kind is TaskKind.FORMULA):  # fmt: skip
+                p.on_result(execute(cmd), now)
+        complete_ready(p, now)
+    p.on_result(WorkerDied(W1, "gone"), now + 1)  # and stays down
+    for t in range(now + 2, now + 22):
+        for cmd in p.step(t):
+            p.on_result(execute(cmd), t)
+    failed = [e for e in p.take_events() if e.ev is Ev.JOB_FAILED]
+    assert len(failed) > 1000  # every job with a formula, in one step
 
 
 def test_a_restarted_worker_may_load_a_model_that_did_not_load_before() -> None:

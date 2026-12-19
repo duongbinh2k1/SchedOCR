@@ -53,6 +53,7 @@ def test_an_oom_is_reported_and_the_model_stays_loaded() -> None:
     tasks = (_formula(1, 30), _formula(2, 30))
     assert worker.handle(Run(W, F, tasks)) == RunOom(W, F, tasks)
     assert runtime.releases == 1 and F in worker.loaded
+    assert not runtime.released_while_handling
     assert isinstance(worker.handle(Run(W, F, tasks[:1])), RunDone)
 
 
@@ -63,6 +64,7 @@ def test_a_load_that_runs_out_of_memory_leaves_nothing_loaded() -> None:
     worker = Worker(W, runtime, models, PPStructureV3())
     assert worker.handle(Load(W, F)) == LoadOom(W, F)
     assert runtime.used == 0 and runtime.releases == 1 and F not in worker.loaded
+    assert not runtime.released_while_handling
 
 
 def test_evicting_frees_the_model_and_returns_memory() -> None:
