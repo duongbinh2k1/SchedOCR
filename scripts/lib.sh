@@ -8,7 +8,7 @@
 #     HTTP; results go to results/runs/<experiment>/<configuration>_r<k>;
 #   - a run that has a verdict.json ended (reported or not) and is not run again, unless it
 #     broke off (CRASHED), RETRY_UNREPORTED=1 and it is not reported (then it is kept under
-#     .unreported/), or another command or commit made it, another trace say (kept under
+#     .unreported/), or another command or other code made it, another trace say (kept under
 #     .superseded/); a run left half done is cleared and run again, so an interrupted script
 #     can simply be restarted;
 #   - a stored trace must be what the generator makes now, or the script stops;
@@ -85,6 +85,8 @@ except (OSError, ValueError, KeyError):
 import subprocess
 CODE = ["src", "configs", "scripts", "pyproject.toml"]
 commit = recorded.get("commit")
+if recorded.get("dirty"):
+    sys.exit(1)  # made with uncommitted changes: the code it ran is not known
 if commit != head:
     if not commit or subprocess.run(
         ["git", "diff", "--quiet", commit, head, "--", *CODE], capture_output=True
@@ -105,10 +107,11 @@ PY
 
 # run experiment config repeat command...: one run into results/runs/<experiment>/<config>_r<k>.
 # The command gets --out appended. A failure is reported and the script goes on. A run with
-# a verdict made by the same command on the same commit is done, unless it broke off (CRASHED), or
+# a verdict made by the same command on the same code is done, unless it broke off (CRASHED), or
 # RETRY_UNREPORTED=1 and it is not reported. Otherwise an ended run is moved aside before
 # the rerun, so it can still be checked: to results/runs/<experiment>/.unreported/ if it
-# was not reported, to .superseded/ if another command (another trace, say) or commit made it.
+# was not reported, to .superseded/ if another command (another trace, say) or other code
+# (src, configs, scripts, pyproject.toml; or uncommitted changes) made it.
 run() {
   local exp=$1 out=$RUNS/$1/$2_r$3 same=1
   shift 3

@@ -71,5 +71,9 @@ def test_a_commit_that_changes_only_docs_keeps_the_runs(tmp_path: Path) -> None:
 
     commit("docs/notes.md", "results\n")
     assert same_here()  # docs only: the run stands
+    record = json.loads((run / "config.json").read_text())
+    (run / "config.json").write_text(json.dumps({**record, "dirty": True}))
+    assert not same_here()  # made with uncommitted changes: unknown code
+    (run / "config.json").write_text(json.dumps(record))
     commit("src/a.py", "x = 2\n")
     assert not same_here()  # other code: run again
