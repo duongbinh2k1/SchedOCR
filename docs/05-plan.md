@@ -75,7 +75,7 @@ deploy/                  docker compose: Prometheus (alert rules), Loki + Alloy 
 - [x] E. Prometheus sink and Grafana dashboard; MLflow logging of runs
 - [x] F. Docs; GPU tests; a short parity run against the old numbers (D-23)
 - [x] G. Monitoring that keeps its history: Loki and Alloy for the logs, Prometheus alert rules, the dashboard by bottleneck (07-environment §7.3)
-- [ ] H. Profile again with the current tool; E0–E3 rerun (D-24, D-25)
+- [x] H. Profile again with the current tool; E0–E3 rerun, E2 also at 3 GiB (D-24, D-25, D-26)
 
 ## 5.5. Designed but not done
 

@@ -50,15 +50,16 @@
 |---|---|---|---|
 | E0 | Precondition | P | Budget check, smoke run, capacity; every load below is chosen from it |
 | E1 | RQ1 | B0, B1, P | Budget 12, 8, 6, 4, 3, 2.5 GiB (12 GiB is about the most a 16 GiB card leaves one worker), mixed trace at 0.8× capacity |
-| E2 | RQ1 | P | Ablation at 4 GiB: remove EDF (with its preference for a resident model, §3.4 of 03-design) / memory-aware batching / lookahead / OOM recovery one at a time; mixed trace at 0.8× capacity; three repeats |
+| E2 | RQ1 | P | Ablation at 4 GiB, and again at 3 GiB, where P evicts often (D-26): remove EDF (with its preference for a resident model, §3.4 of 03-design) / memory-aware batching / lookahead / OOM recovery one at a time; mixed trace at 0.8× capacity; three repeats |
 | E3 | RQ2 | P×1; P×n shared, fixed | Mixed trace at 1.5× one worker's capacity, so one worker cannot keep up: 8 GiB as 1×8 and 2×4 (shared, fixed); then 3×4 fixed; three repeats |
 
-What these can and cannot show (checked on earlier runs):
+What these can and cannot show:
 
 - The five models' weights are 1.1 GiB in all, so every E1 budget holds them all: B1's LRU never evicts (no B1 run did), and B0 and B1 differ only in when models load. Memory pressure here comes from activations, and only P evicts to make room for them, so B0 against B1 does not measure residency policies, and differences between them come from batching and OOM behaviour.
-- Lookahead against LRU matters only where P evicts: in E1, P evicted 95, 41 and 8 times at 2.5, 3 and 4 GiB; in E2 at 4 GiB (another trace) the full planner evicted 0, 0 and 1 times over three repeats and the cell without lookahead never, so that cell measures little.
-- Whether one input runs out of memory depends on what ran before (the allocator's cached and fragmented blocks, shaped by the policy), not only on the free memory: in E2 the same 11 text detection inputs failed alone at the same room in all three repeats without recovery, while with it they mostly ran without an OOM (0, 0 and 1 such OOMs). Basic OOM handling (B0, B1, E2 without recovery) fails the job on such an OOM, so part of their failures comes from that history, not from the input alone.
-- A model that runs one input at a time (text detection) learns no activation scale from its OOMs, only per-input floors: the next large page is underestimated again (a known limit; P had 43 such OOMs at 2.5 GiB in E1).
+- Lookahead against LRU matters only where P evicts. In E1, P evicted 146, 37 and 8 times at 2.5, 3 and 4 GiB and never above; on the E2 trace at 4 GiB the full planner evicted 5, 0 and 8 times over three repeats, too few for residency to matter, so E2 was run again at 3 GiB (35–62 evictions per run).
+- Whether one input runs out of memory can depend on what ran before (the allocator's cached and fragmented blocks, shaped by the policy), not only on the free memory; OOM events do not name the input, so these runs cannot show it for a given input, only that the counts differ by policy. At 4 GiB the full planner had 0–6 single-input text detection OOMs per run and the cell without recovery none; at 3 GiB the cell without recovery had 17 in every repeat. Basic OOM handling (B0, B1, E2 without recovery) fails the job on such an OOM, so part of their failures comes from that history, not from the input alone.
+- A model that runs one input at a time (text detection) learns no activation scale from its OOMs, only per-input floors: the next large page is underestimated again (a known limit; P had 68 such OOMs at 2.5 GiB in E1, 28 at 3 GiB).
+- The memory check is on the whole device, so memory outside the allocator (CUDA context, cuDNN workspaces) counts. Some runs come close to the 64 MiB tolerance (the reported B0 runs at 2.5–4 GiB end 12–24 MiB below it, P at 2.5 GiB 36 MiB below): the first B0 run at 4 GiB and the first B1 run at 3 GiB went over it by 8 and 2 MiB (allocator high-water marks 3806 and 2791 MiB, within their budgets), were left out and run again (§4.8).
 
 ## 4.7. Running them
 
@@ -77,56 +78,62 @@ Order: E0 first, then E1 … E3 in any order.
 
 ## 4.8. Results
 
-Capacity (E0): 0.303 pages/s for P at 4 GiB on the mixed mix, from one burst of 10 jobs (133 pages), at `674f566` (the smoke run is older, at `6f73477`). E1 and E2 ran at commit `674f566`, E3 at `4a96daa`. Of the changes between them, the OOM cap fix changes nothing in E1 and E2 (one worker never has two batches in flight). Clipping region and text-line boxes to the page, dropping text lines whose crop is under 1 px, and pairing table results with the right table regions matter only for boxes that lie outside their page; under the old code such a box crashed the worker, and no E1 or E2 run had a crash, so they change nothing there either, except that a region or text line partly outside its page now gets a clipped size, which may change batching and cannot be checked from the data. Bounded read-ahead of page images, and decoding a page a worker waits for in threads of its own, change when images are ready, the same for every system, so comparisons within an experiment hold but absolute latencies of E1/E2 and E3 are not compared. E1–E3 runs have 20 jobs; raw summaries in `results/e<k>.txt`.
+Every run below is at commit `3aa96b9`, clean, with `PORT=8000` (scraped by Prometheus every 5 s throughout), and has 20 jobs except E0's; raw summaries in `results/e<k>.txt`. No run broke off. Two E1 runs failed their memory check and were run again with `RETRY_UNREPORTED=1` on the same commit and trace; the reruns are the ones reported, the first runs are kept under `results/runs/e1/.unreported/` (§4.6).
+
+Capacity (E0): 0.275 pages/s for P at 4 GiB on the mixed mix, from one burst of 10 jobs (133 pages). Earlier measurements on older code (not kept in `results/`) gave 0.296–0.303; this run had more single-input OOMs in text detection, each costing an eviction and a reload (10 loads where earlier runs had 6). The capacity only sets the offered loads below (0.22 pages/s for E1 and E2, 0.4125 for E3), the same for every system compared.
 
 ### E1: budget sweep (H1)
 
-On-time rate, one run per cell; failed jobs in brackets.
+On-time rate, one run per cell; failed jobs in brackets. The trace has 11 short and 9 long jobs (338 pages).
 
 | Budget | B0 | B1 | P |
 |---|---|---|---|
-| 12 GiB | 0.35 | 0.35 | 0.55 |
+| 12 GiB | 0.35 | 0.35 | 0.60 |
 | 8 GiB | 0.35 | 0.35 | 0.55 |
 | 6 GiB | 0.35 | 0.35 | 0.55 |
-| 4 GiB | 0.35 (3) | 0.35 | 0.55 |
-| 3 GiB | 0.00 (20) | 0.15 (17) | 0.30 |
-| 2.5 GiB | 0.00 (20) | 0.10 (18) | 0.30 (1) |
+| 4 GiB | 0.30 (3) | 0.35 (3) | 0.45 |
+| 3 GiB | 0.00 (20) | 0.25 (15) | 0.30 |
+| 2.5 GiB | 0.00 (20) | 0.10 (18) | 0.35 |
 
-- From 4 GiB up, P finishes 11 jobs on time against 7 for either baseline. The gain is in short jobs (0.73 against 0.36 on time; short-job p95 54–77 s against 342–408 s); long jobs are on time at the same rate (0.33). E2 puts run-to-run noise at about one job, so the gap is well outside it.
-- At 3 and 2.5 GiB the baselines fail most jobs; P fails one at 2.5 GiB and keeps going through OOM recovery and reloads (35–47 OOMs, 46–96 loads per run).
-- The first P run at 3 GiB was not reported (arrival lag p99 67 ms, above the 50 ms limit). It was run again after E2 with `RETRY_UNREPORTED=1`, on the same commit and trace; the rerun is the one reported. The first run's directory was not kept, so its other figures are lost (runs left out this way are now kept, §4.7).
-- P keeps up on average but not with the bursts. From 4 GiB up, while it has work P finishes 0.31–0.34 pages/s, at or above the 0.303 capacity, and its queue empties six times before the end of a run. Long jobs come in clusters, though (40 and 36 pages within 17 s early on; four of 30–43 pages within 50 s; 41 and 39 pages near the end), so jobs behind them wait and the last job ends 286–364 s after the last arrival; only 3 of 9 long jobs are on time even at 12 GiB. Throughput (0.196–0.205 pages/s, first arrival to last finish) is below the offered 0.242 because of that tail: work the last burst left behind.
-- H1 holds: P has the higher on-time rate at every budget and fails no job down to 3 GiB; the one job it fails at 2.5 GiB is failed by both baselines too.
+- From 6 GiB up, P finishes 11–12 jobs on time against 7 for either baseline. The gain is in short jobs (0.64–0.73 on time against 0.36; short-job p95 97–106 s against 355–367 s); long jobs are on time at about the same rate (0.33–0.44 against 0.33).
+- At 4 GiB and below the baselines fail jobs (3 at 4 GiB, 15–20 below); P fails none down to 2.5 GiB. It keeps going through OOM recovery and reloads, at a cost in latency: 11, 33 and 73 OOMs and 13, 42 and 151 loads at 4, 3 and 2.5 GiB, and page p95 rising from 290–299 s at 6 GiB and above to 1001 s at 2.5 GiB. Its on-time rate at 2.5 GiB (7 jobs) above 3 GiB (6) is one job, within the noise E2 shows.
+- Throughput stays below the offered 0.22 pages/s for every system (0.18–0.19 from 6 GiB up): long jobs arrive in clusters, and the work the last cluster leaves behind runs after the last arrival.
+- H1 is rejected as stated at 4 and 3 GiB and holds elsewhere. Its zero-failures part holds at every budget: P fails no job, the baselines fail 3 to 20 from 4 GiB down. Its on-time part is judged against the spread E2 shows between repeats of the full planner (up to 3 jobs, at 3 GiB; 1 job at 4 GiB), with one E1 run per cell: P's gain is 4–5 jobs at 6–12 GiB (11–12 against 7) and 5 at 2.5 GiB (7 against 2), outside that spread, but only 2 and 1 jobs over the better baseline at 4 and 3 GiB, within it.
 
-### E2: ablation at 4 GiB
+### E2: ablation at 4 and 3 GiB
 
-Mean (min–max) over three repeats.
+Mean (min–max) over three repeats; another trace than E1 (seed 12: 14 short and 6 long jobs, 235 pages). `results/e2.txt` holds both budgets (`scripts/e2.sh` writes the summary of the budget it ran, so it was made again with `schedocr-bench report` over all 30 runs).
 
-| Variant | On time | Short jobs on time | Short p95 s | Failed | OOMs |
-|---|---|---|---|---|---|
-| P | 0.72 (0.70–0.75) | 0.81 | 193 | 0 | 5–6 |
-| without EDF | 0.27 (0.25–0.30) | 0.16 | 376 | 0 | 4–10 |
-| without memory-aware batching | 0.67 (0.65–0.70) | 0.74 | 239 | 0 | 12–18 |
-| without lookahead | 0.72 (0.70–0.75) | 0.81 | 195 | 0 | 5 |
-| without OOM recovery | 0.37 (0.35–0.40) | 0.45 | 25 | 11 | 13 |
+| Variant | Budget | On time | Short jobs on time | Short p95 s | Failed | OOMs | Loads |
+|---|---|---|---|---|---|---|---|
+| P | 4 GiB | 0.73 (0.70–0.75) | 0.83 | 179 | 0 | 7 (3–10) | 9 |
+| without EDF | 4 GiB | 0.25 (0.20–0.30) | 0.14 | 450 | 0 | 4 | 5 |
+| without memory-aware batching | 4 GiB | 0.57 (0.45–0.65) | 0.69 | 336 | 0 | 211 (129–267) | 16 |
+| without lookahead | 4 GiB | 0.72 (0.70–0.75) | 0.76 | 172 | 0 | 7 (3–9) | 8 |
+| without OOM recovery | 4 GiB | 0.53 (0.45–0.70) | 0.62 | 283 | 0 | 3 | 5 |
+| P | 3 GiB | 0.43 (0.35–0.50) | 0.55 | 357 | 0 | 38 (31–49) | 50 |
+| without EDF | 3 GiB | 0.13 (0.10–0.15) | 0.12 | 940 | 0 | 112 | 141 |
+| without memory-aware batching | 3 GiB | 0.27 (0.20–0.30) | 0.31 | 531 | 1 in one run | 463 (353–581) | 102 |
+| without lookahead | 3 GiB | 0.50 (0.40–0.60) | 0.60 | 291 | 0 | 33 (23–42) | 46 |
+| without OOM recovery | 3 GiB | 0.10 (0.05–0.15) | 0.14 | 20 | 17 | 17 | 6 |
 
-- EDF carries most of the gain: without it, short jobs wait behind long ones.
-- Memory-aware batching cuts OOMs to about a third (5–6 against 12–18) and short-job p95 from 213–259 s to 189–197 s; its on-time difference (14–15 against 13–14 jobs) is within noise.
-- Lookahead shows no effect: on this trace P at 4 GiB evicts a model in one run of three (one eviction, after an OOM), so residency has almost no choice to make. Lookahead can only show an effect where models are evicted often, as on the E1 trace at 4 GiB (8 evictions) and below; this ablation does not test that.
-- Without OOM recovery, a batch OOM only halves the cap and an OOM on a single input fails its job: 11 of 20 jobs fail every time. Its short p95 is low only because latency percentiles count finished jobs only (the same holds for the baselines' rows with failed jobs in E1).
+- EDF carries most of the gain at both budgets: without it, short jobs wait behind long ones (0.14 and 0.12 of them on time). At 3 GiB, FIFO also switches models more often (141 loads against 50).
+- Memory-aware batching: fixed batches run out of memory far more often (211 and 463 OOMs against 7 and 38), and the retries cost 0.17 of on-time rate at both budgets, with ranges that do not overlap.
+- OOM recovery: without it, a batch OOM halves the model's cap for the rest of the run. At 4 GiB no job fails, but the caps stay low: text recognition ran batches of 11 inputs on average against 27 with recovery, and formula batches fell to one input in two repeats (0.45 on time) but not in the third (0.70). At 3 GiB, 17 single-input text detection OOMs fail 17 of 20 jobs in every repeat; its short p95 is low only because latency percentiles count finished jobs only (the same holds for the baselines' rows with failed jobs in E1).
+- Lookahead shows no gain, also at 3 GiB where P evicts 35–62 times a run: the cell with LRU instead is at 0.50 (0.40–0.60) against 0.43 (0.35–0.50), ranges that overlap, with similar evictions (28–52), OOMs and loads. On this trace, choosing the victim by next use does no better than by last use. A negative result for this mechanism.
 
 ### E3: workers on one GPU (H2)
 
-Mixed trace at 1.5× one worker's capacity (0.4545 pages/s offered); mean (min–max) over three repeats, no failed job in any run. Every run is at `4a96daa`; the `config.json` of all but the first says dirty because docs and scripts were edited in the checkout while E3 ran (code fixes were made in a separate worktree, so `src/` and `configs/` were not touched; nothing in the runs records this), and the script had read `scripts/lib.sh` before it changed.
+Mixed trace at 1.5× one worker's capacity (0.4125 pages/s offered; seed 13: 17 short and 3 long jobs, 146 pages); mean (min–max) over three repeats, no failed job in any run, every long job on time.
 
 | Layout | On time | Short jobs on time | Goodput pages/s | Throughput pages/s | Short p95 s | OOMs | Loads |
 |---|---|---|---|---|---|---|---|
-| 1×8 GiB | 0.80 (0.75–0.90) | 0.77 | 0.324 (0.317–0.334) | 0.339 (0.335–0.343) | 44 | 0 | 5 |
-| 2×4 GiB shared | 0.85 (0.80–0.90) | 0.82 | 0.366 (0.362–0.368) | 0.377 (0.376–0.377) | 44 | 4–11 | 10–28 |
-| 2×4 GiB fixed | 0.80 (0.75–0.85) | 0.76 | 0.342 (0.335–0.351) | 0.361 (0.357–0.366) | 58 | 2 | 5 |
-| 3×4 GiB fixed | 0.70 (0.65–0.75) | 0.65 | 0.339 (0.336–0.341) | 0.364 (0.363–0.366) | 46 | 2–3 | 8 |
+| 1×8 GiB | 0.80 (0.75–0.90) | 0.77 | 0.315 (0.308–0.322) | 0.330 (0.326–0.332) | 39 | 0 | 5 |
+| 2×4 GiB shared | 0.88 (0.85–0.90) | 0.86 | 0.341 (0.339–0.344) | 0.349 (0.347–0.351) | 45 | 4–8 | 10–15 |
+| 2×4 GiB fixed | 0.80 (0.75–0.85) | 0.77 | 0.321 (0.318–0.325) | 0.339 (0.339–0.339) | 53 | 2 | 5 |
+| 3×4 GiB fixed | 0.80 (0.75–0.85) | 0.77 | 0.323 (0.321–0.325) | 0.339 (0.339–0.339) | 44 | 2–4 | 8 |
 
-- Two 4 GiB workers sharing every kind finish more pages than one 8 GiB worker: throughput +11 % and goodput +13 %, with ranges that do not overlap. Their on-time rate (17 against 16 jobs on average) is within noise. One 8 GiB worker runs at 0.37–0.39 pages/s while it has work, below the 0.4545 offered; two 4 GiB workers sharing every kind run at 0.42–0.46, about the offered load.
-- H2 is rejected as stated: one worker is as good within noise on the on-time rate. Its throughput part holds (+11 %, ranges disjoint).
-- Sharing costs reloads: each 4 GiB worker loads every model, and OOM recovery evicts to make room (0, 5 and 18 evictions in the three runs), but the extra loads cost less than the parallel batches gain.
-- Fixed placement does not help over sharing: with formula and table on a worker of their own, that worker is the bottleneck, and a third worker for the other kinds (12 GiB in all, not 8) does not help either: its on-time rate is 0.70 (0.65–0.75), two to three jobs below the other layouts; D-19 found the same bottleneck with automatic placement.
+- Two 4 GiB workers sharing every kind finish more pages than one 8 GiB worker: throughput +6 % and goodput +8 %, with ranges that do not overlap. Their on-time rate (17.7 against 16 jobs on average) has ranges that overlap.
+- H2 is rejected as stated: one worker is as good within noise on the on-time rate. Its throughput part holds.
+- Sharing costs reloads: each 4 GiB worker loads every model, and OOM recovery evicts to make room (1, 5 and 0 evictions in the three runs), but the extra loads cost less than the parallel batches gain.
+- Fixed placement does not help over sharing: both fixed layouts finish at the same rate in every run (0.339 pages/s to three decimals), the worker holding formula and table being the bottleneck, so a third worker for the other kinds (12 GiB in all, not 8) adds nothing; D-19 found the same bottleneck with automatic placement.
