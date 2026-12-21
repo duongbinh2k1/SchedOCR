@@ -46,7 +46,8 @@ class RunMetrics:
     # per worker: largest device reading after a batch, above the worker's baseline (device-wide
     # on WSL2: with several workers it includes the others' memory; see reserved_peak_bytes)
     peak_bytes: Mapping[str, int]
-    reserved_peak_bytes: Mapping[str, int]  # per worker: the allocator's high-water mark
+    # per worker: the allocator's high-water mark during batches
+    reserved_peak_bytes: Mapping[str, int]
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)

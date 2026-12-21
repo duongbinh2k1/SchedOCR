@@ -218,12 +218,11 @@ def _server(cfg: RunConfig, port: int) -> Iterator[subprocess.Popen[bytes]]:
             yield proc
         finally:
             if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(STOP_TIMEOUT_S)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
+                # still up: the run was given up (an error, Ctrl-C) and is not reported, so
+                # there is nothing to drain for (a signal would have the server finish its
+                # jobs first); its workers and assembly processes exit with it
+                proc.kill()
+                proc.wait()
 
 
 def _wait_ready(server: subprocess.Popen[bytes], base_url: str, server_log: Path) -> None:

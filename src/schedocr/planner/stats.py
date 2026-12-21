@@ -11,7 +11,7 @@ from schedocr.core.kinds import TaskKind
 @dataclass(slots=True)
 class KindStats:
     # child kind -> the kinds seen to create it
-    _parents: dict[TaskKind, set[TaskKind]] = field(default_factory=dict)
+    _parents: dict[TaskKind, set[TaskKind]] = field(default_factory=dict, init=False)
 
     def record_children(self, parent: TaskKind, children: Iterable[TaskKind]) -> None:
         for child in children:

@@ -161,7 +161,8 @@ class RecoverOom:
 
     profiles: ProfileSet
     caps: dict[ModelKey, int] = field(default_factory=dict)
-    ceilings: dict[ModelKey, int] = field(default_factory=dict)  # below the smallest failure
+    # below the smallest batch that failed with all the room
+    ceilings: dict[ModelKey, int] = field(default_factory=dict)
     scales: dict[ModelKey, float] = field(default_factory=dict)
     # per input, whichever worker it failed on: a node's workers have one budget (Planner)
     floors: dict[TaskId, int] = field(default_factory=dict)
@@ -189,12 +190,11 @@ class RecoverOom:
         n = len(tasks)
         # a ceiling only from a failure with all the room the worker can give: with less, the
         # batch may fit once other models leave (the scale below keeps it from that room)
-        ceiling = self.ceilings.get(model, n)
         if room >= most_room:
-            ceiling = self.ceilings[model] = min(ceiling, n - 1)
+            self.ceilings[model] = min(self.ceilings.get(model, n), n - 1)
         # a large batch sent earlier (another worker) may fail after a smaller one: the cap
-        # never rises on a failure, nor above the ceiling
-        self.caps[model] = max(1, min(self.caps.get(model, n), n // 2, ceiling))
+        # never rises on a failure; it stays at or below the ceiling, which is n - 1 or more
+        self.caps[model] = max(1, min(self.caps.get(model, n), n // 2))
         profile = self.profiles[model]
         px = profile.spec.resize.batch_px([(t.width, t.height) for t in tasks])
         estimate = profile.activation_bytes(n, px)

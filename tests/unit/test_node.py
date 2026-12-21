@@ -589,3 +589,69 @@ def test_a_restart_that_fails_is_recorded_and_tried_again(tmp_path: Path) -> Non
     lives = [e for e in read_events(log) if e["ev"] in (Ev.WORKER_DIED, Ev.WORKER_RESTARTED)]
     assert [e["ev"] for e in lives] == ["worker_died", "worker_died", "worker_restarted"]
     assert lives[1]["reason"] == "did not start: CUDA init failed"
+
+
+class AlwaysDies(InProcessPool):
+    """Every batch kills its worker; every restart starts at once."""
+
+    def __init__(self, make: Callable[[], Worker]) -> None:
+        super().__init__([make()])
+        self.make = make
+        self.restarts = 0
+        self.pending: list[Result] = []
+        self.ready: list[tuple[WorkerId, str | None]] = []
+
+    def send(self, worker: WorkerId, request: Request) -> None:
+        if isinstance(request.command, Run):
+            self.pending.append(WorkerDied(worker, "killed"))
+            return
+        super().send(worker, request)
+
+    def restart(self, worker: WorkerId) -> None:
+        self._workers[worker] = self.make()
+        self.restarts += 1
+        self.ready.append((worker, None))
+
+    @property
+    def starting(self) -> bool:
+        return bool(self.ready)
+
+    def started(self) -> list[tuple[WorkerId, str | None]]:
+        ready, self.ready = self.ready, []
+        return ready
+
+    def receive(self, timeout_ms: int) -> list[Result]:
+        pending, self.pending = self.pending, []
+        return pending + super().receive(timeout_ms)
+
+
+def test_a_node_with_no_live_worker_left_stops_even_when_idle(tmp_path: Path) -> None:
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    cat = load_catalog(catalog)
+    pool = AlwaysDies(
+        lambda: Worker(WorkerId("w0"), fakes.FakeRuntime(), cat.models, PPStructureV3())
+    )
+    late = 10 * 10**9  # long after the first two jobs have failed
+    arrivals = [
+        Arrival(0, job("a", size=200)),
+        Arrival(0, job("b", size=200)),
+        Arrival(0, job("d", size=200)),
+        Arrival(late, job("c", size=200)),
+    ]
+    log = tmp_path / "events.jsonl"
+    with EventLog(log, "test") as events:
+        ticks = itertools.count(0, 1_000_000)
+        node = Node(
+            fake_planner(catalog, list(pool.workers)),
+            pool,
+            PageImages(blank),
+            InlineAssembly(fakes.FakeAssembler()),
+            clock=lambda: next(ticks),
+        )
+        with pytest.raises(RuntimeError, match="no live worker"):
+            node.serve(ScheduledJobs(arrivals), [LogSink(events)])
+    # the batch of a, b and d kills it, then each of them alone: down for good after its
+    # fourth death, the worker takes no new job, so the run stops before c arrives
+    assert pool.restarts == 3
+    arrived = [e["job"] for e in read_events(log) if e["ev"] == Ev.JOB_ARRIVED]
+    assert arrived == ["a", "b", "d"]

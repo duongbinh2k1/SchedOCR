@@ -232,6 +232,8 @@ def test_an_unreported_run_is_run_again_only_if_asked_and_kept_aside(tmp_path: P
     bench.run("failed the memory check (memory.json)")
     bench.run("ok")
     assert bench.tries == 1  # it ended: not run again
+    bench.run("ok", env={"RETRY_UNREPORTED": "0"})
+    assert bench.tries == 1  # 0 is off
     bench.run("ok", env={"RETRY_UNREPORTED": "1"})
     assert bench.tries == 2 and bench.verdict()["ok"] and len(bench.kept(".unreported")) == 1
 

@@ -8,8 +8,8 @@
 #     HTTP; results go to results/runs/<experiment>/<configuration>_r<k>;
 #   - a run that has a verdict.json ended (reported or not) and is not run again, except:
 #       * it broke off (CRASHED): run again at once, up to RUN_TRIES times in all (each try
-#         kept under .crashed/); a run that breaks off on every try, or a GPU found busy by
-#         two runs in a row, stops the script (the cause will not go away by itself);
+#         kept under .crashed/); a run that breaks off on every try, or a GPU found busy at
+#         two tries in a row, stops the script (the cause will not go away by itself);
 #       * RETRY_UNREPORTED=1 and it is not reported: run again (the old one kept under
 #         .unreported/);
 #       * another command or other code made it, another trace say: run again (the old one
@@ -32,7 +32,10 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 export LD_LIBRARY_PATH=/usr/lib/wsl/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 BENCH=(.venv/bin/python -m schedocr_bench.cli)
 REPEATS=${REPEATS:-1}
-DRY=${DRY:-}
+# DRY and RETRY_UNREPORTED are on when set to anything but 0
+on() { case "${1:-0}" in 0) ;; *) echo 1 ;; esac; }
+DRY=$(on "${DRY:-}")
+RETRY_UNREPORTED=$(on "${RETRY_UNREPORTED:-}")
 PORT=${PORT:-}  # PORT=8000: the servers listen where `make monitoring` looks
 TRACES=results/traces
 RUNS=results/runs
@@ -52,7 +55,7 @@ if [ ${#CODE[@]} -eq 0 ]; then
   exit 1
 fi
 RAN=()  # the runs this script asked for, done now or before: what report() reports
-GPU_BUSY=0  # runs in a row that broke off on a busy GPU
+GPU_BUSY=0  # tries in a row that broke off on a busy GPU
 
 # Mixed traces: 70 % short jobs (1-2 pages), the rest 20-46 pages (about 11 pages a job).
 JOBS=${JOBS:-20}
@@ -151,7 +154,7 @@ aside() {
 # not reported, .superseded/ if another command (another trace, say) or other code (src,
 # configs, scripts, pyproject.toml; or uncommitted changes) made it. A run that breaks off
 # is tried again at once, RUN_TRIES times in all; one that breaks off on every try, or a busy
-# GPU (another process holds it) found by two runs in a row, stops the script, as does Ctrl-C.
+# GPU (another process holds it) found at two tries in a row, stops the script, as does Ctrl-C.
 run() {
   local exp=$1 out=$RUNS/$1/$2_r$3 same=1 try status
   shift 3

@@ -136,13 +136,10 @@ class Node:
             self._flush()
             self._collect_assembled()
             self._report_queues(now)
-            if (
-                not self._planner.idle
-                and not self._planner.can_progress
-                and not self._pool.starting
-            ):
+            # also when idle: a server would otherwise take jobs it can never run
+            if not self._planner.can_progress and not self._pool.starting:
                 self._flush()
-                raise RuntimeError("no live worker can run the remaining work")
+                raise RuntimeError("no live worker left")
             # a worker that is running a command, or warming up after a restart, may be
             # silent for minutes
             busy = self._planner.running or self._pool.starting

@@ -12,6 +12,8 @@ PURE = ["core", "planner", "workflow"]
 FORBIDDEN = {
     "paddle", "paddlex", "paddleocr", "cv2", "zmq", "time", "datetime", "os", "io", "pathlib",
     "shutil", "tempfile", "socket", "subprocess", "threading", "multiprocessing",
+    "importlib",  # a module named at run time escapes every rule here
+    "random",  # randomness comes from a seeded generator passed in (06 §6.2)
 }  # fmt: skip
 # A workflow's assembly module runs in the assembly processes, never in the planner: it may
 # use the pure-Python part of PaddleX (still not Paddle itself).
@@ -41,8 +43,10 @@ def _imports(path: Path) -> list[str]:
                 names.append("." * node.level + module)
             else:
                 names.append(module)
-                # ``from schedocr import node`` imports schedocr.node
-                names += [f"{module}.{a.name}" for a in node.names if module == "schedocr"]
+                # ``from schedocr.workflow.ppstructure import inputs`` may import the module
+                # schedocr.workflow.ppstructure.inputs: the names count as submodules too
+                if module.split(".")[0] == "schedocr":
+                    names += [f"{module}.{a.name}" for a in node.names]
         elif isinstance(node, ast.Call) and getattr(node.func, "id", None) == "open":
             names.append("open()")
     return names
@@ -61,6 +65,11 @@ def test_pure_packages_import_nothing_impure(package: str) -> None:
                 bad.append(f"{path.relative_to(SRC)}: {name}")
             if package == "planner" and name.endswith((".assemble", ".inputs")):
                 bad.append(f"{path.relative_to(SRC)}: {name} (for worker or assembly processes)")
+            # the planner knows a workflow by its interface only, never a concrete one
+            parts = name.split(".")
+            concrete = parts[:2] == ["schedocr", "workflow"] and parts[2:3] not in ([], ["base"])
+            if package == "planner" and concrete:
+                bad.append(f"{path.relative_to(SRC)}: {name} (a concrete workflow)")
             if name == "open()":
                 bad.append(f"{path.relative_to(SRC)}: open() (file I/O)")
             if top == "schedocr":
@@ -108,3 +117,13 @@ def test_nothing_below_the_node_imports_it() -> None:
             ):
                 bad.append(f"{path.relative_to(SRC)}: {name}")
     assert not bad, "imports from above:\n" + "\n".join(bad)
+
+
+def test_the_node_never_imports_the_server() -> None:
+    bad = [
+        f"{path.relative_to(SRC)}: {name}"
+        for path in sorted((SRC / "node").rglob("*.py"))
+        for name in _imports(path)
+        if name.split(".")[:2] == ["schedocr", "server"]
+    ]
+    assert not bad, "the node imports the server above it:\n" + "\n".join(bad)

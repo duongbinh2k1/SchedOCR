@@ -44,6 +44,7 @@ def test_edf_prefers_a_resident_model_only_within_one_load() -> None:
     edf = Edf()
     heads = {L: (100,), R: (150,), F: (400,)}
     assert edf.choose(heads, {L: 80, R: 0, F: 0}) is R  # 150 <= 100 + 80
+    assert edf.choose(heads, {L: 50, R: 0, F: 0}) is R  # due exactly at the horizon
     assert edf.choose(heads, {L: 20, R: 0, F: 0}) is L  # waiting for R costs more than a load
     assert edf.choose(heads, {L: 0, R: 0, F: 0}) is L
 
