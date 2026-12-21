@@ -153,7 +153,7 @@ Each entry: context, decision, consequences. Newest last.
 ### D-26 · 2026-12-21 · E2 also at 3 GiB
 
 - **Context:** on the E2 trace at 4 GiB the full planner evicts a model 0–8 times a run, so the cell without lookahead (LRU instead) has almost no victim to choose and cannot show whether lookahead helps (04-experiments §4.6). In E1, P evicts 37 times at 3 GiB.
-- **Decision:** run E2 a second time at 3 GiB (`scripts/e2.sh capacity 3`), all five cells, three repeats, same trace and commit; `results/e2.txt` reports both budgets.
+- **Decision:** run E2 a second time at 3 GiB (`scripts/e2.sh capacity 3`), all five cells, three repeats, same trace and commit; `results/e2.txt` reports both budgets, and `scripts/e2.sh` takes several budgets in one call from then on (`scripts/e2.sh capacity 4 3`).
 - **Consequences:** about 6 GPU hours more. At 3 GiB P evicts 35–62 times a run and lookahead still shows no gain over LRU (04-experiments §4.8).
 
 ## Open

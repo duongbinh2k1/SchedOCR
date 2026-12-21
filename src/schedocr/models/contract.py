@@ -78,7 +78,10 @@ def check_oom_recovery(
         adapter.run(too_big)
         problems.append("the oversized batch ran: no OutOfMemory under this budget")
     except OutOfMemory:
-        runtime.release()
+        pass
+    # released only after the except block, as the worker does: until it ends, the
+    # exception's traceback holds the frames, and with them the half-built batch
+    runtime.release()
     try:
         if len(adapter.run(small)) != len(small):
             problems.append("after an OOM the model returned the wrong number of outputs")

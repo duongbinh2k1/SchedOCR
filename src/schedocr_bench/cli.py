@@ -171,6 +171,11 @@ def report(
     from schedocr_bench.metrics import RunMetrics, run_metrics, summarize
     from schedocr_bench.verdict import problems
 
+    runs = list({run.resolve(): run for run in runs}.values())  # one directory, however named
+    names = [run.name for run in runs]
+    if twice := sorted({name for name in names if names.count(name) > 1}):
+        # repeats are grouped by name: two runs of one name would be one in the summary
+        raise typer.BadParameter(f"runs named alike: {', '.join(twice)}", param_hint="RUNS")
     typer.echo(
         f"{'run':32} {'jobs':>4} {'fail':>4} {'on time':>7} {'short':>5} {'long':>5} "
         f"{'good/s':>6} "

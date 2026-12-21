@@ -5,8 +5,10 @@ from __future__ import annotations
 import itertools
 import json
 import os
+import subprocess
 from dataclasses import fields
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -23,6 +25,7 @@ from schedocr.eventlog import read_events
 from schedocr.node.build import NodeConfig
 from schedocr.planner.policies import BASELINES
 from schedocr.runtime.budget import outside_allocator
+from schedocr_bench import replay as replay_module
 from schedocr_bench.replay import RunConfig, replay, scrapes_in, serve_command
 from schedocr_bench.trace import Trace, TraceJob, TracePage
 
@@ -164,3 +167,40 @@ def test_the_client_gives_up_on_a_server_where_no_job_ends(
             asyncio.run(client.play(trace, tmp_path, f"http://127.0.0.1:{server.server_port}"))
     finally:
         server.shutdown()
+
+
+class FakeServer:
+    """A server process that records how it was stopped."""
+
+    def __init__(self) -> None:
+        self.killed = False
+
+    def poll(self) -> int | None:
+        return -9 if self.killed else None
+
+    def terminate(self) -> None:
+        pytest.fail("a signal: the server would finish its jobs before exiting")
+
+    def wait(self, timeout: float | None = None) -> int:
+        assert self.killed
+        return -9
+
+    def kill(self) -> None:
+        self.killed = True
+
+
+def test_a_run_given_up_stops_its_server_without_draining(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    servers: list[FakeServer] = []
+
+    def start(*args: object, **kwargs: object) -> FakeServer:
+        servers.append(FakeServer())
+        return servers[-1]
+
+    monkeypatch.setattr(replay_module, "serve_command", lambda cfg, port: ["schedocr"])
+    monkeypatch.setattr(subprocess, "Popen", start)
+    cfg = SimpleNamespace(out=tmp_path)
+    with pytest.raises(KeyboardInterrupt), replay_module._server(cfg, 0):  # type: ignore[arg-type]
+        raise KeyboardInterrupt
+    assert servers[0].killed

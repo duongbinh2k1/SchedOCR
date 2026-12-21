@@ -38,8 +38,9 @@ class Coverage:
         return {w: k for w, k in new.items() if k != workers[w].kinds}
 
     def restarted(self, worker: WorkerId, workers: Mapping[WorkerId, WorkerState]) -> Assignment:
-        """``worker`` runs its former kinds again: what the others took from it goes back
-        (a taker is never left with nothing)."""
+        """``worker`` runs its former kinds again: what the others took from it goes back.
+        A taker always keeps kinds of its own (a kind goes to a live worker that has some),
+        so none is left with nothing; the filter below only guards that."""
         given = self._covering.pop(worker, {})
         kinds = {w: workers[w].kinds - k for w, k in given.items()}
         return {w: k for w, k in kinds.items() if k}

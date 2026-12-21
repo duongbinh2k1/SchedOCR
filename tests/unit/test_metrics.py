@@ -89,6 +89,7 @@ def test_provenance_names_the_commit_and_command() -> None:
 
     p = provenance()
     assert p["commit"] and len(p["commit"]) == 40 and isinstance(p["argv"], list)
+    assert p["packages"]["numpy"] and set(p["packages"]) >= {"paddlepaddle-gpu", "paddlex"}
 
 
 def test_an_overwrite_leaves_nothing_of_the_run_before(tmp_path: Path) -> None:
@@ -118,3 +119,21 @@ def test_provenance_counts_code_changes_not_docs(
     assert module.provenance()["dirty"] is False  # docs do not make a run's code unknown
     (tmp_path / "src" / "a.py").write_text("x = 2\n")
     assert module.provenance()["dirty"] is True
+
+
+def test_report_refuses_two_runs_of_one_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from typer.testing import CliRunner
+
+    from schedocr_bench.cli import app
+
+    for parent in ("a", "b"):
+        (tmp_path / parent / "P_4g_r1").mkdir(parents=True)
+    runs = [str(tmp_path / parent / "P_4g_r1") for parent in ("a", "b")]
+    result = CliRunner().invoke(app, ["report", *runs])
+    assert result.exit_code == 2 and "P_4g_r1" in result.output
+    # one directory given twice, however spelt, is one run
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(app, ["report", runs[0], "a/P_4g_r1"])
+    assert result.exit_code == 0 and "runs named alike" not in result.output

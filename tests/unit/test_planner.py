@@ -153,7 +153,9 @@ def test_fixed_batches_make_room_for_an_input_that_failed_alone() -> None:
         assert ooms < 10
     events = p.take_events()
     assert [e.fields["job"] for e in events if e.ev is Ev.JOB_DONE] == ["a"]
-    assert ooms > 0 and any(e.ev is Ev.EVICT for e in events)
+    # its floor is the room it failed with: it runs again only once more is free, so
+    # never twice at the same room
+    assert ooms == 1 and any(e.ev is Ev.EVICT for e in events)
 
 
 def _run_with_load_ooms(

@@ -61,7 +61,7 @@ The metrics carry no `_created` series. The figures reported for experiments com
 | `schedocr_batches_total{model}`, `schedocr_batch_items_total{model}`, `schedocr_batch_seconds{model}` | batches, inputs, batch wall time |
 | `schedocr_model_loads_total`, `schedocr_model_evictions_total`, `schedocr_ooms_total` (per model; `stage` run or load) | residency changes and out-of-memory errors of batches and of model loads |
 | `schedocr_worker_deaths_total`, `schedocr_worker_restarts_total` | worker processes lost and started again |
-| `schedocr_worker_allocator_peak_bytes{worker}`, `schedocr_worker_budget_bytes`, `schedocr_workers` | allocator high-water mark per worker; budget; worker count |
+| `schedocr_worker_allocator_peak_bytes{worker}`, `schedocr_worker_budget_bytes`, `schedocr_workers` | allocator high-water mark per worker during batches (reset as each starts: load-time peaks not in it); budget; worker count |
 | `schedocr_gpu_memory_used_bytes`, `schedocr_gpu_memory_total_bytes`, `schedocr_gpu_utilization_ratio` | NVML at scrape time, whole device |
 | `schedocr_http_requests_total{route,method,status}`, `schedocr_http_request_seconds{route,method}` | requests answered, by route template (`/jobs/{job}`), and their time to the last byte |
 

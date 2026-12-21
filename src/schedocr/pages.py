@@ -47,7 +47,10 @@ def describe(path: Path, dpi: int = PDF_DPI) -> list[PageInfo]:
         from PIL import Image as PILImage
 
         # only the header is read here; the size limit is the caller's (the server's
-        # MAX_PAGE_PIXELS), not PIL's guess (a warning from 89 M pixels, an error from 179 M)
+        # MAX_PAGE_PIXELS), not PIL's guess (a warning from 89 M pixels, an error from 179 M).
+        # PIL has no per-call limit, so this is process-wide: the server's process opens no
+        # other image with PIL (pages are decoded by OpenCV, render below; assembly runs in
+        # processes of its own), and `parse` and profiling read the user's own files
         PILImage.MAX_IMAGE_PIXELS = None
         with PILImage.open(path) as im:
             width, height = im.size
