@@ -150,6 +150,12 @@ Each entry: context, decision, consequences. Newest last.
 - **Decision:** a run is reported if arrival lag p95 ≤ 50 ms and no job is over 500 ms; the scripts retry a `CRASHED` run at once (up to 3 tries, kept under `.crashed/`) and stop on a GPU busy twice in a row; a failed restart is a `worker_died` event and is retried within `MAX_RESTARTS`; a command found undeliverable makes no suspects of its tasks; text-line tasks take the recognizer input's size; each run records how often `/metrics` was scraped; the E2 "no EDF" cell is described as removing both mechanisms.
 - **Consequences:** E0–E3 run again on this code (results of the stopped attempt are not used).
 
+### D-26 · 2026-12-21 · E2 also at 3 GiB
+
+- **Context:** on the E2 trace at 4 GiB the full planner evicts a model 0–8 times a run, so the cell without lookahead (LRU instead) has almost no victim to choose and cannot show whether lookahead helps (04-experiments §4.6). In E1, P evicts 37 times at 3 GiB.
+- **Decision:** run E2 a second time at 3 GiB (`scripts/e2.sh capacity 3`), all five cells, three repeats, same trace and commit; `results/e2.txt` reports both budgets.
+- **Consequences:** about 6 GPU hours more. At 3 GiB P evicts 35–62 times a run and lookahead still shows no gain over LRU (04-experiments §4.8).
+
 ## Open
 
 - Every job a running server takes is accepted (no admission control, D-21): overload shows as late jobs, not refusals.
