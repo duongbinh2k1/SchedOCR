@@ -22,7 +22,7 @@ Each entry: context, decision, consequences. Newest last.
 
 - **Context:** grouping all pages of a kind across jobs saves model switches but makes short jobs wait behind long ones.
 - **Decision:** EDF at task level with per-job deadline arrival + 10 s + 5 s × pages.
-- **Why these numbers:** no real service level was given; the rule was set by hand and later checked against the measured speed: P at 4 GiB finishes about 0.3 pages/s on a burst (E0 capacity, model loads, OOMs and assembly included), about 3.3 s per page, so 5 s per page leaves about 1.5× while the node keeps up; the 10 s base covers a short job's wait in the queues and a model load. This does not promise that every job meets its deadline: one page with heavy formulas can take 25 s alone against 15 s, and at 0.8× capacity P at 4 GiB is on time for 45 % of E1's jobs. More miss it under load or at small budgets, where the systems compared differ. The same rule holds for every system and run.
+- **Why these numbers:** no real service level was given; the rule was set by hand and later checked against the measured speed: P at 4 GiB finishes 0.275 pages/s on a burst (E0 capacity, model loads, OOMs and assembly included), 3.6 s per page, so 5 s per page leaves about 1.4× while the node keeps up; the 10 s base covers a short job's wait in the queues and a model load. This does not promise that every job meets its deadline: one page with heavy formulas can take 25 s alone against 15 s, and at 0.8× capacity P at 4 GiB is on time for 45 % of E1's jobs. More miss it under load or at small budgets, where the systems compared differ. The same rule holds for every system and run.
 - **Consequences:** the rule is the server's default; `schedocr serve --slo-base-s --slo-per-page-s` sets another for a real service level (each run records its rule in `/info`, `slo`). Results depend on it: a looser rule raises every on-time rate.
 
 ### D-05 · 2026-12-15 · Per-input OOM recovery
@@ -87,7 +87,7 @@ Each entry: context, decision, consequences. Newest last.
 ### D-15 · 2026-12-17 · A smaller experiment set
 
 - **Context:** the first plan had nine experiments with three repeats each, several days of GPU time. In E1 the second repeat at 12 GiB matched the first (on-time jobs 7, 7 and 10–11 for B0, B1, P), so repeats added time and little information.
-- **Decision:** one run per configuration by default (`REPEATS=n` where a gap is near noise). Experiments renumbered E0–E5: E0 checks and capacity, E1 budget, E2 ablation, E3 workers and placement (1×8, 2×4, 3×4), E4 load (0.5, 1, 2× capacity), E5 emulated nodes (1, 2, 3 nodes at 4 GiB). Dropped, with their code: output-length prediction and P+length, the model swap, the industrial baseline (PaddleX serving), the quality scorer and reference run (`score`, `reference`, `setup-eval`). RQ3 (output length), its contribution and the hypotheses on output length and on the industrial baseline are removed; the later ones are renumbered. E0 measures capacity on the mixed and formula mixes only.
+- **Decision:** one run per configuration by default (`REPEATS=n` where a gap is near noise). Experiments renumbered E0–E5: E0 checks and capacity, E1 budget, E2 ablation, E3 workers and placement (1×8, 2×4, 3×4), E4 load (0.5, 1, 2× capacity), E5 emulated nodes (1, 2, 3 nodes at 4 GiB). Dropped, with their code: output-length prediction and P+length, the model swap, the industrial baseline (PaddleX serving), the quality scorer and reference run (`score`, `reference`, `setup-eval`). Q3 (output length), its contribution and the hypotheses on output length and on the industrial baseline are removed; the later ones are renumbered. E0 measures capacity on the mixed and formula mixes only.
 - **Consequences:** under a day of GPU time for E2–E5; a smaller code base. The quality of P's output and the comparison with an industrial system are no longer measured (05-plan §5.5). D-11, D-12 and D-13 are superseded.
 
 ### D-16 · 2026-12-17 · E3 above one worker's capacity, E2 repeated
@@ -104,26 +104,26 @@ Each entry: context, decision, consequences. Newest last.
 
 ### D-18 · 2026-12-18 · Placement: declared long-batch kinds stay long-batch (superseded by D-19)
 
-- **Context:** in E3 with automatic placement, the kinds of the workers changed 16 times in a run of 450 s. Formula batches mostly take 0.3–0.5 s with some of several seconds, so formula's average batch crossed the 0.6 s threshold again and again: formula was given to the layout worker, then taken back at once (the isolation repair is not rate-limited), each time loading and evicting its 1.7 GB model. Separately, a head kind heavier than a fair share could take every worker, so formula had to share one with it.
+- **Context:** in E3 with automatic placement, the kinds of the workers changed 16 times in a run of 450 s. Formula batches mostly take 0.3–0.5 s with some of several seconds, so formula's average batch crossed the 0.6 s threshold again and again: formula was given to the layout worker, then taken back at once (the isolation repair is not rate-limited), each time loading and evicting its model. Separately, a head kind heavier than a fair share could take every worker, so formula had to share one with it.
 - **Decision:** a kind whose adapter declares `autoregressive` is long-batch for the whole run; a head kind never takes the last worker free of head kinds while there are long-batch kinds.
 - **Consequences:** single-worker runs and `shared` / `fixed` are unchanged; the E3 `auto` cells are rerun.
 
 ### D-19 · 2026-12-18 · Automatic placement removed
 
 - **Context:** in E3 (1.5× one worker's capacity, one run per cell), automatic placement did not beat every kind shared on both workers: 2×4 shared 0.95 on time, 2×4 auto 0.75 before D-18 and 0.80 after; 3×4 auto 0.85 before and 0.65 after, its placement still changing 29 times in a run. Formula takes most of the GPU time, so giving it a worker of its own makes that worker the bottleneck, and every change reloads models. A 4 GiB worker holds every model, so sharing costs nothing in memory.
-- **Decision:** remove automatic placement (its code, the load statistics only it used, its tests, the E3 `auto` cells). Placement is decided at start: `shared` or `fixed`. P uses `shared`, which changes nothing for one worker. H2 and RQ2 are restated as one worker against several on the same total VRAM.
+- **Decision:** remove automatic placement (its code, the load statistics only it used, its tests, the E3 `auto` cells). Placement is decided at start: `shared` or `fixed`. P uses `shared`, which changes nothing for one worker. H2 and Q2 are restated as one worker against several on the same total VRAM.
 - **Consequences:** the auto runs are deleted; E3 keeps 1×8 shared, 2×4 shared, 2×4 fixed and 3×4 fixed. Runs made before this decision record `placement=auto` for P; with one worker it never acted.
 
 ### D-20 · 2026-12-18 · One GPU only: the multi-node dispatcher removed
 
 - **Context:** E5 ran the dispatcher on nodes emulated on one GPU: round-robin, least-loaded and state-aware routing gave 0.80–0.85 on time alike, and a node killed mid-run lost no job. Real nodes need rented GPUs, and the thesis question is scheduling and VRAM on one GPU.
-- **Decision:** remove phase 2: the dispatcher, the node link and its protocol, the node report, the `node` and `dispatch` commands, E5, RQ4, H4 and C5 (C6 and C7 become C5 and C6). D-01 and D-02 are superseded on that point. The E5 results are archived outside the repository.
+- **Decision:** remove phase 2: the dispatcher, the node link and its protocol, the node report, the `node` and `dispatch` commands, E5, Q4, H4 and C5 (C6 and C7 become C5 and C6). D-01 and D-02 are superseded on that point. The E5 results are archived outside the repository.
 - **Consequences:** the system and the thesis cover one GPU with one or several workers; several GPUs are future work.
 
 ### D-21 · 2026-12-18 · Admission control and the overload experiment removed
 
 - **Context:** E4 swept the load at 4 GiB (0.5, 1, 2× capacity) for B1, P and P with admission. P was on time more often than B1 at every load, admission added little (0.95 against 0.90 at 0.5×, 0.60 against 0.55 at 1×, the same at 2×), and at 2× P's goodput fell below B1's because EDF keeps serving jobs already late. The thesis is kept to the budget and the workers on one GPU.
-- **Decision:** remove admission control (`planner/admission.py`, the `admission` switch, P+admission, `job_admitted` / `job_rejected`, the per-page GPU time only it used), E4, RQ3, H3 and C4 (C5 and C6 become C4 and C5). The E4 results are archived outside the repository.
+- **Decision:** remove admission control (`planner/admission.py`, the `admission` switch, P+admission, `job_admitted` / `job_rejected`, the per-page GPU time only it used), E4, Q3, H3 and C4 (C5 and C6 become C4 and C5). The E4 results are archived outside the repository.
 - **Consequences:** every job that arrives is accepted. Overload behaviour, and EDF's known weakness there, are future work.
 
 ### D-22 · 2026-12-18 · Product and bench apart; measure through the server
@@ -161,7 +161,7 @@ Each entry: context, decision, consequences. Newest last.
 - **Context:** each experiment replays one trace, and in E1 the gain of P over B1 comes from a few jobs (04 §4.8), so it may depend on the documents drawn.
 - **Decision:** P and B1 at 8 GiB (no memory pressure) and 4 GiB (OOMs, where H1 was rejected) on two more traces, one run each. Command: `scripts/e1_traces.sh 0.275`, `/metrics` read every 5 s as in E1. Same load, number of jobs and generator settings as E1; seeds 14 and 15, the next after those in use. What a seed draws differs: 15 short and 5 long jobs (190 pages) for 14, 13 and 7 (266) for 15, against 11 and 9 (338) in E1. Not repeated: E2 and E3, whose limit to one trace is stated instead; B0, which is within one job of B1 at these budgets in E1.
 - **Rule, written before the runs,** each budget on its own:
-  1. *On-time part of H1 at 8 GiB, against B1* (B0 is not run). P leads on E1's trace by 4 jobs (11 against 7). Repeats of P differ by 3 jobs at most (E2), so a lead of 4 or more counts as more than noise; this is a rough line, since B1 was never repeated and planners with one part switched off spread by up to 5. If P leads by 4 or more on both new traces, this part is shown on three traces. If P leads on both, by less than 4 on one or both, it is reported as "ahead on three traces, by more than noise on n of them". If P does not lead on one of them, it is reported as depending on the trace, and rejected as a general statement.
+  1. *On-time part of H1 at 8 GiB, against B1* (B0 is not run). P leads on E1's trace by 4 jobs (11 against 7). Repeats of P differ by 3 jobs at most (E2), so a lead of 4 or more counts as more than noise; this is a rough line, since B1 ran twice in one cell only (3 GiB: 3 jobs on time, then 5) and planners with one part switched off spread by up to 5. If P leads by 4 or more on both new traces, this part is shown on three traces. If P leads on both, by less than 4 on one or both, it is reported as "ahead on three traces, by more than noise on n of them". If P does not lead on one of them, it is reported as depending on the trace, and rejected as a general statement.
   2. *At 4 GiB* H1 stays rejected as stated, whatever the new traces give. If P leads on both, that is reported as a consistent direction; if not, no direction is claimed.
   3. *Zero failures* is judged apart from 1 and 2. One job failed by P on a new trace, at either budget, rejects this part of H1. This is stricter than §4.2 of 04-experiments, which asks for a job that a baseline completes.
   4. *Always reported,* also where P is worse: goodput, failed jobs, short and long jobs on time.
@@ -169,6 +169,22 @@ Each entry: context, decision, consequences. Newest last.
   6. *No repeats,* however close the result: an exception to §4.1 of 04-experiments, since repeating only the close cells would be a choice made after seeing them. A run that fails its memory or arrival check is run again (`RETRY_UNREPORTED=1`) and the first one that passes counts.
   7. *Disturbed runs.* The script logs the CPU other programs use every 10 s (`results/e1_traces.cpu.log`). A run in which they used more than 2 of the 16 cores for over a minute in all, or less than 90 % of which was sampled, is moved aside (`.disturbed/`) and run again at once, by the script, from the log alone and not from results. Runs set aside, for this or under 6, count for nothing above; what they showed is mentioned. The log covers the Linux side only: that no Windows program was busy is not checked.
 - **Consequences:** about 3 GPU hours, in a checkout of its own (a git worktree; `scripts/lib.sh` has each checkout run its own code), at the last commit before the web interface, so that work on the server goes on meanwhile without entering what is measured; each run records its commit. The product's code there differs from E1's, but not in what such a run does (the planner's cap update was simplified, with the same result).
+
+### D-28 · 2026-12-26 · Output quality scored from the saved pages
+
+- **Context:** P's Markdown differs from B0's on more than half the pages (its batches are made up differently, 04 §4.8), and D-15 had left its quality open.
+- **Decision:** score runs already made, from the Markdown they saved: B0, B1 and P at 12 GiB and P at 4 GiB, on the 308 distinct images of E1's trace, with OmniDocBench's evaluation (`scripts/quality.py`, 07-environment §7.1). No CDM, so formulas are compared by edit distance only.
+- **Consequences:** the four agree to the third decimal (04-experiments §4.8); no GPU time.
+
+### D-29 · 2026-12-26 · A web interface, served by the engine
+
+- **Context:** the engine had an HTTP API and dashboards for operators, but nobody could use it without `curl`. The project is a system, not only a set of measurements.
+- **Decision:** a web page on top of the API, served by `schedocr serve` itself: plain HTML, CSS and JavaScript modules, no framework, no build step, nothing loaded from other sites (KaTeX and the font, Be Vietnam Pro, are kept in the repository). It uses only what any client can. For it the API gained the list of recent jobs, page images, figures and a ZIP of the result; page documents now carry their figures, so the images the Markdown links to exist (also under `--out`).
+- **Page images come from the server,** drawn by the code that draws them for the models, so the boxes fit (EXIF rotation, PDF resolution). So the uploads of done jobs are kept, up to a limit. They are drawn in processes of their own (`server/views.py`), started when first needed: drawing a PDF page holds Python's lock, for 0.1 s on a scanned page and seconds on a crowded one, and in the server's process the node loop would stand still meanwhile.
+- **Documents are untrusted.** Their text enters the page only as text; tables are rebuilt from the few tags a table needs; a content security policy allows only the page's own scripts.
+- **The Engine page and Grafana both stay.** Both read `/metrics`, and a few overview numbers are on both. The Engine page answers "what is it doing now": what waits at each step, which models each worker holds, the settings. It comes with the server and keeps nothing beyond its three-minute memory chart. Grafana (07-environment §7.3) answers "what happened, and why": history, percentiles, alerts, logs; it is a stack of its own to start. Charts of the past belong there, not on the Engine page.
+- **Not done:** accounts, jobs that survive a restart, editing the text (01-scope §1.5).
+- **Consequences:** the planner, the workers and the node loop are unchanged; assembly also encodes the figures. E0–E3 were measured before this.
 
 ## Open
 

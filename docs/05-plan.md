@@ -8,8 +8,8 @@ Eight months from mid-December 2026, one GPU (several GPUs dropped, D-20).
 |---|---|---|
 | 1 | Skeleton: package layout, config, event log, worker process with budget enforcement, profiling tool, single-worker planner with FIFO + fixed batches (B0, B1) | B0 parses OmniDocBench pages with reference quality; `check-budget` passes |
 | 2 | EDF, memory-aware batching, lookahead residency, OOM recovery, several workers with shared or fixed placement; trace replay and metrics | E1 and E3 run end to end; no failed jobs at 4 GiB |
-| 3–4 | All experiments; figures | All results final; draft of the thesis chapters |
-| 5–6 | Writing; remaining fixes | Full thesis draft |
+| 3–4 | All experiments; figures | All results final; draft of the report's chapters |
+| 5–6 | Writing; remaining fixes | Full draft of the report |
 | 7–8 | Buffer, review, defense preparation | |
 
 ## 5.2. Checklist (month 1)
@@ -62,7 +62,7 @@ src/schedocr/            the product; never imports schedocr_bench
   server/                HTTP app (submit, status, result, /ready, /info), job store,
                          Prometheus sink
   cli.py                 schedocr serve | parse | profile | env-check | check-budget | version
-src/schedocr_bench/      research only: dataset, trace, client (open-loop HTTP load), harness
+src/schedocr_bench/      measurement only: dataset, trace, client (open-loop HTTP load), harness
                          (memory watch, spawns serve per run), metrics, memory check,
                          provenance, MLflow logging, report; cli: schedocr-bench
 deploy/                  docker compose: Prometheus (alert rules), Loki + Alloy (logs), Grafana
@@ -76,12 +76,13 @@ deploy/                  docker compose: Prometheus (alert rules), Loki + Alloy 
 - [x] F. Docs; GPU tests; a short parity run against the old numbers (D-23)
 - [x] G. Monitoring that keeps its history: Loki and Alloy for the logs, Prometheus alert rules, the dashboard by bottleneck (07-environment §7.3)
 - [x] H. Profile again with the current tool; E0–E3 rerun, E2 also at 3 GiB (D-24, D-25, D-26)
+- [x] I. Web interface on the HTTP API (D-29)
 
 ## 5.5. Designed but not done
 
 Kept here so that none of it is mistaken for done.
 
-- Quality of P's output: not scored (the scorer was removed, D-15). P runs the same models with the same pre- and post-processing as B0, which matched the reference on 100 pages (D-11), but its output is not the same as B0's (04 §4.8: identical on 146 of 338 pages), so its quality is an open question.
+- Formula quality by CDM (rendered formulas): only edit distance was scored (04 §4.8, D-28).
 - Fixed batches without the recovery policy, all else as P: the E2 cell mixes the two effects (04 §4.8).
 - More than one trace per experiment, and more than one run per cell in E1.
 - The stock pipeline as a baseline: B0 and B1 already batch across pages.

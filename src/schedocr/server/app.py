@@ -1,16 +1,23 @@
-"""The HTTP API (02-architecture §2.2).
+"""The HTTP API (02-architecture §2.2) and the web interface on top of it.
 
+    GET    /                  the web interface (its files under /ui/)
     POST   /jobs[?id=...]     multipart, one or more ``file`` parts (PDFs, images): a job of
                               their pages in order -> 202 {"job", "pages", "deadline_in_s"}
                               (400 bad id or files, 409 id taken, 411 no Content-Length,
                               413 too large: bytes, pages or pixels, 415 not a PDF or
                               image, 503 not taking jobs)
-    GET    /jobs              how many jobs are queued, running, done, failed
+    GET    /jobs[?last=N]     how many jobs are queued, running, done, failed; with ``last``,
+                              also "jobs": the states of the N jobs accepted last, newest first
     GET    /jobs/{id}         a job's state, latency, on time, seconds to its deadline
     GET    /jobs/{id}/result  its documents once done (409 not yet; 410 it failed)
-    DELETE /jobs/{id}         forget an ended job and the documents held in memory (files
-                              under --out stay; the server keeps only the last 10 000
-                              ended jobs in memory anyway)
+    GET    /jobs/{id}/archive the same as one ZIP file: Markdown and its figures
+    GET    /jobs/{id}/pages/{n}/image        page n (from 0) as the models saw it, to look at;
+                              with ``px``, its longest side at most that
+    GET    /jobs/{id}/pages/{n}/imgs/{name}  a figure of page n, as its Markdown links it
+                              (both 404 once the job's files are gone: Spool)
+    DELETE /jobs/{id}         forget an ended job, its documents and its files (those under
+                              --out stay; the server keeps only the last 10 000 ended jobs
+                              anyway)
     GET    /ready             200 while the node takes jobs, else 503 (draining); while the
                               node warms up, connections wait
     GET    /info              what the node runs: workflow, models, policies, budget
@@ -24,27 +31,36 @@ Every request is passed, once answered, to ``on_request`` (``Answered``).
 
 from __future__ import annotations
 
+import hashlib
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
-from typing import Any
+from pathlib import Path
+from typing import IO, Any
+from urllib.parse import quote
 
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from schedocr.core.units import NS_PER_S, Clock
-from schedocr.server.intake import Intake, RejectedError, Upload
+from schedocr.pages import VIEW_PX
+from schedocr.server.archive import write_archive
+from schedocr.server.assets import CONTENT_SECURITY_POLICY, INDEX, load_assets
+from schedocr.server.intake import MAX_PAGES, Intake, RejectedError, Upload
 from schedocr.server.jobs import JobStore, ShuttingDownError, State
+from schedocr.server.spool import Spool
+from schedocr.server.views import Draw
 
 FILE_FIELD = "file"
 # Large documents: a few hundred page images.
 MAX_FILES = 1000
 MAX_UPLOAD_BYTES = 1 << 30
+MAX_LISTED = 1000  # jobs in one answer
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +80,8 @@ OnRequest = Callable[[Answered], None]
 def make_app(
     intake: Intake,
     store: JobStore,
+    spool: Spool,
+    draw: Draw,
     clock: Clock,
     ready: Callable[[], bool],
     info: Mapping[str, Any],
@@ -105,7 +123,13 @@ def make_app(
         )
 
     async def counts(request: Request) -> Response:
-        return JSONResponse(store.counts())
+        body: dict[str, Any] = dict(store.counts())
+        if "last" in request.query_params:
+            last = _number(request.query_params["last"], MAX_LISTED)
+            if last is None:
+                return _error(400, f"last is a number up to {MAX_LISTED}")
+            body["jobs"] = store.latest(last, clock())
+        return JSONResponse(body)
 
     async def status(request: Request) -> Response:
         body = store.status(request.path_params["job"], clock())
@@ -119,6 +143,62 @@ def make_app(
         # not done yet: 409, try later; failed: 410, there will be no result
         code = {State.DONE: 200, State.FAILED: 410}.get(state, 409)
         return JSONResponse(body, status_code=code)
+
+    async def archive(request: Request) -> Response:
+        job = request.path_params["job"]
+        found = store.result(job, clock())
+        if found is None:
+            return _error(404, "no such job")
+        state, body = found
+        if state is not State.DONE:
+            return _error(410 if state is State.FAILED else 409, f"the job is {state}")
+        status = store.status(job, clock())
+        files = [] if status is None else status["files"]
+        name = Path(files[0]).stem if len(files) == 1 else job
+        file = await run_in_threadpool(
+            write_archive, name, body["pages"], lambda index: spool.figures(job, index)
+        )
+        return StreamingResponse(
+            _chunks(file),
+            media_type="application/zip",
+            headers={"content-disposition": f"attachment; filename*=UTF-8''{quote(name)}.zip"},
+        )
+
+    async def page_image(request: Request) -> Response:
+        job, index = request.path_params["job"], _number(request.path_params["page"], MAX_PAGES)
+        px = _number(request.query_params.get("px", str(VIEW_PX)), VIEW_PX)
+        if not px:
+            return _error(400, f"px is a number from 1 to {VIEW_PX}")
+        ref, tag = None if index is None else spool.page(job, index), spool.tag(job)
+        if ref is None or tag is None:
+            return _error(404, "no such page, or its file is no longer kept")
+        etag = f"{tag}-{index}-{px}"
+        if _has(request, etag):
+            return _not_modified(etag)
+        try:
+            data = await draw(ref, px)
+        except Exception:
+            if spool.tag(job) != tag:  # dropped meanwhile
+                return _error(404, "no such page, or its file is no longer kept")
+            raise
+        return _file(data, "image/jpeg", etag)
+
+    async def figure(request: Request) -> Response:
+        job, index = request.path_params["job"], _number(request.path_params["page"], MAX_PAGES)
+        name = request.path_params["name"]
+        tag = spool.tag(job)
+        figures = {} if index is None else await run_in_threadpool(spool.figures, job, index)
+        path = figures.get(name)
+        if path is None or tag is None:
+            return _error(404, "no such figure, or its file is no longer kept")
+        etag = f"{tag}-{index}-{hashlib.sha256(name.encode()).hexdigest()[:16]}"
+        if _has(request, etag):
+            return _not_modified(etag)
+        try:
+            data = await run_in_threadpool(path.read_bytes)
+        except FileNotFoundError:  # dropped meanwhile
+            return _error(404, "no such figure, or its file is no longer kept")
+        return _file(data, "image/jpeg", etag)
 
     async def forget(request: Request) -> Response:
         forgotten = store.forget(request.path_params["job"])
@@ -135,19 +215,40 @@ def make_app(
     async def describe(request: Request) -> Response:
         return JSONResponse(dict(info))
 
+    async def index(request: Request) -> Response:
+        return _asset(request, INDEX)
+
+    async def asset(request: Request) -> Response:
+        return _asset(request, request.path_params["path"])
+
+    def _asset(request: Request, path: str) -> Response:
+        found = assets.get(path)
+        if found is None:
+            return _error(404, "no such file")
+        if _has(request, found.etag):
+            return _not_modified(found.etag)
+        policy = {"content-security-policy": CONTENT_SECURITY_POLICY}
+        return _file(found.data, found.media_type, found.etag, policy)
+
     async def prometheus(request: Request) -> Response:
         if metrics is None:
             return _error(404, "metrics are off")
         body, content_type = metrics()
         return Response(body, media_type=content_type)
 
+    assets = load_assets()
     app = Starlette(
         routes=[
+            Route("/", index),
+            Route("/ui/{path:path}", asset),
             Route("/jobs", submit, methods=["POST"]),
             Route("/jobs", counts, methods=["GET"]),
             Route("/jobs/{job}", status, methods=["GET"]),
             Route("/jobs/{job}", forget, methods=["DELETE"]),
             Route("/jobs/{job}/result", result, methods=["GET"]),
+            Route("/jobs/{job}/archive", archive, methods=["GET"]),
+            Route("/jobs/{job}/pages/{page}/image", page_image, methods=["GET"]),
+            Route("/jobs/{job}/pages/{page}/imgs/{name}", figure, methods=["GET"]),
             Route("/ready", is_ready),
             Route("/info", describe),
             Route("/metrics", prometheus),
@@ -185,6 +286,45 @@ class _Observed:
             query = scope.get("query_string", b"").decode("latin-1")
             path = f"{scope['path']}?{query}" if query else scope["path"]
             self._on_request(Answered(route, scope["method"], path, status, seconds))
+
+
+def _number(text: str, most: int) -> int | None:
+    """What a client wrote, if it is a whole number from 0 to ``most``."""
+    if not (text.isascii() and text.isdigit() and len(text) <= len(str(most))):
+        return None
+    return int(text) if int(text) <= most else None
+
+
+def _has(request: Request, etag: str) -> bool:
+    """The client holds this version already."""
+    return f'"{etag}"' in request.headers.get("if-none-match", "")
+
+
+def _file(
+    data: bytes, media_type: str, etag: str, headers: Mapping[str, str] | None = None
+) -> Response:
+    """To be asked for again each time, and sent again only if it changed: a job id may come
+    back with another document."""
+    return Response(
+        data,
+        media_type=media_type,
+        headers={
+            "etag": f'"{etag}"',
+            "cache-control": "no-cache",
+            "x-content-type-options": "nosniff",
+            **(headers or {}),
+        },
+    )
+
+
+def _not_modified(etag: str) -> Response:
+    return Response(status_code=304, headers={"etag": f'"{etag}"', "cache-control": "no-cache"})
+
+
+def _chunks(file: IO[bytes]) -> Iterator[bytes]:
+    with file:
+        while chunk := file.read(1 << 20):
+            yield chunk
 
 
 def _error(status: int, message: str) -> JSONResponse:

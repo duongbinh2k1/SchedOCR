@@ -22,6 +22,7 @@ white.
 from __future__ import annotations
 
 import copy
+import io
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -66,6 +67,7 @@ MARKDOWN_IGNORE_LABELS = (
     "aside_text",
 )
 TEXT_REC_SCORE_THRESH = 0.0
+JPEG_QUALITY = 90  # of the figures cut from a page
 # ``SortQuadBoxes``: lines whose top-left corners are this close in y form one row.
 SAME_ROW_PX = 10
 # What an unanswered recognition returns: below any threshold, so PaddleX discards it.
@@ -175,8 +177,28 @@ class PaddleXAssembler:
                 "model_settings": _MODEL_SETTINGS,
             }
         )
-        blocks = tuple(Block(b.label, _int_box(b.bbox), b.content) for b in parsing)
-        return PageDocument(str(result.markdown["markdown_texts"]), blocks)
+        markdown = result.markdown
+        text = str(markdown["markdown_texts"])
+        # PaddleX also hands over the crops of tables and formulas, which nothing links to
+        images = {
+            path: _jpeg(img) for path, img in markdown["markdown_images"].items() if path in text
+        }
+        blocks = tuple(
+            Block(b.label, _int_box(b.bbox), b.content, _image_of(b, images)) for b in parsing
+        )
+        return PageDocument(text, blocks, images)
+
+
+def _jpeg(image: Any) -> bytes:
+    """A PIL image, encoded."""
+    out = io.BytesIO()
+    image.save(out, format="JPEG", quality=JPEG_QUALITY)
+    return out.getvalue()
+
+
+def _image_of(block: Any, images: Mapping[str, bytes]) -> str | None:
+    path = None if block.image is None else str(block.image["path"])
+    return path if path in images else None
 
 
 def _parts(page: PageOutputs) -> _Parts:

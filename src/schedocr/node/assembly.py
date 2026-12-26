@@ -18,10 +18,10 @@ from collections.abc import Sequence
 from concurrent.futures import Future, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
-from multiprocessing.process import BaseProcess
 from typing import Protocol
 
 from schedocr.core.contracts import Image
+from schedocr.lifecycle import start_child, stop_pool
 from schedocr.workflow.base import Assembler, NeedsTasks, PageDocument, PageOutputs
 
 log = logging.getLogger(__name__)
@@ -110,31 +110,12 @@ class ProcessAssembly:
             # a process died (killed, or crashed on a page): the pages it held failed with
             # it; later pages go to fresh processes
             log.warning("an assembly process died; starting the assembly processes again")
-            self._stop()
+            stop_pool(self._pool, STOP_TIMEOUT_S)
             self._pool = self._new_pool()
             return self._pool.submit(_assemble, page, image, final)
 
     def close(self) -> None:
-        self._stop()
-
-    def _stop(self) -> None:
-        """Stop the processes without waiting on one that is stuck in a page: closing after an
-        error (a hung assembler stalls the run) must not hang in turn."""
-        processes = processes_of(self._pool)
-        self._pool.shutdown(wait=False, cancel_futures=True)
-        give_up = time.monotonic() + STOP_TIMEOUT_S
-        for proc in processes:
-            proc.join(timeout=max(0.0, give_up - time.monotonic()))
-            if proc.is_alive():
-                proc.terminate()
-                proc.join(timeout=5)
-
-
-def processes_of(pool: ProcessPoolExecutor) -> list[BaseProcess]:
-    """The executor's processes. It does not expose them: this reads CPython's private
-    ``_processes`` (a dict by pid; None once shut down), which tests/unit/test_process_pool.py
-    checks, so a Python that changes it fails there and not in a run's cleanup."""
-    return list((getattr(pool, "_processes", None) or {}).values())
+        stop_pool(self._pool, STOP_TIMEOUT_S)
 
 
 def _ping() -> int:
@@ -144,7 +125,6 @@ def _ping() -> int:
 
 def _init(workflow: str, plugins: tuple[str, ...]) -> None:
     global _assembler
-    from schedocr.lifecycle import start_child
     from schedocr.plugins import load_builtin
     from schedocr.workflow.base import workflows
 

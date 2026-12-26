@@ -1,19 +1,20 @@
 # SchedOCR – notes for AI assistants
 
-M2 internship project: a deadline-aware scheduler and VRAM manager for a multi-model document-parsing pipeline (PaddleOCR PP-StructureV3) on one GPU (several GPUs dropped, D-20). The aim is a working system measured correctly, not a publication.
+M2 internship project: a document-parsing system for one GPU (web interface, HTTP API) built on a deadline-aware scheduler and VRAM manager for a multi-model pipeline (PaddleOCR PP-StructureV3). Several GPUs were dropped (D-20). The aim is a working system measured correctly, not a publication.
 
 Keep to the scope in `docs/01-scope.md`; do not add what §1.5 there rules out (simulator, model tiers); policies are switches of one planner, not separate systems (D-01).
 
 ## Where to look
 
 - `docs/README.md` – index and glossary.
-- `docs/01-scope.md` – topic, research questions, contributions, what is out of scope.
+- `docs/01-scope.md` – problem, goal, questions, what was built, what is out of scope.
 - `docs/02-architecture.md` – processes, data flow, VRAM budgets, failure handling, code layout.
 - `docs/03-design.md` – planner algorithms, worker protocol, events.
 - `docs/04-experiments.md` – hypotheses, baselines, workloads, metrics, protocol.
 - `docs/05-plan.md` – roadmap and checklist.
 - `docs/06-conventions.md` – code and documentation conventions.
 - `docs/07-environment.md` – machine, commands, the bench, monitoring.
+- `src/schedocr/server/web/` – the web interface: plain files, no build step (D-29).
 - `docs/08-decisions.md` – decision log; add an entry for every significant decision.
 
 ## Rules

@@ -122,3 +122,30 @@ def test_the_deadline_rule_can_be_set(tmp_path: Path, monkeypatch: pytest.Monkey
     finally:
         if proc.poll() is None:
             proc.kill()
+
+
+def test_a_spool_folder_can_be_given_again_and_is_left_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, image = cv2.imencode(".png", np.full((200, 300, 3), 255, np.uint8))
+    spool = tmp_path / "spool"
+    for _ in range(2):  # a server, and another one after it
+        proc, url = _start(
+            tmp_path, monkeypatch, "--spool", str(spool), "--out", str(tmp_path / "o")
+        )
+        try:
+            files = {"file": ("a.png", image.tobytes(), "image/png")}
+            assert httpx.post(f"{url}/jobs?id=j0", files=files).status_code == 202
+            give_up = time.monotonic() + 30
+            while httpx.get(f"{url}/jobs/j0").json()["state"] != "done":
+                assert time.monotonic() < give_up
+                time.sleep(0.1)
+            page = httpx.get(f"{url}/jobs/j0/pages/0/image", timeout=30)  # drawn from its files
+            assert page.status_code == 200 and page.content[:2] == b"\xff\xd8"
+            assert len(list(spool.iterdir())) == 1
+            proc.send_signal(signal.SIGTERM)
+            assert proc.wait(30) == 0
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+        assert not list(spool.iterdir())

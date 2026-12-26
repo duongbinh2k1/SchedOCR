@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SchedOCR</title>
+  <link rel="icon" href="/ui/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/ui/vendor/katex/katex.min.css">
+  <link rel="stylesheet" href="/ui/vendor/be-vietnam-pro/font.css">
+  <link rel="stylesheet" href="/ui/style.css">
+  <script src="/ui/vendor/katex/katex.min.js" defer></script>
+  <script src="/ui/app.js" type="module"></script>
+</head>
+<body>
+  <nav class="rail" aria-label="Main">
+    <a class="logo" href="#/" aria-label="SchedOCR, documents"><img src="/ui/icon.svg" alt="" width="34" height="34"></a>
+    <a href="#/" data-view="library"><span data-icon="files"></span>Documents</a>
+    <a href="#/engine" data-view="engine"><span data-icon="engine"></span>Engine</a>
+    <button id="theme" type="button"></button>
+  </nav>
+  <p id="offline" class="offline" role="status" hidden>The server does not answer. Trying again…</p>
+  <main id="library" class="library" hidden></main>
+  <main id="viewer" class="viewer" hidden></main>
+  <main id="engine" class="engine" hidden></main>
+  <noscript><p class="offline">This page needs JavaScript. The same API works with curl: see the README.</p></noscript>
+</body>
+</html>

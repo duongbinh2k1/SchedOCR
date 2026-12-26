@@ -18,7 +18,7 @@ FORBIDDEN = {
 # A workflow's assembly module runs in the assembly processes, never in the planner: it may
 # use the pure-Python part of PaddleX (still not Paddle itself).
 ASSEMBLY_MODULE = "assemble.py"
-ASSEMBLY_ALLOWED = {"paddlex"}
+ASSEMBLY_ALLOWED = {"paddlex", "io"}  # io: BytesIO, to encode the figures it cuts
 # A workflow's input module cuts model inputs in the worker processes: it may use OpenCV.
 INPUTS_MODULE = "inputs.py"
 INPUTS_ALLOWED = {"cv2"}

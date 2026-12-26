@@ -1,4 +1,5 @@
 # The same tools and versions as `make lint` / `make typecheck`: they run from the project venv.
+exclude: ^src/schedocr/server/web/vendor/  # as published
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0

@@ -17,7 +17,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
@@ -38,6 +38,8 @@ from schedocr.server.app import Answered, make_app
 from schedocr.server.intake import Intake
 from schedocr.server.jobs import JobStore, QueuedJobs
 from schedocr.server.metrics import PrometheusSink
+from schedocr.server.spool import KEEP_BYTES, Spool
+from schedocr.server.views import PageViews
 from schedocr.workflow.base import PageDocument, PageOutputs
 
 if TYPE_CHECKING:
@@ -56,7 +58,8 @@ class ServeConfig:
     host: str = "127.0.0.1"
     port: int = 8000
     slo: Slo = DEFAULT_SLO
-    spool: Path | None = None  # uploaded files while their job runs (default: a temp dir)
+    spool: Path | None = None  # where to keep the files of jobs (default: the temp dir)
+    keep_files_bytes: int = KEEP_BYTES  # of done jobs, to look at their pages
     out: Path | None = None  # also write pages/<job>/*.md and documents.jsonl here
     events: Path | None = None  # also write the event log here
     run_id: str = "serve"
@@ -110,11 +113,14 @@ def setup_logging(stream: TextIO | None = None) -> None:
 
 def _observer(metrics: PrometheusSink) -> Callable[[Answered], None]:
     """Each answered request into the metrics, and one line of the access log, except for
-    Prometheus' and the readiness probe's (they come every few seconds, about no job)."""
+    those that come every few seconds, about no job: Prometheus', the readiness probe's, the
+    web interface's (``/info``, the job list)."""
 
     def answered(a: Answered) -> None:
         metrics.on_request(a)
-        if a.route not in ("/metrics", "/ready"):
+        listing = (a.route, a.method) == ("/jobs", "GET")
+        polled = listing or a.route in ("/metrics", "/ready", "/info")
+        if not polled or a.status >= 500:
             level = logging.WARNING if a.status >= 500 else logging.INFO
             access_log.log(level, "%s %s %d %.1f ms", a.method, a.path, a.status, a.seconds * 1000)
 
@@ -135,13 +141,17 @@ def _serve(cfg: ServeConfig) -> None:
     with ExitStack() as stack:
         # bound first: a port in use fails at once, not after the workers have warmed up
         sock = stack.enter_context(socket.create_server((cfg.host, cfg.port)))
-        spool = cfg.spool or Path(stack.enter_context(tempfile.TemporaryDirectory("-spool")))
-        spool.mkdir(parents=True, exist_ok=True)
+        if cfg.spool is not None:
+            cfg.spool.mkdir(parents=True, exist_ok=True)
+        # a folder of this run's own, gone with it: the jobs it is for do not outlive it either
+        folder = tempfile.TemporaryDirectory(prefix="schedocr-spool-", dir=cfg.spool)
+        spool = Spool(Path(stack.enter_context(folder)), refs, cfg.keep_files_bytes)
+        views = stack.enter_context(closing(PageViews()))
         node = stack.enter_context(start_node(cfg.node, lambda page: render(refs[page.page_id])))
         queue = QueuedJobs()
-        store = JobStore(cfg.keep_ended)
-        intake = Intake(spool, refs, queue, store, cfg.slo)
-        sinks: list[NodeSink] = [store]
+        store = JobStore(cfg.keep_ended, on_drop=spool.drop)
+        intake = Intake(spool, queue, store, cfg.slo)
+        sinks: list[NodeSink] = []
         if cfg.out is not None:
             sinks.append(stack.enter_context(DocumentWriter(cfg.out, refs)))
         if cfg.events is not None:
@@ -162,7 +172,10 @@ def _serve(cfg: ServeConfig) -> None:
         )
         sinks.append(metrics)
         sinks.append(NotableEvents())
-        sinks.append(intake)  # last: a finished job's files go once every sink is done
+        sinks.append(spool)  # after those that use a job's pages: it lets go of them
+        # last: once a client is told that a job has ended, it may forget it and take its id
+        # again, so every other sink must be done with the job by then
+        sinks.append(store)
 
         epoch = time.monotonic_ns()  # the node's time 0: arrivals are stamped against it
         serving = threading.Event()
@@ -170,6 +183,8 @@ def _serve(cfg: ServeConfig) -> None:
         app = make_app(
             intake,
             store,
+            spool,
+            views.draw,
             clock=lambda: time.monotonic_ns() - epoch,
             ready=lambda: serving.is_set() and not queue.closed and not failure,
             info={**_info(cfg, node), "clock_origin_ns": epoch},
@@ -192,7 +207,7 @@ def _serve(cfg: ServeConfig) -> None:
 
         thread = threading.Thread(target=loop, name="schedocr-node", daemon=True)
         thread.start()
-        log.info("serving on http://%s:%d", *sock.getsockname()[:2])
+        log.info("serving on http://%s:%d (open it in a browser)", *sock.getsockname()[:2])
         try:
             server.run(sockets=[sock])
         finally:
@@ -212,6 +227,8 @@ def _abort(sig: int, frame: FrameType | None) -> None:
 
 def _wait_for_claims(store: JobStore, server: Any, wait_s: float) -> None:
     give_up = time.monotonic() + wait_s
+    if left := store.unclaimed():
+        log.info("%d results not fetched yet: waiting up to %.0f s (stop again: now)", left, wait_s)
     while store.unclaimed() and not server.should_exit and time.monotonic() < give_up:
         time.sleep(0.2)
     if left := store.unclaimed():

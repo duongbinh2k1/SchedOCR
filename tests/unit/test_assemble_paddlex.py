@@ -142,3 +142,28 @@ def test_assembly_imports_no_paddle() -> None:
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "[]"
+
+
+def test_a_figure_is_cut_from_the_page_and_named_as_the_markdown_links_it() -> None:
+    import io
+
+    from PIL import Image
+
+    from schedocr.workflow.ppstructure.assemble import PaddleXAssembler
+
+    page = _page()
+    layout = next(t for t, task in page.tasks.items() if task.kind is TaskKind.LAYOUT)
+    regions = page.outputs[layout]
+    assert isinstance(regions, LayoutOutput)
+    figure = Region((100, 480, 300, 580), "image", 0.9)
+    outputs = {**page.outputs, layout: LayoutOutput((*regions.regions, figure))}
+    image = np.full((600, 800, 3), 255, np.uint8)
+    image[480:580, 100:300] = (0, 0, 255)  # red, as BGR
+    doc = PaddleXAssembler().assemble(PageOutputs(PAGE, page.tasks, outputs), image, final=True)
+    assert isinstance(doc, PageDocument)
+    [(link, data)] = doc.images.items()  # and no crop of the formula, which nothing links to
+    assert f'src="{link}"' in doc.markdown
+    cut = Image.open(io.BytesIO(data))
+    red, green, blue = cut.convert("RGB").getpixel((100, 50))  # type: ignore[misc]
+    assert cut.size == (200, 100) and red > 240 and green < 15 and blue < 15
+    assert {b.label: b.image for b in doc.blocks} == {"text": None, "formula": None, "image": link}
