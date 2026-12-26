@@ -172,6 +172,25 @@ def summarize(
     return out
 
 
+def on_time_jobs(events: Iterable[Mapping[str, Any]]) -> dict[str, bool]:
+    """Every job that arrived, and whether it was done on time (a failed job was not)."""
+    jobs: dict[str, bool] = {}
+    for e in events:
+        if e["ev"] == Ev.JOB_ARRIVED:
+            jobs[e["job"]] = False
+        elif e["ev"] == Ev.JOB_DONE:
+            jobs[e["job"]] = bool(e["on_time"])
+    return jobs
+
+
+def sign_test(only_a: int, only_b: int) -> float:
+    """Two-sided exact sign test on the jobs that only one of two systems finished on time
+    (jobs both or neither did say nothing about which is better and are left out)."""
+    n = only_a + only_b
+    tail = sum(math.comb(n, k) for k in range(min(only_a, only_b) + 1)) / 2**n
+    return float(min(1.0, 2 * tail))
+
+
 def run_metrics(run: Path) -> RunMetrics:
     """Metrics of a result directory; also written to ``run/metrics.json``."""
     metrics = compute(read_events(run / "events.jsonl"))

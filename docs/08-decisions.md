@@ -156,6 +156,20 @@ Each entry: context, decision, consequences. Newest last.
 - **Decision:** run E2 a second time at 3 GiB (`scripts/e2.sh capacity 3`), all five cells, three repeats, same trace and commit; `results/e2.txt` reports both budgets, and `scripts/e2.sh` takes several budgets in one call from then on (`scripts/e2.sh capacity 4 3`).
 - **Consequences:** about 6 GPU hours more. At 3 GiB P evicts 35–62 times a run and lookahead still shows no gain over LRU (04-experiments §4.8).
 
+### D-27 · 2026-12-26 · E1 on two more traces, rule fixed before the runs
+
+- **Context:** each experiment replays one trace, and in E1 the gain of P over B1 comes from a few jobs (04 §4.8), so it may depend on the documents drawn.
+- **Decision:** P and B1 at 8 GiB (no memory pressure) and 4 GiB (OOMs, where H1 was rejected) on two more traces, one run each. Command: `PORT=8000 scripts/e1_traces.sh 0.275`, `/metrics` read every 5 s as in E1. Same load, number of jobs and generator settings as E1; seeds 14 and 15, the next after those in use. What a seed draws differs: 15 short and 5 long jobs (190 pages) for 14, 13 and 7 (266) for 15, against 11 and 9 (338) in E1. Not repeated: E2 and E3, whose limit to one trace is stated instead; B0, which is within one job of B1 at these budgets in E1.
+- **Rule, written before the runs,** each budget on its own:
+  1. *On-time part of H1 at 8 GiB,* where it holds on E1's trace (11 jobs against 7). The largest spread seen between repeats is 3 jobs (E2), so a lead counts as outside noise from 4 jobs. If P leads by 4 jobs or more on both new traces, H1 holds on three traces. If P leads on both, but by less than 4 on one or both, the direction is consistent and the size is not shown: H1 is reported as holding on E1's trace only. If P does not lead on one of them, H1 is reported as depending on the trace, and rejected as a general statement.
+  2. *At 4 GiB* H1 stays rejected as stated, whatever the new traces give. If P leads on both, the direction is reported as consistent, nothing more.
+  3. *Zero failures.* One job failed by P on a new trace, at either budget, rejects this part of H1. This is stricter than §4.2 of 04-experiments, which asks for a job that a baseline completes.
+  4. *Always reported,* also where P is worse: goodput, failed jobs, short and long jobs on time.
+  5. *Test.* Two-sided sign test over jobs, P against B1 (`schedocr-bench compare`), for the two new traces alone and for all three. An indication only: jobs of one trace share a queue and are not independent.
+  6. *No repeats,* however close the result: an exception to §4.1 of 04-experiments, since repeating only the close cells would be a choice made after seeing them. A run that fails its memory or arrival check is run again (`RETRY_UNREPORTED=1`) and the first one that passes counts.
+  7. *Disturbed runs.* The script logs the CPU other programs use every 10 s (`results/e1_traces.cpu.log`). A run in which they used more than 2 of the 16 cores for over a minute in all, or less than 90 % of which was sampled, is moved aside and run again. `scripts/other_cpu.py check` decides this from the log alone, not from results.
+- **Consequences:** about 3 GPU hours. The runs are on a later commit than E1's; the changes between them do not change what such a run does (the planner's cap update was simplified, with the same result).
+
 ## Open
 
 - Every job a running server takes is accepted (no admission control, D-21): overload shows as late jobs, not refusals.

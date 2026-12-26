@@ -29,4 +29,4 @@ Keep to the scope in `docs/01-scope.md`; do not add what §1.5 there rules out (
 
 ## Commands
 
-`make setup`, `make setup-paddle`, `make lint`, `make typecheck`, `make test`, `make test-slow`, `make test-gpu`, `make env-check`, `make check-budget`, `make monitoring`, `make mlflow-log`; experiments: `scripts/e0.sh` … `scripts/e3.sh` (04-experiments §4.7).
+`make setup`, `make setup-paddle`, `make lint`, `make typecheck`, `make test`, `make test-slow`, `make test-gpu`, `make env-check`, `make check-budget`, `make monitoring`, `make mlflow-log`; experiments: `scripts/e0.sh` … `scripts/e3.sh`, `scripts/e1_traces.sh` (04-experiments §4.7).

@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+import json
 import math
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner, Result
 
-from schedocr_bench.metrics import compute, configuration, percentile, summarize
+from schedocr_bench.metrics import (
+    compute,
+    configuration,
+    on_time_jobs,
+    percentile,
+    sign_test,
+    summarize,
+)
 
 S = 1_000_000_000
 
@@ -137,3 +146,66 @@ def test_report_refuses_two_runs_of_one_name(
     monkeypatch.chdir(tmp_path)
     result = CliRunner().invoke(app, ["report", runs[0], "a/P_4g_r1"])
     assert result.exit_code == 0 and "runs named alike" not in result.output
+
+
+def test_a_failed_or_late_job_is_not_on_time() -> None:
+    events = [arrived(j, 1, 0) for j in ("a", "b", "c")]
+    events += [done("a", 1, 1, True), done("b", 9, 9, False), {"ev": "job_failed", "job": "c"}]
+    assert on_time_jobs(events) == {"a": True, "b": False, "c": False}
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "p"), [(1, 6, 0.125), (6, 1, 0.125), (0, 5, 0.0625), (3, 3, 1.0), (0, 0, 1.0)]
+)
+def test_the_sign_test_is_two_sided_and_exact(a: int, b: int, p: float) -> None:
+    assert sign_test(a, b) == pytest.approx(p)
+
+
+def _run(path: Path, on_time: str, system: str, seed: int = 1, budget: int = 8) -> Path:
+    """A run of jobs j0, j1, ...: "1" on time, "0" late."""
+    path.mkdir()
+    events = [{**arrived(f"j{i}", 1, 0), "ts_ns": 0} for i in range(len(on_time))]
+    events += [done(f"j{i}", 1, 1, c == "1") for i, c in enumerate(on_time)]
+    (path / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
+    config = {
+        "trace": {"seed": seed}, "switches": {"order": system},
+        "budget_bytes": budget, "workers": 1,
+    }  # fmt: skip
+    (path / "config.json").write_text(json.dumps(config))
+    return path
+
+
+def test_compare_counts_the_jobs_only_one_run_finished_on_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from schedocr_bench import verdict
+    from schedocr_bench.cli import app
+
+    def compare(*runs: Path) -> Result:
+        return CliRunner().invoke(app, ["compare", *map(str, runs)])
+
+    def said(result: Result) -> str:  # without the box an error is drawn in, and its breaks
+        return " ".join(result.output.replace("│", " ").split())
+
+    a1, b1 = _run(tmp_path / "a1", "1000", "fifo"), _run(tmp_path / "b1", "0111", "edf")
+    a2, b2 = _run(tmp_path / "a2", "1100", "fifo", 2), _run(tmp_path / "b2", "1111", "edf", 2)
+    # as they are, these runs did not pass their checks: they are not compared
+    assert "is not reported" in said(compare(a1, b1))
+    monkeypatch.setattr(verdict, "problems", lambda run: [])
+    out = compare(a1, b1, a2, b2)
+    assert out.exit_code == 0, out.output
+    first, second, pooled = out.output.splitlines()
+    assert "a1 1, b1 3 of 4" in first and "1 against 3" in first
+    assert "0 against 2" in second
+    assert pooled.startswith("all pairs: 1 against 5 (p = 0.219")
+
+    other_budget = _run(tmp_path / "b3", "1111", "edf", 1, budget=4)
+    for runs, why in (
+        ((a1, b1, a2), "in pairs"),
+        ((a1, b2), "one trace"),
+        ((a1, b1, b2, a2), "one system"),
+        ((a1, other_budget), "different budgets"),
+        ((a1, b1, a1, b1), "counts its jobs twice"),
+    ):
+        refused = compare(*runs)
+        assert refused.exit_code == 2 and why in said(refused), (why, said(refused))

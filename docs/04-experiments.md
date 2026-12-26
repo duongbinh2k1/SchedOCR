@@ -49,7 +49,7 @@
 | ID | Question | Systems | Variable |
 |---|---|---|---|
 | E0 | Precondition | P | Budget check, smoke run, capacity; every load below is chosen from it |
-| E1 | RQ1 | B0, B1, P | Budget 12, 8, 6, 4, 3, 2.5 GiB (12 GiB is about the most a 16 GiB card leaves one worker), mixed trace at 0.8× capacity |
+| E1 | RQ1 | B0, B1, P | Budget 12, 8, 6, 4, 3, 2.5 GiB (12 GiB is about the most a 16 GiB card leaves one worker), mixed trace at 0.8× capacity; P and B1 at 8 and 4 GiB again on two more traces (D-27) |
 | E2 | RQ1 | P | Ablation at 4 GiB, and again at 3 GiB, where P evicts often (D-26): remove EDF (with its preference for a resident model, §3.4 of 03-design) / memory-aware batching / lookahead / OOM recovery one at a time; mixed trace at 0.8× capacity; three repeats |
 | E3 | RQ2 | P×1; P×n shared, fixed | Mixed trace at 1.5× the E0 capacity (that of a 4 GiB worker): 8 GiB as 1×8 and 2×4 (shared, fixed); then 3×4 fixed; three repeats |
 
@@ -63,7 +63,7 @@ What these can and cannot show:
 
 ## 4.7. Running them
 
-One script per experiment, `scripts/e0.sh` … `scripts/e3.sh`, all built on `scripts/lib.sh`:
+One script per experiment, `scripts/e0.sh` … `scripts/e3.sh`, and `scripts/e1_traces.sh` for E1 on two more traces (D-27), all built on `scripts/lib.sh`:
 
 - run E0 first; it prints the capacity that the others take as an argument;
 - traces are made by the script from a fixed seed, so a rerun sees the same input;

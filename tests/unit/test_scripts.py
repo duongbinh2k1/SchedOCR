@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 from subprocess import CompletedProcess
+from types import ModuleType
 
 import pytest
 
@@ -273,8 +276,6 @@ def test_report_names_only_the_runs_the_script_asked_for(tmp_path: Path) -> None
 
 
 def test_a_dataset_image_cannot_be_written_outside_its_folder(tmp_path: Path) -> None:
-    import importlib.util
-
     spec = importlib.util.spec_from_file_location("fetch", ROOT / "scripts" / "fetch_dataset.py")
     assert spec is not None and spec.loader is not None
     fetch = importlib.util.module_from_spec(spec)
@@ -283,3 +284,49 @@ def test_a_dataset_image_cannot_be_written_outside_its_folder(tmp_path: Path) ->
     for name in ("../x.jpg", "/etc/x.jpg", "a/../../x.jpg", "", ".", "a/.."):
         with pytest.raises(ValueError, match="outside"):
             fetch.image_path(tmp_path, name)
+
+
+def _other_cpu() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("other_cpu", ROOT / "scripts" / "other_cpu.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_a_run_disturbed_by_other_programs_is_told_from_the_log(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    other_cpu = _other_cpu()
+    log = tmp_path / "cpu.log"
+    # 1000-1100 quiet, 1100-1200 busy, 1200-1300 quiet; nothing sampled after
+    log.write_text("1000 1100 0.4\n1100 1200 6.0\n1200 1300 1.9\n")
+
+    def run(name: str, start: float, end: float) -> Path:
+        path = tmp_path / name
+        path.mkdir()
+        for file, at in (("nvidia-smi.before.txt", start), ("events.jsonl", end)):
+            (path / file).write_text("")
+            os.utime(path / file, (at, at))
+        return path
+
+    # 50 s busy; 70 s busy; quiet but mostly not sampled
+    runs = [run("a", 1000, 1150), run("b", 1000, 1170), run("c", 1250, 1500)]
+    assert other_cpu.check(log, runs) == 1
+    a, b, c = capsys.readouterr().out.splitlines()
+    assert a.endswith("ok") and b.endswith("RUN AGAIN") and c.endswith("RUN AGAIN")
+    assert other_cpu.check(log, runs[:1]) == 0
+
+
+def test_a_program_s_own_cpu_time_includes_children_that_ended() -> None:
+    other_cpu = _other_cpu()
+    burn = "import time\nwhile time.process_time() < 0.5: pass"
+    before = other_cpu.tree_ticks(os.getpid())
+    subprocess.run([sys.executable, "-c", burn], check=True)
+    used = other_cpu.tree_ticks(os.getpid()) - before
+    assert used >= 0.5 * os.sysconf("SC_CLK_TCK")
+    assert other_cpu.tree_ticks(2**30) is None
+    ended = subprocess.Popen(["true"])
+    os.waitid(os.P_PID, ended.pid, os.WEXITED | os.WNOWAIT)  # ended, and not reaped
+    assert other_cpu.tree_ticks(ended.pid) is None
+    ended.wait()
