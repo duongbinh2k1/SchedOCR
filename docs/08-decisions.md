@@ -166,8 +166,8 @@ Each entry: context, decision, consequences. Newest last.
   3. *Zero failures* is judged apart from 1 and 2. One job failed by P on a new trace, at either budget, rejects this part of H1. This is stricter than §4.2 of 04-experiments, which asks for a job that a baseline completes.
   4. *Always reported,* also where P is worse: goodput, failed jobs, short and long jobs on time.
   5. *Test.* Two-sided sign test over jobs, P against B1 (`schedocr-bench compare`), for the two new traces alone and for all three. An indication only: jobs of one trace share a queue and are not independent.
-  6. *No repeats,* however close the result: an exception to §4.1 of 04-experiments, since repeating only the close cells would be a choice made after seeing them. A run that fails its memory or arrival check is run again (`RETRY_UNREPORTED=1`) and the first one that passes counts.
-  7. *Disturbed runs.* The script logs the CPU other programs use every 10 s (`results/e1_traces.cpu.log`). A run in which they used more than 2 of the 16 cores for over a minute in all, or less than 90 % of which was sampled, is moved aside (`.disturbed/`) and run again at once, by the script, from the log alone and not from results. Runs set aside, for this or under 6, count for nothing above; what they showed is mentioned. The log covers the Linux side only: that no Windows program was busy is not checked.
+  6. *No repeats,* however close the result: an exception to §4.1 of 04-experiments, since repeating only the close cells would be a choice made after seeing them. A run that fails its memory or arrival check is run again (`RETRY_UNREPORTED=1` at that commit, `RERUN=unreported` since) and the first one that passes counts.
+  7. *Disturbed runs.* The script (at `369ab73`, the commit of these runs; later code does it for every run, D-31) logs the CPU other programs use every 10 s (`results/e1_traces.cpu.log`). A run in which they used more than 2 of the 16 cores for over a minute in all, or less than 90 % of which was sampled, is moved aside (`.disturbed/`) and run again at once, by the script, from the log alone and not from results. Runs set aside, for this or under 6, count for nothing above; what they showed is mentioned. The log covers the Linux side only: that no Windows program was busy is not checked.
 - **Consequences:** about 3 GPU hours, in a checkout of its own (a git worktree; `scripts/lib.sh` has each checkout run its own code), at the last commit before the web interface, so that work on the server goes on meanwhile without entering what is measured; each run records its commit. The product's code there differs from E1's, but not in what such a run does (the planner's cap update was simplified, with the same result).
 
 ### D-28 · 2026-12-26 · Output quality scored from the saved pages
@@ -192,6 +192,19 @@ Each entry: context, decision, consequences. Newest last.
 - **Decision:** the planner stays as it was measured; the effects are bounded around it. A job is limited to 1000 megapixels at intake (one job, not all of them together: there is still no admission control, D-21). A hung assembly (120 s), batch (600 s) or model load (900 s) ends its own process, and the recovery from crashes does the rest (02-architecture §2.5).
 - **Not done:** bounding the work the preference may put first. It is the better fix, and it changes every P run of E1–E3 (05-plan §5.5).
 - **Consequences:** no measured run comes near any of the limits (the largest job had 320 megapixels), so the results stand.
+
+### D-31 · 2026-12-26 · What had grown by addition is made whole
+
+- **Context:** four independent reviews of the finished system found the planner, the split into processes and the measuring sound, and the edges patched: each fix had been added where the fault showed. Making a run again was spread over 200 lines of shell, with a rule per case; when one assembly process died, the pages of all of them failed, and a second mechanism found out which was to blame; the state of a worker was spread over five collections; time limits were defined in six modules although they depend on one another.
+- **Decision:** one mechanism each. A run is made, kept or made again by `schedocr-bench attempt`; the CPU check of D-27 is part of every run (`cpu.json`). Calls that may crash or hang go through `processes.py`, one process per slot and one call at a time, so a process that ends takes down its own call only. A worker process has one record and one state. All time limits are in `timeouts.py`, with a test of how they relate. A block of a page has a role, and the web page knows roles, not the labels of one layout model.
+- **The planner decides as before.** Only how it is written changed: old and new give the same commands, in the same order, over 673,164 recorded steps of random workloads with every combination of switches, OOMs and worker deaths; and the reruns of E0–E3 were not needed. The 62 reported runs are recognised by the new scripts as done.
+- **Consequences:** a page is no longer handed to an assembly process before that one is free, which costs it about the time to send an image, some 10 ms; not measured.
+
+### D-32 · 2026-12-26 · A job id is used once
+
+- **Context:** a client could send a job under the id of one that had failed, was forgotten, or was dropped by the store. Whoever still held something of the first (a result on its way, a page being assembled, a cached image, the client itself) could take the second for it. Each place had grown its own defence, and each review had found another.
+- **Decision:** an id names one job for as long as the server runs; sending it again is refused (409), also after `DELETE`. An upload that was refused leaves its id free.
+- **Consequences:** a client that retries a failed document needs a new id, or none (the server then gives one). The server keeps the ids it has seen, about 100 bytes each. After a restart ids start again, so the web page tells jobs, and the addresses of their images, apart by the time they came in as well.
 
 ## Open
 
