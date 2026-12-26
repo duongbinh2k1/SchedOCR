@@ -211,6 +211,52 @@ def report(
             typer.echo(f"{config} x{n}: {cells}")
 
 
+@app.command()
+def compare(
+    runs: Annotated[list[Path], typer.Argument(help="Pairs of runs: A B [A B ...].")],
+) -> None:
+    """Jobs on time in B and not in A, and the reverse, per pair on one trace and pooled over
+    traces. Every A is one system and every B another, all with one budget."""
+    import json
+
+    from schedocr.eventlog import read_events
+    from schedocr_bench.metrics import on_time_jobs, sign_test
+    from schedocr_bench.verdict import problems
+
+    if len(runs) % 2:
+        raise typer.BadParameter("give runs in pairs", param_hint="RUNS")
+    for run in runs:
+        if found := problems(run):
+            raise typer.BadParameter(f"{run} is not reported: {found[0]}", param_hint="RUNS")
+    configs = [json.loads((run / "config.json").read_text(encoding="utf-8")) for run in runs]
+    for side in (configs[::2], configs[1::2]):
+        if any(c["switches"] != side[0]["switches"] for c in side):
+            raise typer.BadParameter("each side of the pairs must be one system", param_hint="RUNS")
+    if any(
+        (c["budget_bytes"], c["workers"]) != (configs[0]["budget_bytes"], configs[0]["workers"])
+        for c in configs
+    ):
+        raise typer.BadParameter("runs of different budgets or workers", param_hint="RUNS")
+    traces = [c["trace"] for c in configs]
+    if traces[::2] != traces[1::2]:
+        raise typer.BadParameter("the runs of a pair must replay one trace", param_hint="RUNS")
+    if any(t in traces[: 2 * i] for i, t in enumerate(traces[::2])):
+        raise typer.BadParameter("a trace given twice counts its jobs twice", param_hint="RUNS")
+    total_a = total_b = 0
+    for run_a, run_b in zip(runs[::2], runs[1::2], strict=True):
+        a, b = (on_time_jobs(read_events(r / "events.jsonl")) for r in (run_a, run_b))
+        only_a = sum(a[j] and not b[j] for j in a)
+        only_b = sum(b[j] and not a[j] for j in a)
+        total_a, total_b = total_a + only_a, total_b + only_b
+        typer.echo(
+            f"{run_a.name} {sum(a.values())}, {run_b.name} {sum(b.values())} of {len(a)} on time; "
+            f"only one of them: {only_a} against {only_b} (p = {sign_test(only_a, only_b):.3f})"
+        )
+    if len(runs) > 2:
+        p = sign_test(total_a, total_b)
+        typer.echo(f"all pairs: {total_a} against {total_b} (p = {p:.3f}, two-sided sign test)")
+
+
 @app.command("log-mlflow")
 def log_mlflow(
     runs: Annotated[list[Path], typer.Argument(help="Result directories.")],

@@ -37,6 +37,8 @@ Build a serving system that keeps per-job deadlines under load, within a fixed V
 | C4 | Model-agnostic design: task contracts, model adapters, runtimes and workflows as plugins with a contract test suite; a new model needs an adapter and a profile, no planner change (not yet shown with a swapped model, 05-plan §5.5) | contract tests |
 | C5 | Evaluation on OmniDocBench v1.6 against own baselines, same models and GPU | E1–E3 |
 
+The mechanisms are known ones; the contribution is to combine them for this case and to measure which of them matter (09-related-work §9.8).
+
 ## 1.5. Out of scope
 
 - Simulators: every number comes from real runs.

@@ -10,6 +10,7 @@
 | [06-conventions.md](06-conventions.md) | Code, units, logging, testing, git | Before committing |
 | [07-environment.md](07-environment.md) | Hardware, software, WSL2 notes; commands, the bench, monitoring | Setting up a machine |
 | [08-decisions.md](08-decisions.md) | Decision log | Changing direction |
+| [09-related-work.md](09-related-work.md) | What others did, and where this project stands | Writing, or asking "is this new?" |
 
 ## Glossary
 

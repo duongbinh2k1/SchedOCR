@@ -86,6 +86,5 @@ Kept here so that none of it is mistaken for done.
 - More than one trace per experiment, and more than one run per cell in E1.
 - The stock pipeline as a baseline: B0 and B1 already batch across pages.
 - Recovery from a dead worker under load: covered by tests only, no worker died in an experiment.
-- Related work: no document positions this system against model-serving schedulers yet.
 - No comparison with an industrial serving system (PaddleX serving, D-12, removed in D-15).
 - A swapped model (another formula model or a second runtime) showing the planner adapts with only an adapter and a profile (C4; D-15).
