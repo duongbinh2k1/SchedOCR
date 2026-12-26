@@ -67,7 +67,7 @@ class PrometheusSink:
             "schedocr_jobs_in_flight", "Jobs the node has taken (arrived), not ended", registry=r
         )
         self.latency = Histogram(
-            "schedocr_job_latency_seconds", "Job latency from acceptance",
+            "schedocr_job_latency_seconds", "Job latency from arrival",
             ["size"], buckets=LATENCY_BUCKETS_S, registry=r,
         )  # fmt: skip
         self.batches = Counter("schedocr_batches", "Batches run", ["model"], registry=r)

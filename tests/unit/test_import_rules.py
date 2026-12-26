@@ -121,6 +121,6 @@ def test_the_node_never_imports_the_server() -> None:
         f"{path.relative_to(SRC)}: {name}"
         for path in sorted((SRC / "node").rglob("*.py"))
         for name in _imports(path)
-        if name.split(".")[:2] == ["schedocr", "server"]
+        if name.startswith(".") or name.split(".")[:2] == ["schedocr", "server"]
     ]
     assert not bad, "the node imports the server above it:\n" + "\n".join(bad)
