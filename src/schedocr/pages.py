@@ -15,6 +15,11 @@ from schedocr.core.contracts import Image
 
 IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"})
 PDF_DPI = 144  # PaddleX renders PDF pages at 144 DPI
+TIFF_WIDTH, TIFF_HEIGHT = 256, 257  # tags
+TIFF_SUBFILE, TIFF_OLD_SUBFILE = 254, 255  # tags: what an image of the file is
+TIFF_PARTS = frozenset({1, 3, 4, 5, 6, 7})  # with bit 0, a reduced copy; with bit 2, a mask
+TIFF_OLD_REDUCED = 2
+TIFF_MAX_DIRECTORIES = 100
 VIEW_PX = 1800  # the longest side of a page shown to a person
 VIEW_QUALITY = 85
 
@@ -56,8 +61,37 @@ def describe(path: Path, dpi: int = PDF_DPI) -> list[PageInfo]:
         PILImage.MAX_IMAGE_PIXELS = None
         with PILImage.open(path) as im:
             width, height = im.size
+            if im.format == "TIFF" and _more_pages(path):
+                # only the first would be read, and the others lost without a word
+                raise ValueError("a TIFF of several pages: send it as a PDF, or page by page")
         return [PageInfo(PageRef(path), width, height)]
     raise ValueError(f"{path}: not a PDF or an image")
+
+
+def _more_pages(path: Path) -> bool:
+    """Whether a TIFF holds a page after its first. Only the tags of its directories are read,
+    so an image PIL cannot decode still counts; a smaller copy of a page or its transparency
+    mask is no page, and a directory that cannot be read ends the file, as for OpenCV."""
+    from PIL.TiffImagePlugin import ImageFileDirectory_v2
+
+    with path.open("rb") as f:
+        header = f.read(8)
+        if 43 in header[2:4]:  # BigTIFF: a longer header
+            header += f.read(8)
+        directory = ImageFileDirectory_v2(header)
+        seen = {0}
+        for n in range(TIFF_MAX_DIRECTORIES):
+            if directory.next in seen:  # the end, or back at an earlier one
+                return False
+            seen.add(directory.next)
+            f.seek(directory.next)
+            directory.load(f)
+            if not (directory.get(TIFF_WIDTH) and directory.get(TIFF_HEIGHT)):
+                return False
+            part = directory.get(TIFF_SUBFILE, 0) in TIFF_PARTS
+            if n and not part and directory.get(TIFF_OLD_SUBFILE) != TIFF_OLD_REDUCED:
+                return True
+    return True  # no page has that many copies
 
 
 def render(ref: PageRef, dpi: int = PDF_DPI) -> Image:

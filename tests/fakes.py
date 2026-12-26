@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -125,7 +126,8 @@ def fake_output(kind: TaskKind) -> TaskOutput:
 
 class FakeModel:
     """Any kind: fixed outputs. ``die_on`` (a job id) makes the process exit when it meets
-    that job; with ``die_once`` (a marker file) only the first process to meet it exits."""
+    that job; with ``die_once`` (a marker file) only the first process to meet it exits. One
+    of ``hang_on`` never comes back. Loading takes ``load_s``."""
 
     kind: TaskKind
     runtime = "fake"
@@ -134,6 +136,8 @@ class FakeModel:
         self.kind = TaskKind(options["kind"])
         self._die_on = options.get("die_on")
         self._die_once = options.get("die_once")
+        self._hang_on = options.get("hang_on")
+        self._load_s = float(options.get("load_s", 0.0))
         self._runtime: FakeRuntime | None = None
 
     @property
@@ -142,6 +146,7 @@ class FakeModel:
 
     def load(self, runtime: Runtime) -> None:
         assert isinstance(runtime, FakeRuntime)
+        time.sleep(self._load_s)
         self._runtime = runtime
         runtime.used += 100
 
@@ -155,6 +160,8 @@ class FakeModel:
             import os
 
             os._exit(3)
+        if self._hang_on is not None and any(i.task.job_id == self._hang_on for i in inputs):
+            time.sleep(3600)
         return [fake_output(self.kind) for _ in inputs]
 
 
@@ -173,6 +180,8 @@ def fake_catalog(
     path: Path,
     die_on: str | None = None,
     die_once: Path | None = None,
+    hang_on: str | None = None,
+    load_s: float = 0.0,
     workflow: str = "ppstructure-v3",
 ) -> Path:
     """A catalog of fake models, one per kind, for the PP-StructureV3 workflow."""
@@ -186,6 +195,8 @@ def fake_catalog(
                 "kind": str(k),
                 **({"die_on": die_on} if die_on else {}),
                 **({"die_once": str(die_once)} if die_once else {}),
+                **({"hang_on": hang_on} if hang_on else {}),
+                "load_s": load_s,
             },
         }
         for k in TaskKind

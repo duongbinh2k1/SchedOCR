@@ -224,3 +224,21 @@ def test_memory_aware_mates_come_from_four_batches_worth_of_the_queue() -> None:
     window = queue[: batching.window(REC, None)]
     chosen = batching.select(REC, window, room=10**9, oom=BasicOom())
     assert 8 in [t.task_id for t in chosen]
+
+
+def test_a_memory_aware_batch_is_at_most_the_model_s_largest() -> None:
+    queue = [task(i) for i in range(12)]
+    batching = MemoryAwareBatch(PROFILES)  # the model's largest batch: 4
+    assert len(batching.select(REC, queue, room=10**9, oom=BasicOom())) == 4
+    capped = RecoverOom(PROFILES, caps={REC: 3})
+    assert len(batching.select(REC, queue, room=10**9, oom=capped)) == 3
+
+
+def test_what_oom_recovery_has_learned_is_not_unlearned_by_a_milder_failure() -> None:
+    oom = RecoverOom(PROFILES)
+    oom.batch_failed(REC, [task(i) for i in range(2)], room=1000, most_room=1000)
+    scale, ceiling = oom.scale(REC), oom.ceilings[REC]
+    assert scale == 2.0 and ceiling == 1
+    # a larger batch sent before that, on another worker, fails with little room
+    oom.batch_failed(REC, [task(i) for i in range(4)], room=10, most_room=10)
+    assert oom.scale(REC) == scale and oom.ceilings[REC] == ceiling

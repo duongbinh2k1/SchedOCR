@@ -186,6 +186,13 @@ Each entry: context, decision, consequences. Newest last.
 - **Not done:** accounts, jobs that survive a restart, editing the text (01-scope §1.5).
 - **Consequences:** the planner, the workers and the node loop are unchanged; assembly also encodes the figures. E0–E3 were measured before this.
 
+### D-30 · 2026-12-26 · Limits around the planner, not a new planner
+
+- **Context:** an independent review of the engine core found no error in what E0–E3 measured, but two gaps in the design. The preference for a resident model bounds the distance between deadlines, not the work that goes first (03-design §3.4), so all page images of a job can be in memory at once, and an urgent job can wait for all of a long one's work on a model. And a call that hangs in a library was noticed only once nothing else moved either.
+- **Decision:** the planner stays as it was measured; the effects are bounded around it. A job is limited to 1000 megapixels at intake (one job, not all of them together: there is still no admission control, D-21). A hung assembly (120 s), batch (600 s) or model load (900 s) ends its own process, and the recovery from crashes does the rest (02-architecture §2.5).
+- **Not done:** bounding the work the preference may put first. It is the better fix, and it changes every P run of E1–E3 (05-plan §5.5).
+- **Consequences:** no measured run comes near any of the limits (the largest job had 320 megapixels), so the results stand.
+
 ## Open
 
 - Every job a running server takes is accepted (no admission control, D-21): overload shows as late jobs, not refusals.

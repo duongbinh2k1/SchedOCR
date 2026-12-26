@@ -816,3 +816,92 @@ def test_a_run_counts_as_a_use_for_lru() -> None:
 def test_no_crashed_task_is_remembered_once_its_page_is_done() -> None:
     p, _ = run_with_a_death("shared", 2, "w0")
     assert p.idle and not p._crashed
+
+
+def test_times_are_counted_from_a_job_s_arrival_and_judged_by_its_deadline() -> None:
+    # two one-page jobs that arrive at 5 s: due at 20 s
+    p = planner()
+    for name in ("on-time", "late"):
+        p.submit(job(name, arrival_ns=5 * S), 5 * S)
+    ready: list[PageOutputs] = []
+    now = 5 * S
+    while len(ready) < 2:
+        now += 10
+        for cmd in p.step(now):
+            p.on_result(execute(cmd), now)
+        ready += p.take_ready()
+    by_job = {str(page.page.job_id): page.page.page_id for page in ready}
+    p.complete_page(by_job["on-time"], 20 * S)
+    p.complete_page(by_job["late"], 20 * S + 1)
+    events = p.take_events()
+    pages = {e.fields["job"]: e.fields["latency_ns"] for e in events if e.ev is Ev.PAGE_DONE}
+    assert pages == {"on-time": 15 * S, "late": 15 * S + 1}
+    jobs = {e.fields["job"]: e.fields for e in events if e.ev is Ev.JOB_DONE}
+    assert jobs["on-time"]["latency_ns"] == 15 * S and jobs["on-time"]["on_time"] is True
+    assert jobs["late"]["latency_ns"] == 15 * S + 1 and jobs["late"]["on_time"] is False
+
+
+def decoder_planner(placement: str, workers: int = 2, budget: int = 1000) -> Planner:
+    profiles = DECODER_PROFILES
+    switches = {**BASELINES["P"], "placement": placement}
+    specs = [WorkerSpec(WorkerId(f"w{i}"), budget, profiles.context_bytes) for i in range(workers)]
+    return Planner(PPStructureV3(), profiles, USE, specs, make_policies(profiles, **switches))
+
+
+def test_a_worker_is_sent_only_the_kinds_it_was_given() -> None:
+    p = decoder_planner("fixed")
+    for i in range(6):
+        p.submit(job(f"j{i}", pages=2), 0)
+    given = {W0: set(AUTOREGRESSIVE), W1: set(TaskKind) - set(AUTOREGRESSIVE)}
+    sent: dict[WorkerId, set[TaskKind]] = {W0: set(), W1: set()}
+    for cmd in drive(p):
+        if not isinstance(cmd, Evict):
+            sent[cmd.worker].add(cmd.model.kind)
+    assert sent == given
+
+
+def test_work_its_only_worker_cannot_load_fails_instead_of_waiting() -> None:
+    # the other worker is alive, but does not run that kind: nobody will ever take it
+    p = decoder_planner("fixed", budget=DECODER_PROFILES.context_bytes + 150)
+    p.submit(job("a"), 0)
+    events = _run_with_load_ooms(p, lambda resident: True)
+    [failed] = [e for e in events if e.ev is Ev.JOB_FAILED]
+    assert "does not fit" in failed.fields["reason"]
+
+
+@pytest.mark.parametrize(("later_ns", "first"), [(900, "b"), (1100, "a")])
+def test_the_planner_weighs_a_load_against_the_deadlines(later_ns: int, first: str) -> None:
+    """Layout is resident. Job a's text detection is due first, and its model must load
+    (1000 ns); job b's layout is due ``later_ns`` after it."""
+    p = planner("P", budget=10_000)
+    p.submit(job("a"), 0)
+    now = 0
+    while p._book.head_key(TaskKind.TEXT_DET) is None:  # a's layout and what it finds
+        now += 1
+        for cmd in p.step(now):
+            assert cmd.model.kind is TaskKind.LAYOUT or not isinstance(cmd, Run)
+            p.on_result(execute(cmd), now)
+    p.submit(job("b", arrival_ns=later_ns), now)
+    [cmd] = p.step(now + 1)
+    if first == "b":
+        assert isinstance(cmd, Run) and cmd.model.kind is TaskKind.LAYOUT
+        assert {t.job_id for t in cmd.tasks} == {"b"}
+    else:
+        assert isinstance(cmd, Load) and cmd.model.kind is not TaskKind.LAYOUT
+
+
+def test_running_work_of_a_failed_job_says_nothing_of_a_model_s_next_use() -> None:
+    p = planner("P", budget=10_000)
+    p.submit(job("a"), 0)
+    now, running = 0, False
+    while not running:
+        now += 10
+        for cmd in p.step(now):
+            if isinstance(cmd, Run):
+                running = True  # its reply is still to come
+            else:
+                p.on_result(execute(cmd), now)
+    p._stats.record_children(TaskKind.LAYOUT, [TaskKind.TEXT_DET])
+    assert p._next_use(USE[TaskKind.TEXT_DET]) is not None
+    p.fail_job(job("a").job_id, "unreadable", now)
+    assert p._next_use(USE[TaskKind.TEXT_DET]) is None

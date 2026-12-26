@@ -19,18 +19,26 @@ from schedocr.core.ids import WorkerId
 from schedocr.core.jobs import Job, Page
 from schedocr.core.kinds import TaskKind
 from schedocr.core.profile import ProfileSet
+from schedocr.core.units import NS_PER_S
 from schedocr.eventlog import EventLog, read_events
 from schedocr.node.assembly import Assembled, Assembly, InlineAssembly
 from schedocr.node.images import PageImages
-from schedocr.node.loop import STALL_NS, Node
+from schedocr.node.loop import (
+    MAX_ASSEMBLY_ATTEMPTS,
+    MAX_RESTARTS,
+    RESTART_WINDOW_NS,
+    STALL_NS,
+    Node,
+)
 from schedocr.node.pool import InProcessPool, ProcessPool
 from schedocr.node.sinks import LogSink, NodeSink
 from schedocr.node.sources import NOTHING_DUE_MS, Arrival, ScheduledJobs
 from schedocr.planner.planner import Planner, WorkerSpec
 from schedocr.planner.policies import BASELINES, make_policies
+from schedocr.worker.process import LOAD_TIMEOUT_S
 from schedocr.worker.protocol import Request
 from schedocr.worker.worker import Worker
-from schedocr.workflow.base import NeedsTasks, PageDocument, PageOutputs
+from schedocr.workflow.base import NeedsTasks, PageDocument, PageOutputs, TaskRequest
 from schedocr.workflow.ppstructure.workflow import PPStructureV3
 
 PROFILES = ProfileSet("test", 50, [profile(k, "fake", max_batch=4) for k in TaskKind])
@@ -377,6 +385,45 @@ def test_a_run_that_stops_progressing_ends_with_an_error(tmp_path: Path) -> None
         node.serve(ScheduledJobs([Arrival(0, job("j0", pages=1, size=200))]))
 
 
+class NeverFinishes(InlineAssembly):
+    def submit(self, page: PageOutputs, image: np.ndarray, final: bool) -> Future[Assembled]:
+        return Future()
+
+
+def test_with_no_batch_running_the_shorter_stall_limit_applies(tmp_path: Path) -> None:
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    cat = load_catalog(catalog)
+    pool = InProcessPool([Worker(WorkerId("w0"), fakes.FakeRuntime(), cat.models, PPStructureV3())])
+    ticks = itertools.count(0, STALL_NS // 100)
+    node = Node(fake_planner(catalog, list(pool.workers)), pool, PageImages(blank),
+                NeverFinishes(fakes.FakeAssembler()), clock=lambda: next(ticks))  # fmt: skip
+    with pytest.raises(RuntimeError, match="no progress for 300 s"):
+        node.serve(ScheduledJobs([Arrival(0, job("j0", pages=1, size=200))]))
+
+
+class AsksUntilTheLast(fakes.FakeAssembler):
+    """Asks for more tasks every time it may."""
+
+    def __init__(self) -> None:
+        self.finals: list[bool] = []
+
+    def assemble(self, page: PageOutputs, image: np.ndarray, *, final: bool = False) -> Any:
+        self.finals.append(final)
+        more = TaskRequest(TaskKind.TEXT_REC, (0, 0, 10, 10), {"assembly": True})
+        return PageDocument("done", ()) if final else NeedsTasks((more,))
+
+
+def test_the_last_assembly_of_a_page_is_told_so(tmp_path: Path) -> None:
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    cat = load_catalog(catalog)
+    worker = Worker(WorkerId("w0"), fakes.FakeRuntime(), cat.models, PPStructureV3())
+    assembler = AsksUntilTheLast()
+    finished = run(InProcessPool([worker]), catalog, tmp_path / "events.jsonl", jobs=1,
+                   assembly=InlineAssembly(assembler))  # fmt: skip
+    assert [d.markdown for _, d in finished] == ["done", "done"]
+    assert sorted(assembler.finals) == sorted(([False] * (MAX_ASSEMBLY_ATTEMPTS - 1) + [True]) * 2)
+
+
 @pytest.mark.parametrize("bad", ["j1-p0", "j1-p1"])  # the first page: its sibling too
 def test_an_unreadable_page_fails_its_job_and_the_run_goes_on(tmp_path: Path, bad: str) -> None:
     catalog = fakes.fake_catalog(tmp_path / "models.yaml")
@@ -655,3 +702,30 @@ def test_a_node_with_no_live_worker_left_stops_even_when_idle(tmp_path: Path) ->
     assert pool.restarts == 3
     arrived = [e["job"] for e in read_events(log) if e["ev"] == Ev.JOB_ARRIVED]
     assert arrived == ["a", "b", "d"]
+
+
+def test_only_the_restarts_of_the_last_hour_count_against_a_worker(tmp_path: Path) -> None:
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    cat = load_catalog(catalog)
+
+    def restarts(apart_ns: int) -> int:
+        """Of a worker that dies five times, ``apart_ns`` between two deaths."""
+        pool = AlwaysDies(
+            lambda: Worker(WorkerId("w0"), fakes.FakeRuntime(), cat.models, PPStructureV3())
+        )
+        now = 0
+        node = Node(fake_planner(catalog, list(pool.workers)), pool, PageImages(blank),
+                    InlineAssembly(fakes.FakeAssembler()), clock=lambda: now)  # fmt: skip
+        for _ in range(5):
+            node._restart(WorkerId("w0"))
+            now += apart_ns
+        return pool.restarts
+
+    assert restarts(RESTART_WINDOW_NS // 10) == 3
+    assert restarts(RESTART_WINDOW_NS // 3 + 1) == 5  # never more than three within an hour
+
+
+def test_a_load_that_always_hangs_uses_up_the_worker_s_restarts() -> None:
+    # it fails no job, so nothing else would end it: with the time a restart takes (a fifth
+    # of the limit is plenty), all the restarts must fall within the window
+    assert 1.2 * LOAD_TIMEOUT_S * NS_PER_S * MAX_RESTARTS < RESTART_WINDOW_NS

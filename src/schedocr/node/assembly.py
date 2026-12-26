@@ -4,7 +4,8 @@
 and import heavy libraries; it must not stall the GPU loop). ``InlineAssembly`` assembles in
 the calling thread (tests, debugging). Both return futures the loop polls. A future fails
 with an error for which :func:`crashed` is true when the process holding its page died; the
-page itself may not be the one that killed it.
+page itself may not be the one that killed it. An assembly that hangs ends its process
+(``ASSEMBLY_TIMEOUT_S``), so it counts as such a death.
 """
 
 from __future__ import annotations
@@ -21,12 +22,16 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from schedocr.core.contracts import Image
-from schedocr.lifecycle import start_child, stop_pool
+from schedocr.lifecycle import start_child, stop_pool, time_limit
 from schedocr.workflow.base import Assembler, NeedsTasks, PageDocument, PageOutputs
 
 log = logging.getLogger(__name__)
 _assembler: Assembler | None = None  # one per assembly process
+_timeout_s = 0.0  # the same for every page of the process
 
+# for one page: seconds are usual (8 s at most in E0-E3); well below the node's stall limits
+# (loop.py), which see only that nothing at all happens
+ASSEMBLY_TIMEOUT_S = 120.0
 STOP_TIMEOUT_S = 5.0  # for idle processes to exit when closing, before they are terminated
 WARM_UP_TIMEOUT_S = 300.0  # each process loads its workflow's assembler (seconds)
 PING_S = 0.2
@@ -73,9 +78,15 @@ class InlineAssembly:
 
 
 class ProcessAssembly:
-    def __init__(self, workflow: str, processes: int = 2, plugins: Sequence[str] = ()) -> None:
+    def __init__(
+        self,
+        workflow: str,
+        processes: int = 2,
+        plugins: Sequence[str] = (),
+        timeout_s: float = ASSEMBLY_TIMEOUT_S,
+    ) -> None:
         self._processes = processes
-        self._args = (workflow, tuple(plugins))
+        self._args = (workflow, tuple(plugins), timeout_s)
         self._pool = self._new_pool()
 
     def _new_pool(self) -> ProcessPoolExecutor:
@@ -123,8 +134,8 @@ def _ping() -> int:
     return os.getpid()
 
 
-def _init(workflow: str, plugins: tuple[str, ...]) -> None:
-    global _assembler
+def _init(workflow: str, plugins: tuple[str, ...], timeout_s: float) -> None:
+    global _assembler, _timeout_s
     from schedocr.plugins import load_builtin
     from schedocr.workflow.base import workflows
 
@@ -133,11 +144,13 @@ def _init(workflow: str, plugins: tuple[str, ...]) -> None:
     for module in plugins:
         importlib.import_module(module)
     _assembler = workflows.get(workflow)().assembler()
+    _timeout_s = timeout_s
 
 
 def _assemble(page: PageOutputs, image: Image, final: bool) -> Assembled:
     assert _assembler is not None, "assembly process not initialised"
-    return _timed(_assembler, page, image, final)
+    with time_limit(_timeout_s):
+        return _timed(_assembler, page, image, final)
 
 
 def _timed(assembler: Assembler, page: PageOutputs, image: Image, final: bool) -> Assembled:
