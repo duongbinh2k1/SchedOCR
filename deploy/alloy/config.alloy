@@ -14,11 +14,11 @@ local.file_match "schedocr" {
 
 discovery.relabel "schedocr" {
   targets = local.file_match.schedocr.targets
-  // runs the scripts moved aside (run again, or left out of the report) are not shipped
-  // again under a new name
+  // runs moved aside, into a folder whose name starts with a dot (run again, or left out of
+  // the report), are not shipped again under a new name
   rule {
     source_labels = ["__path__"]
-    regex         = ".*/[.](superseded|unreported|crashed|disturbed)/.*"
+    regex         = ".*/[.][^/]+/.*"
     action        = "drop"
   }
   rule {

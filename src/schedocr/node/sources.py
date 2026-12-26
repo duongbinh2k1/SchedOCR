@@ -21,7 +21,9 @@ class JobSource(Protocol):
         ...
 
     def poll(self, now_ns: int) -> list[Job]:
-        """Jobs due by ``now_ns`` (the node's clock, from the start of the run)."""
+        """Jobs due by ``now_ns`` (the node's clock, from the start of the run). A job id
+        comes once in a run: what is still said of a job that has ended is never taken for
+        another."""
         ...
 
     def wait_ms(self, now_ns: int) -> int:

@@ -3,7 +3,7 @@
 import * as api from "./api.js";
 import { el, icon } from "./dom.js";
 import { active, address, chip, deadline, key, pages, title } from "./jobs.js";
-import { block, group, labelName } from "./render.js";
+import { block } from "./render.js";
 
 const VIEWS = { text: "Text", markdown: "Markdown", json: "JSON" };
 const RESULTS_KEPT = 20;
@@ -60,13 +60,19 @@ export class Viewer {
 
   #refresh() {
     if (!this.#open || !this.#jobs.known) return;
-    const { id } = this.#open;
-    const listed = this.#jobs.list.find((j) => j.job === id);
-    if (listed) this.#older = null;
-    else if (!this.#older || active(this.#older)) this.#lookUp(id);
-    const job = listed ?? this.#older;
-    if (job?.state === "done" && !this.#results.has(key(job))) this.#fetchResult(job);
+    if (this.#listed()) this.#older = null;
+    else if (!this.#older || active(this.#older)) this.#lookUp(this.#open.id);
+    this.#fetchResult();
     this.#draw();
+  }
+
+  #listed() {
+    return this.#jobs.list.find((j) => j.job === this.#open.id);
+  }
+
+  // The job that is open; null while nothing is known of it.
+  #job() {
+    return this.#listed() ?? this.#older;
   }
 
   async #lookUp(id) {
@@ -74,7 +80,7 @@ export class Viewer {
       const job = await api.status(id);
       if (this.#open?.id !== id) return;
       this.#older = job;
-      if (job.state === "done" && !this.#results.has(key(job))) this.#fetchResult(job);
+      this.#fetchResult();
       this.#draw();
     } catch (e) {
       if (this.#open?.id !== id) return;
@@ -85,8 +91,10 @@ export class Viewer {
     }
   }
 
-  async #fetchResult(job) {
-    if (this.#asking.has(key(job))) return;
+  // The result of the job that is open, once it is done, unless it is here or on its way.
+  async #fetchResult() {
+    const job = this.#job();
+    if (job?.state !== "done" || this.#results.has(key(job)) || this.#asking.has(key(job))) return;
     this.#asking.add(key(job));
     try {
       this.#results.set(key(job), await api.result(job.job));
@@ -103,15 +111,14 @@ export class Viewer {
 
   #draw() {
     if (!this.#open) return;
-    const { id, page } = this.#open;
-    const job = this.#jobs.list.find((j) => j.job === id) ?? this.#older;
+    const job = this.#job();
     if (!job) {
       if (this.#frame) this.#root.replaceChildren(); // of another document
       this.#frame = null;
       return;
     }
     if (this.#frame?.key !== key(job)) this.#build(job);
-    this.#update(job, Math.min(Math.max(page, 0), job.pages - 1));
+    this.#update(job, Math.min(Math.max(this.#open.page, 0), job.pages - 1));
   }
 
   // In place of a document.
@@ -253,7 +260,7 @@ export class Viewer {
     for (const b of parsed.blocks) {
       const [left, top, right, bottom] = b.box;
       const box = el("div", {
-        class: `box ${group(b.label)}`, title: labelName(b.label),
+        class: "box", "data-role": b.role, title: b.label.replaceAll("_", " "),
         style: {
           left: percent(left, parsed.width), top: percent(top, parsed.height),
           width: percent(right - left, parsed.width), height: percent(bottom - top, parsed.height),
@@ -262,7 +269,7 @@ export class Viewer {
       sheet.append(box);
       const shown = block(b, figureUrl);
       if (!shown) continue;
-      const part = el("section", { class: `part ${group(b.label)}` }, shown);
+      const part = el("section", { class: "part", "data-role": b.role }, shown);
       article.append(part);
       const mark = (on) => () => [box, part].forEach((n) => n.classList.toggle("on", on));
       for (const [one, other] of [[box, part], [part, box]]) {

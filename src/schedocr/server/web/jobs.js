@@ -2,13 +2,14 @@
 
 import * as api from "./api.js";
 import { count, el, icon, seconds } from "./dom.js";
+import { Poller } from "./poll.js";
 
 const LISTED = 100;
 const POLL_ACTIVE_MS = 1000;
 const POLL_IDLE_MS = 5000;
 
 export const active = (job) => job.state === "queued" || job.state === "running";
-export const key = (job) => `${job.job} ${job.submitted}`; // an id may come back with another job
+export const key = (job) => `${job.job} ${job.submitted}`; // a server started again gives the same ids
 export const title = (job) =>
   job.files.length > 1 ? `${job.files[0]} + ${job.files.length - 1} more` : job.files[0] ?? job.job;
 export const address = (job, page = 0) =>
@@ -18,47 +19,36 @@ export class Jobs {
   list = [];
   known = false; // the server has told of its jobs
   #watcher = null;
-  #timer = null;
-  #asked = 0;
+  #poller;
 
   constructor(onAnswer) {
-    this.onAnswer = onAnswer; // told whether the server answered
-    document.addEventListener("visibilitychange", () => this.refresh());
+    this.#poller = new Poller({
+      ask: () => api.listJobs(LISTED),
+      take: ({ jobs }) => {
+        this.list = jobs;
+        this.known = true;
+        this.#watcher();
+      },
+      wait: () => (this.list.some(active) ? POLL_ACTIVE_MS : POLL_IDLE_MS),
+      onAnswer,
+    });
   }
 
   // One view at a time is told of every answer; null: nobody, and no more questions.
   watch(watcher) {
     if (watcher === this.#watcher) return;
     this.#watcher = watcher;
-    if (watcher) this.refresh();
-    else clearTimeout(this.#timer);
+    if (watcher) this.#poller.start();
+    else this.#poller.stop();
+  }
+
+  refresh() {
+    return this.#poller.now();
   }
 
   // One that was removed: not shown again while the next answer is on its way.
   drop(job) {
     this.list = this.list.filter((j) => key(j) !== key(job));
-  }
-
-  async refresh() {
-    clearTimeout(this.#timer);
-    if (document.hidden || !this.#watcher) return;
-    const asked = ++this.#asked;
-    let list = null;
-    try {
-      list = (await api.listJobs(LISTED)).jobs;
-      this.onAnswer(true);
-    } catch (e) {
-      this.onAnswer(e.status !== 0);
-    }
-    if (asked !== this.#asked) return; // asked again meanwhile: that answer is newer
-    if (list) {
-      this.list = list;
-      this.known = true;
-      this.#watcher?.();
-    }
-    if (!this.#watcher) return;
-    const wait = this.list.some(active) ? POLL_ACTIVE_MS : POLL_IDLE_MS;
-    this.#timer = setTimeout(() => this.refresh(), wait);
   }
 }
 

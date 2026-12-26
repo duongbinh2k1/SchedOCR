@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Protocol
 
 from schedocr.core.contracts import Box, Image, TaskOutput
@@ -33,22 +34,43 @@ class PageOutputs:
     outputs: Mapping[TaskId, TaskOutput]
 
 
+class Role(StrEnum):
+    """What a block is, whichever workflow found it: all that is needed to show it."""
+
+    TITLE = "title"  # of the document
+    HEADING = "heading"
+    TEXT = "text"
+    LINES = "lines"  # text whose line breaks count: contents, references, algorithms
+    TABLE = "table"  # its content is HTML
+    FORMULA = "formula"  # its content is LaTeX
+    FORMULA_NUMBER = "formula_number"
+    FIGURE = "figure"
+    CAPTION = "caption"
+    MARGIN = "margin"  # headers, footers, page numbers, notes: left out of the Markdown
+
+
 @dataclass(frozen=True, slots=True)
 class Block:
     """One block of an assembled page, in reading order."""
 
-    label: str
+    label: str  # the workflow's own name for its kind
+    role: Role
     box: Box
     content: str
-    image: str | None = None  # for a figure: its key in the page's ``images``
+    image: str | None = None  # for a figure: its name in the page's ``images``
 
 
 @dataclass(frozen=True, slots=True)
 class PageDocument:
-    markdown: str
+    markdown: str  # links figure ``name`` at ``figure_link(name)``
     blocks: tuple[Block, ...]
-    # the figures cut from the page (JPEG), by the path the Markdown links them at
-    images: Mapping[str, bytes] = field(default_factory=dict)
+    images: Mapping[str, bytes] = field(default_factory=dict)  # the figures cut (JPEG), by name
+
+
+def figure_link(name: str, page: int | None = None) -> str:
+    """Where a page's Markdown links its figure ``name``; with ``page`` (its index), where a
+    document of several pages does: two pages may each have a figure of that name."""
+    return f"imgs/{name}" if page is None else f"imgs/{page}/{name}"
 
 
 @dataclass(frozen=True, slots=True)

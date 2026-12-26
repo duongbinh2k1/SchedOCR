@@ -7,7 +7,6 @@ Device memory is device-wide: WSL2 gives no per-process figure (07-environment Â
 
 from __future__ import annotations
 
-import threading
 from collections.abc import Iterable, Iterator, Mapping
 
 from prometheus_client import (
@@ -65,7 +64,6 @@ class PrometheusSink:
         r = self.registry
         if run:
             Info("schedocr_run", "What this server runs", registry=r).info(dict(run))
-        self._lock = threading.Lock()
         self._jobs: dict[str, tuple[int, int]] = {}  # in flight -> pages, deadline - arrival
         self._held: dict[str, int] = {}  # worker -> allocator high-water mark
         self._loaded: dict[str, set[str]] = {}  # worker -> models it holds
@@ -116,12 +114,12 @@ class PrometheusSink:
         )
         self.assembling = Gauge(
             "schedocr_pages_assembling",
-            "Pages handed to assembly: being assembled, or queued for a free process",
+            "Pages being assembled (CPU)",
             registry=r,
         )
         self.to_assemble = Gauge(
             "schedocr_pages_to_assemble",
-            "Pages held back from assembly (one assembled alone after its process died)",
+            "Pages waiting for a free assembly process",
             registry=r,
         )
         self.assembly_time = Histogram(
@@ -176,12 +174,10 @@ class PrometheusSink:
         f = event.fields
         match event.ev:
             case Ev.JOB_ARRIVED:
-                with self._lock:
-                    self._jobs[f["job"]] = (f["pages"], f["deadline_ns"] - f["arrival_ns"])
+                self._jobs[f["job"]] = (f["pages"], f["deadline_ns"] - f["arrival_ns"])
                 self.in_flight.inc()
             case Ev.JOB_DONE | Ev.JOB_FAILED:
-                with self._lock:
-                    pages, allowed_ns = self._jobs.pop(f["job"], (0, 0))
+                pages, allowed_ns = self._jobs.pop(f["job"])
                 self.in_flight.dec()
                 done = event.ev is Ev.JOB_DONE
                 self.jobs.labels("done" if done else "failed").inc()
@@ -199,9 +195,8 @@ class PrometheusSink:
                 self.batch_time.labels(f["model"]).observe(f["wall_ns"] / NS_PER_S)
                 worker = f["worker"]
                 self.busy.labels(worker, "batch").inc(f["wall_ns"] / NS_PER_S)
-                with self._lock:
-                    held = max(self._held.get(worker, 0), f.get("reserved_peak_bytes", 0))
-                    self._held[worker] = held
+                held = max(self._held.get(worker, 0), f.get("reserved_peak_bytes", 0))
+                self._held[worker] = held
                 self.held.labels(worker).set(held)
             case Ev.OOM:
                 self.ooms.labels(f["model"], "load" if f["size"] == 0 else "run").inc()

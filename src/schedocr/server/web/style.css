@@ -18,7 +18,7 @@
   --bad: light-dark(#c02626, #ff9a92);
   --bad-soft: light-dark(#fde6e4, #42201f);
   --shadow: 0 1px 2px light-dark(#0f141a14, #00000066), 0 8px 24px light-dark(#0f141a12, #00000052);
-  /* the kinds of blocks on a page, as marker colours */
+  /* what is on a page, as marker colours (below, by role) */
   --text: #2b59ff;
   --title: #a13be0;
   --table: #009a8a;
@@ -43,6 +43,13 @@ a { color: var(--accent); }
 strong { font-weight: 600; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .muted { color: var(--muted); }
+/* a block of a page, wherever it is shown: the colour of its role (workflow/base.py) */
+[data-role] { --c: var(--text); }
+:is([data-role="title"], [data-role="heading"]) { --c: var(--title); }
+[data-role="table"] { --c: var(--table); }
+:is([data-role="formula"], [data-role="formula_number"]) { --c: var(--formula); }
+:is([data-role="figure"], [data-role="caption"]) { --c: var(--figure); }
+[data-role="margin"] { --c: var(--margin); }
 .icon { width: 1.25em; height: 1.25em; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .unseen { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 
@@ -75,7 +82,7 @@ button:disabled { color: color-mix(in srgb, var(--muted) 60%, transparent); curs
 .rail .logo img { display: block; }
 .rail > :is(a, button):not(.logo) { display: grid; justify-items: center; gap: 4px; width: 76px; height: auto; padding: 9px 0 7px; border-radius: 14px; font-size: 0.72rem; font-weight: 500; line-height: 1.2; color: var(--muted); background: none; box-shadow: none; text-decoration: none; transition: background 0.15s, color 0.15s; }
 .rail > :is(a, button):not(.logo):hover { background: var(--hover); color: var(--ink); }
-.rail > a[aria-current] { background: var(--panel) !important; color: var(--ink) !important; box-shadow: var(--shadow) !important; }
+.rail > a[aria-current]:not(.logo) { background: var(--panel); color: var(--ink); box-shadow: var(--shadow); }
 .rail .icon { width: 22px; height: 22px; }
 .rail #theme { margin-top: auto; }
 .offline { grid-column: 2; margin: 10px 14px 0 0; padding: 9px 16px; border-radius: 12px; background: var(--bad-soft); color: var(--bad); font-size: 0.9rem; font-weight: 500; }
@@ -99,11 +106,8 @@ main { grid-column: 2; grid-row: 2; min-width: 0; min-height: 0; overflow: auto;
 
 .picture { position: relative; width: 46px; height: 54px; }
 .picture .leaf { position: absolute; left: 50%; top: 50%; translate: -50% -50%; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 2fr 2.6fr 2fr; gap: 9px; width: 168px; height: 204px; padding: 20px; border-radius: 14px; background: #fff; box-shadow: var(--shadow); overflow: hidden; scale: 0.25; }
-.picture i { --c: var(--text); border-radius: 4px; background: color-mix(in srgb, var(--c) 24%, #fff); }
-.picture i.title { --c: var(--title); grid-column: 1 / -1; margin-right: 34%; }
-.picture i.table { --c: var(--table); }
-.picture i.formula { --c: var(--formula); }
-.picture i.figure { --c: var(--figure); }
+.picture i { border-radius: 4px; background: color-mix(in srgb, var(--c) 24%, #fff); }
+.picture i:first-child { grid-column: 1 / -1; margin-right: 34%; }
 .picture i:nth-child(2) { grid-column: 1 / -1; }
 .picture i:nth-child(n + 5) { grid-row: 4; }
 .alone .picture { width: 168px; height: 204px; margin-bottom: 34px; }
@@ -161,32 +165,22 @@ progress::-moz-progress-bar { background: var(--text); }
 .sheet { position: relative; min-height: 200px; border-radius: 10px; overflow: hidden; background: #fff; box-shadow: var(--shadow); }
 .sheet img { display: block; width: 100%; }
 .sheet .lost { padding: 32px; color: #626e7c; }
-.box { --c: var(--text); position: absolute; border-radius: 3px; cursor: pointer; background: color-mix(in srgb, var(--c) 9%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--c) 30%, transparent); mix-blend-mode: multiply; animation: appear 0.4s var(--ease) backwards; transition: background 0.15s, box-shadow 0.15s; }
+.box { position: absolute; border-radius: 3px; cursor: pointer; background: color-mix(in srgb, var(--c) 9%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--c) 30%, transparent); mix-blend-mode: multiply; animation: appear 0.4s var(--ease) backwards; transition: background 0.15s, box-shadow 0.15s; }
 .box.on { background: color-mix(in srgb, var(--c) 30%, transparent); box-shadow: 0 0 0 2px var(--c); }
 @keyframes appear { from { opacity: 0; } }
-.title { --c: var(--title); }
-.table { --c: var(--table); }
-.formula { --c: var(--formula); }
-.figure { --c: var(--figure); }
-.margin { --c: var(--margin); }
 
 .reading { overflow: auto; background: var(--panel); border-radius: 24px 0 0 0; padding: 26px 34px 48px; box-shadow: var(--shadow); outline-offset: -4px; }
 article { max-width: 44rem; animation: appear 0.35s var(--ease); }
-.part { --c: var(--text); margin: 0 -14px; padding: 6px 14px; border-radius: 10px; transition: background 0.15s; }
-.part.title { --c: var(--title); }
-.part.table { --c: var(--table); }
-.part.formula { --c: var(--formula); }
-.part.figure { --c: var(--figure); }
-.part.margin { --c: var(--margin); }
+.part { margin: 0 -14px; padding: 6px 14px; border-radius: 10px; transition: background 0.15s; }
 .part.on { background: color-mix(in srgb, var(--c) 13%, transparent); }
 article p { overflow-wrap: anywhere; }
 article h2 { font-size: 1.55rem; line-height: 1.28; text-wrap: balance; }
 article h3 { font-size: 1.14rem; line-height: 1.38; padding-top: 8px; }
 article figure img { display: block; max-width: 100%; max-height: 440px; border-radius: 10px; }
-.caption { color: var(--muted); font-size: 0.92rem; }
-.leftout { color: var(--muted); font-size: 0.8rem; }
-.number { text-align: right; color: var(--muted); }
-.lines { white-space: pre-line; }
+.part[data-role="caption"] { color: var(--muted); font-size: 0.92rem; }
+.part[data-role="margin"] { color: var(--muted); font-size: 0.8rem; }
+.part[data-role="formula_number"] { text-align: right; color: var(--muted); }
+.part[data-role="lines"] { white-space: pre-line; }
 .math { overflow-x: auto; overflow-y: hidden; }
 span.math { overflow: visible; }
 .math code { font-size: 0.85rem; overflow-wrap: anywhere; }
@@ -229,7 +223,7 @@ span.math { overflow: visible; }
 .flows path { fill: none; stroke: color-mix(in srgb, var(--muted) 35%, transparent); stroke-width: 2; transition: stroke 0.3s; }
 .flows path.has { stroke: var(--accent); stroke-dasharray: 5 7; animation: flow 0.9s linear infinite; }
 @keyframes flow { to { stroke-dashoffset: -12; } }
-.step { position: relative; display: grid; grid-template-columns: 1fr auto; align-items: center; margin: 7px 24px; padding: 11px 16px; border-radius: 14px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); transition: box-shadow 0.3s; }
+.step { grid-column: var(--column); grid-row: var(--row); position: relative; display: grid; grid-template-columns: 1fr auto; align-items: center; margin: 7px 24px; padding: 11px 16px; border-radius: 14px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); transition: box-shadow 0.3s; }
 .step .name { font-size: 0.9rem; font-weight: 500; line-height: 1.35; }
 .step .muted { grid-row: 2; font-size: 0.78rem; line-height: 1.35; }
 .step strong { grid-column: 2; grid-row: 1 / 3; font-size: 1.65rem; line-height: 1; letter-spacing: -0.03em; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -277,7 +271,7 @@ dd { text-align: right; font-weight: 500; font-variant-numeric: tabular-nums; ov
   .rail { grid-row: 3; flex-direction: row; justify-content: space-around; padding: 6px 12px max(6px, env(safe-area-inset-bottom)); background: var(--panel); box-shadow: var(--shadow); }
   .rail .logo { display: none; }
   .rail > :is(a, button):not(.logo) { padding: 6px 0 5px; }
-  .rail > a[aria-current] { background: var(--accent-soft) !important; box-shadow: none !important; }
+  .rail > a[aria-current]:not(.logo) { background: var(--accent-soft); box-shadow: none; }
   .rail #theme { margin: 0; }
   main, .offline { grid-column: 1; }
   .library, .engine { padding: 16px 16px 32px; }
@@ -297,7 +291,7 @@ dd { text-align: right; font-weight: 500; font-variant-numeric: tabular-nums; ov
   .scan { padding: 4px 14px 18px; }
   .reading { border-radius: 20px 20px 0 0; padding: 22px 20px 40px; }
   .pipeline { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .pipeline .step { grid-area: auto !important; margin: 0; }
+  .pipeline .step { grid-area: auto; margin: 0; }
   .flows { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {

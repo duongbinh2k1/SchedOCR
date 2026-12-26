@@ -18,7 +18,7 @@ from schedocr import timeouts
 from schedocr.core.commands import Run, WorkerDied
 from schedocr.core.events import Ev, Event
 from schedocr.core.ids import WorkerId
-from schedocr.core.jobs import Job, Page
+from schedocr.core.jobs import Page
 from schedocr.core.kinds import TaskKind
 from schedocr.core.units import NS_PER_S
 from schedocr.eventlog import EventLog, read_events
@@ -92,84 +92,51 @@ def test_an_assembly_error_fails_its_job_and_the_run_goes_on(tmp_path: Path) -> 
     assert failed == {"j0", "j1"}
 
 
-class ResubmittedJob:
-    """Job "a" once; when it has failed, the client sends job "a" again."""
+class SlowFirstPage(InlineAssembly):
+    """Job a: its first page is assembled only once its second one's assembly has failed it."""
 
     def __init__(self) -> None:
-        self.due = [job("a", pages=2)]
-        self.resubmitted = False
-
-    @property
-    def finished(self) -> bool:
-        return self.resubmitted and not self.due
-
-    def poll(self, now_ns: int) -> list[Job]:
-        due, self.due = self.due, []
-        return due
-
-    def wait_ms(self, now_ns: int) -> int:
-        return 1
-
-
-class SlowFirstPage:
-    """The first assembly of a-p0 stays pending; the first final one of a-p1 fails."""
-
-    def __init__(self) -> None:
-        self.held: Future[Assembled] | None = None
-        self.failed = False
-
-    def warm_up(self) -> None:
-        pass
-
-    def close(self) -> None:
-        pass
+        super().__init__(fakes.FakeAssembler())
+        self.held: Future[Assembled] = Future()
 
     def submit(self, page: PageOutputs, image: np.ndarray, final: bool) -> Future[Assembled]:
-        future: Future[Assembled] = Future()
-        page_id = page.page.page_id
-        if page_id == "a-p0" and self.held is None:
-            self.held = future
-        elif page_id == "a-p1" and self.held is not None and not self.failed:
-            self.failed = True
-            future.set_exception(RuntimeError("boom"))
-        else:
-            future.set_result(Assembled(PageDocument(f"new {page_id}", ()), 1))
-        return future
+        if page.page.job_id != "a":
+            return super().submit(page, image, final)
+        if page.page.index == 0:
+            return self.held
+        failed: Future[Assembled] = Future()
+        failed.set_exception(RuntimeError("boom"))
+        return failed
+
+    def finish(self) -> None:
+        self.held.set_result(Assembled(PageDocument("late", ()), 1))
 
 
-class Resubmits:
-    """Sends job "a" again once it failed, and then lets the old page's assembly finish."""
-
-    def __init__(self, source: ResubmittedJob, assembly: SlowFirstPage) -> None:
-        self.source, self.assembly = source, assembly
+class FinishesOnFailure(PagesSink):
+    def __init__(self, assembly: SlowFirstPage) -> None:
+        super().__init__()
+        self.assembly = assembly
+        self.events: list[Ev] = []
 
     def on_event(self, event: Event) -> None:
+        self.events.append(event.ev)
         if event.ev is Ev.JOB_FAILED:
-            self.source.due.append(job("a", pages=2))
-            self.source.resubmitted = True
-        held = self.assembly.held
-        if event.ev is Ev.JOB_ARRIVED and self.source.resubmitted and held and not held.done():
-            held.set_result(Assembled(PageDocument("stale", ()), 1))
-
-    def on_page(self, page: PageOutputs, document: PageDocument) -> None:
-        pass
+            self.assembly.finish()
 
 
-def test_a_failed_job_s_late_assembly_does_not_reach_a_new_job_with_its_id(
-    tmp_path: Path,
-) -> None:
+def test_the_late_assembly_of_a_failed_job_is_dropped(tmp_path: Path) -> None:
     catalog = fakes.fake_catalog(tmp_path / "models.yaml")
-    worker = fake_worker(catalog)
-    source, assembly, sink = ResubmittedJob(), SlowFirstPage(), PagesSink()
+    assembly = SlowFirstPage()
+    sink = FinishesOnFailure(assembly)
     images = PageImages(blank)
     try:
-        node = Node(fake_planner(catalog), InProcessPool([worker]), images,
-                    assembly)  # fmt: skip
-        node.serve(source, [Resubmits(source, assembly), sink])
+        node = Node(fake_planner(catalog), InProcessPool([fake_worker(catalog)]), images, assembly)
+        node.serve(ScheduledJobs([Arrival(0, job(name, pages=2)) for name in "ab"]), [sink])
     finally:
         images.close()
-    assert assembly.held is not None and assembly.held.done()
-    assert sorted(d.markdown for _, d in sink.pages) == ["new a-p0", "new a-p1"]
+    assert assembly.held.done()
+    assert sorted(str(p.page.page_id) for p, _ in sink.pages) == ["b-p0", "b-p1"]
+    assert sink.events.count(Ev.JOB_FAILED) == sink.events.count(Ev.JOB_DONE) == 1
 
 
 class DyingAssembly(InlineAssembly):

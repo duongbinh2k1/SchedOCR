@@ -40,7 +40,7 @@ def _start(
     cmd = [
         sys.executable, "-m", "schedocr.cli", "serve", "--port", str(port),
         "--catalog", str(catalog), "--profile", str(profiles), "--budget-gib", "1",
-        "--assembly-processes", "1", "--runtime", "fake", "--plugin", "fakes",
+        "--assembly-processes", "1", "--plugin", "fakes",
         "--exit-with-parent", *extra,
     ]  # fmt: skip
     proc = subprocess.Popen(cmd, start_new_session=True)
