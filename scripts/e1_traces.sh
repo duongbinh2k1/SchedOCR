@@ -15,14 +15,16 @@ seeds=(14 15)
 declare -A order=([14]="B1 P" [15]="P B1")
 budgets=(8 4)
 PORT=${PORT:-8000}
-FREE_GPU_MIB=1100  # in use at most: the desktop
+FREE_GPU_MIB=1000  # in use at most: the desktop (a run does not start above 1024)
 log=results/e1_traces.cpu.log
 
 wait_quiet() {
   [ -n "$DRY" ] && return
   say "waiting until the machine is quiet"
   while python3 scripts/other_cpu.py quiet $$; do
-    [ "$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits)" -lt $FREE_GPU_MIB ] && return
+    # nvidia-smi can hang on WSL2: no answer in 30 s counts as not free
+    [ "$(timeout 30 nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits || echo 999999)" \
+      -lt $FREE_GPU_MIB ] && return
   done
 }
 
