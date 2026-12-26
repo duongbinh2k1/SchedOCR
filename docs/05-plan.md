@@ -81,6 +81,11 @@ deploy/                  docker compose: Prometheus (alert rules), Loki + Alloy 
 
 Kept here so that none of it is mistaken for done.
 
-- Quality of P's output: not scored (the scorer was removed, D-15). P runs the same models with the same pre- and post-processing as B0, which matched the reference on 100 pages (D-11).
+- Quality of P's output: not scored (the scorer was removed, D-15). P runs the same models with the same pre- and post-processing as B0, which matched the reference on 100 pages (D-11), but its output is not the same as B0's (04 §4.8: identical on 146 of 338 pages), so its quality is an open question.
+- Fixed batches without the recovery policy, all else as P: the E2 cell mixes the two effects (04 §4.8).
+- More than one trace per experiment, and more than one run per cell in E1.
+- The stock pipeline as a baseline: B0 and B1 already batch across pages.
+- Recovery from a dead worker under load: covered by tests only, no worker died in an experiment.
+- Related work: no document positions this system against model-serving schedulers yet.
 - No comparison with an industrial serving system (PaddleX serving, D-12, removed in D-15).
 - A swapped model (another formula model or a second runtime) showing the planner adapts with only an adapter and a profile (C4; D-15).

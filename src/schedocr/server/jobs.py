@@ -173,6 +173,7 @@ class JobStore:
             if not record.ended:
                 return False
             del self._jobs[job_id]
+            record.documents.clear()  # the record itself stays queued in _ended until its turn
             return True
 
     def unclaimed(self) -> int:

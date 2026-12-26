@@ -106,9 +106,6 @@ class ProcessPool:
     them; a restarted worker is watched by ``receive`` while the others go on working."""
 
     def __init__(self, configs: Sequence[WorkerConfig]) -> None:
-        # sockets in a directory only this user can enter: replies are unpickled, so no
-        # other local user may connect (a TCP port on 127.0.0.1 is open to every one)
-        self._dir = tempfile.mkdtemp(prefix="schedocr-")
         self._serial = itertools.count()
         self._ctx = zmq.Context()
         self._configs = {cfg.worker_id: cfg for cfg in configs}
@@ -121,6 +118,16 @@ class ProcessPool:
         self._starting: dict[WorkerId, float] = {}  # not ready yet: since when (monotonic)
         self._pinged: set[WorkerId] = set()  # ... and sent a Ping
         self._started: list[tuple[WorkerId, str | None]] = []
+        # sockets in a directory only this user can enter: replies are unpickled, so no
+        # other local user may connect (a TCP port on 127.0.0.1 is open to every one)
+        self._dir = tempfile.mkdtemp(prefix="schedocr-")
+        try:
+            self._start_all()
+        except BaseException:  # nobody holds the pool yet, so nobody else can close it
+            self.close()
+            raise
+
+    def _start_all(self) -> None:
         for worker in self._configs:
             self._spawn(worker)
         died: list[Result] = []  # a worker that was ready, and died before the others were
@@ -133,7 +140,6 @@ class ProcessPool:
             if isinstance(r, WorkerDied)
         ]
         if failures:
-            self.close()
             raise RuntimeError("; ".join(failures))
 
     def _spawn(self, worker: WorkerId) -> None:
@@ -148,9 +154,9 @@ class ProcessPool:
             name=f"schedocr-{worker}",
             daemon=True,
         )
+        self._procs[worker] = proc  # before it starts: close() must find it
         proc.start()
         self._socks[worker] = sock
-        self._procs[worker] = proc
         self._poller.register(sock, zmq.POLLIN)
         self._by_sock[sock] = worker
         self._starting[worker] = time.monotonic()
@@ -280,14 +286,15 @@ class ProcessPool:
             if sock.poll(STOP_TIMEOUT_MS):
                 sock.recv()
         for worker, proc in self._procs.items():
+            if proc.pid is None:
+                continue  # never started
             # a busy worker, or one that never connected, is not waited for
             proc.join(timeout=STOP_TIMEOUT_MS / 1000 if worker in stopping else 0)
             if proc.is_alive():
                 log.warning("%s did not stop; terminating it", proc.name)
                 _stop(proc)
-        for sock in self._socks.values():
-            sock.close()
-        self._ctx.term()
+        # every socket, also one whose worker failed to start: term() alone would wait for it
+        self._ctx.destroy(linger=0)
         shutil.rmtree(self._dir, ignore_errors=True)
 
     def _forget(self, worker: WorkerId) -> None:

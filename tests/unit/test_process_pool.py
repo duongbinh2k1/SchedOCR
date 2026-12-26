@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import multiprocessing
+import tempfile
+import threading
+from multiprocessing.process import BaseProcess
 from pathlib import Path
 
 import pytest
+import zmq
 from test_node import run
 
 import fakes
+from schedocr.core.commands import Result
 from schedocr.core.events import Ev
 from schedocr.core.ids import WorkerId
 from schedocr.eventlog import read_events
@@ -393,3 +398,55 @@ def test_a_worker_whose_process_is_gone_is_no_longer_listed(tmp_path: Path) -> N
         assert p.workers == [WorkerId("w1")]  # left down, as after its last restart
     finally:
         p.close()
+
+
+def test_a_pool_interrupted_while_starting_leaves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    started: list[BaseProcess] = []
+
+    def interrupted(self: ProcessPool, timeout_ms: int) -> list[Result]:
+        started.extend(self._procs.values())
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(ProcessPool, "receive", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        pool(catalog, ["w0"])
+    assert started and not any(p.is_alive() for p in started)
+    assert not list(tmp_path.glob("schedocr-*"))
+
+
+@pytest.mark.parametrize("step", ["bind", "start", "register"])
+def test_a_worker_that_cannot_be_set_up_raises_instead_of_hanging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml")
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    before = set(multiprocessing.active_children())
+
+    def fail(*args: object) -> None:
+        raise OSError(f"{step} failed")
+
+    match step:
+        case "bind":
+            monkeypatch.setattr(zmq.Socket, "bind", fail)
+        case "start":
+            monkeypatch.setattr(multiprocessing.get_context("spawn").Process, "start", fail)
+        case "register":  # its process runs by then
+            monkeypatch.setattr(zmq.Poller, "register", fail)
+    raised: list[str] = []
+
+    def build() -> None:
+        try:
+            pool(catalog, ["w0"])
+        except OSError as e:
+            raised.append(str(e))
+
+    thread = threading.Thread(target=build, daemon=True)  # a hang must fail, not block, the test
+    thread.start()
+    thread.join(20)
+    assert not thread.is_alive() and raised == [f"{step} failed"]
+    assert set(multiprocessing.active_children()) <= before
+    assert not list(tmp_path.glob("schedocr-*"))

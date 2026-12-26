@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from schedocr.core.events import Event
+from schedocr.core.events import Ev, Event
 from schedocr.eventlog import EventLog
 from schedocr.workflow.base import PageDocument, PageOutputs
 
@@ -17,6 +17,20 @@ class NodeSink(Protocol):
     def on_page(self, page: PageOutputs, doc: PageDocument) -> None:
         """A page is done; called before its job's ``job_done`` event."""
         ...
+
+
+class Failures:
+    """The jobs that failed, and why."""
+
+    def __init__(self) -> None:
+        self.reasons: dict[str, str] = {}
+
+    def on_event(self, event: Event) -> None:
+        if event.ev is Ev.JOB_FAILED:
+            self.reasons[str(event.fields["job"])] = str(event.fields["reason"])
+
+    def on_page(self, page: PageOutputs, doc: PageDocument) -> None:
+        pass
 
 
 class LogSink:

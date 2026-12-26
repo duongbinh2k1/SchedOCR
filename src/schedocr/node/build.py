@@ -15,6 +15,7 @@ from pathlib import Path
 from schedocr.config import defaults
 from schedocr.config.loader import Catalog, load_catalog, load_profiles
 from schedocr.core.contracts import Image
+from schedocr.core.errors import ConfigError
 from schedocr.core.ids import WorkerId
 from schedocr.core.jobs import Page
 from schedocr.core.profile import ProfileSet
@@ -135,6 +136,9 @@ def start_node(cfg: NodeConfig, read: Callable[[Page], Image]) -> Iterator[Runni
     for module in cfg.plugins:
         importlib.import_module(module)
     catalog = load_catalog(cfg.catalog)
+    for key in catalog.use.values():  # a node's workers all run one runtime
+        if (needs := catalog.models[key].runtime) != cfg.runtime:
+            raise ConfigError(f"{key} needs runtime {needs}, not {cfg.runtime}")
     profiles = load_profiles(cfg.profile)
     worker_ids = [WorkerId(f"w{i}") for i in range(cfg.workers)]
     # the planner accounts for exactly what each worker's allocator limit leaves out
