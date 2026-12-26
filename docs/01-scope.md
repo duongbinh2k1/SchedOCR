@@ -20,24 +20,25 @@ Serving such a pipeline to many clients on limited GPUs raises problems that a s
 
 ## 1.2. Goal
 
-Build a serving system that keeps per-job deadlines under load, within a fixed VRAM budget, without OOM failures, and measure it correctly against simple baselines.
+Build a document-parsing system that people and programs can use (a web page and an HTTP API), that keeps as many per-job deadlines as it can under load, within a fixed VRAM budget, without OOM failures, and measure it correctly against simple baselines.
 
-## 1.3. Research questions
+## 1.3. Questions the measurements answer
 
-- **RQ1 (single worker).** Within a fixed VRAM budget, how much do deadline ordering, memory-aware batching and budgeted model residency improve the on-time rate and throughput over first-come, first-served serving with fixed batches (B0, B1)? How low can the budget go?
-- **RQ2 (several workers, one GPU).** With the same total VRAM, do several workers on one GPU, each under its own budget, finish more jobs on time than one, and should they share every model or split them?
+- **Q1 (single worker).** Within a fixed VRAM budget, how much do deadline ordering, memory-aware batching and budgeted model residency improve the on-time rate and throughput over first-come, first-served serving with fixed batches (B0, B1)? How low can the budget go?
+- **Q2 (several workers, one GPU).** With the same total VRAM, do several workers on one GPU, each under its own budget, finish more jobs on time than one, and should they share every model or split them?
 
-## 1.4. Contributions
+## 1.4. What was built
 
-| # | Contribution | Question |
+| # | Part | Checked by |
 |---|---|---|
-| C1 | Sans-I/O planner for a multi-model page pipeline: EDF page ordering, memory-aware batch sizing from a calibrated cost model, model residency within a budget | RQ1 |
-| C2 | Per-input OOM recovery: halve the batch, learn a per-input memory floor, fail only jobs that cannot fit an empty worker | RQ1 |
-| C3 | Several workers sharing one GPU, each under its own VRAM budget, with every kind shared or a fixed split, and recovery from a dead worker | RQ2 |
+| C1 | Sans-I/O planner for a multi-model page pipeline: EDF page ordering, memory-aware batch sizing from a calibrated cost model, model residency within a budget | Q1 |
+| C2 | Per-input OOM recovery: halve the batch, learn a per-input memory floor, fail only jobs that cannot fit an empty worker | Q1 |
+| C3 | Several workers sharing one GPU, each under its own VRAM budget, with every kind shared or a fixed split, and recovery from a dead worker | Q2 |
 | C4 | Model-agnostic design: task contracts, model adapters, runtimes and workflows as plugins with a contract test suite; a new model needs an adapter and a profile, no planner change (not yet shown with a swapped model, 05-plan §5.5) | contract tests |
 | C5 | Evaluation on OmniDocBench v1.6 against own baselines, same models and GPU | E1–E3 |
+| C6 | A web interface and an HTTP API to use it, metrics, dashboards and alerts to watch it (D-29, 07-environment §7.3) | used by hand and in tests |
 
-The mechanisms are known ones; the contribution is to combine them for this case and to measure which of them matter (09-related-work §9.8).
+The mechanisms are known ones; what is new is to combine them for this case and to measure which of them matter (09-related-work §9.8).
 
 ## 1.5. Out of scope
 
@@ -48,4 +49,5 @@ The mechanisms are known ones; the contribution is to combine them for this case
 - Several GPUs or machines: one GPU only (a dispatcher across nodes was built and dropped, D-20).
 - Generic high availability (leader election, consensus, durable queues).
 - VLM-based parsers.
-- Output formats beyond Markdown and JSON.
+- Output formats beyond Markdown (with its figures) and JSON.
+- User accounts, and a store of documents that outlives the server (`--out` writes them to a folder).

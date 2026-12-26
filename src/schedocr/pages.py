@@ -15,6 +15,8 @@ from schedocr.core.contracts import Image
 
 IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"})
 PDF_DPI = 144  # PaddleX renders PDF pages at 144 DPI
+VIEW_PX = 1800  # the longest side of a page shown to a person
+VIEW_QUALITY = 85
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,5 +72,20 @@ def render(ref: PageRef, dpi: int = PDF_DPI) -> Image:
     # orientation as stored, as the header sizes are read: EXIF rotation is not applied
     image = cv2.imread(str(ref.path), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
     if image is None:
-        raise ValueError(f"cannot read {ref.path}")
+        raise ValueError(f"cannot read {ref.path.name}")  # clients are told
     return np.asarray(image, dtype=np.uint8)
+
+
+def view(ref: PageRef, max_px: int = VIEW_PX) -> bytes:
+    """The page as a JPEG to look at, its longest side at most ``max_px``."""
+    image = render(ref)
+    scale = max_px / max(image.shape[:2])
+    if scale < 1:
+        height, width = (max(1, round(side * scale)) for side in image.shape[:2])
+        image = np.asarray(
+            cv2.resize(image, (width, height), interpolation=cv2.INTER_AREA), dtype=np.uint8
+        )
+    ok, data = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, VIEW_QUALITY])
+    if not ok:
+        raise ValueError(f"cannot encode {ref.path}")
+    return data.tobytes()

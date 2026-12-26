@@ -68,6 +68,7 @@ class PrometheusSink:
         self._lock = threading.Lock()
         self._jobs: dict[str, tuple[int, int]] = {}  # in flight -> pages, deadline - arrival
         self._held: dict[str, int] = {}  # worker -> allocator high-water mark
+        self._loaded: dict[str, set[str]] = {}  # worker -> models it holds
         self.jobs = Counter("schedocr_jobs_finished", "Jobs ended", ["outcome"], registry=r)
         self.on_time = Counter("schedocr_jobs_on_time", "Jobs done by their deadline", registry=r)
         self.pages = Counter("schedocr_pages_done", "Pages done", registry=r)
@@ -94,6 +95,10 @@ class PrometheusSink:
         self.evictions = Counter(
             "schedocr_model_evictions", "Model evictions", ["model"], registry=r
         )
+        self.loaded = Gauge(
+            "schedocr_model_loaded", "1 while the worker holds the model", ["worker", "model"],
+            registry=r,
+        )  # fmt: skip
         self.deaths = Counter("schedocr_worker_deaths", "Worker processes lost", registry=r)
         self.restarts = Counter(
             "schedocr_worker_restarts", "Worker processes started again", registry=r
@@ -140,6 +145,7 @@ class PrometheusSink:
         for size in ("short", "long"):
             self.latency.labels(size)
             self.slack.labels(size)
+        models = tuple(models)
         for model in models:
             for per_model in (self.batches, self.batch_items, self.batch_time):
                 per_model.labels(model)
@@ -150,6 +156,8 @@ class PrometheusSink:
         for worker in worker_ids:
             for activity in ("batch", "load"):
                 self.busy.labels(worker, activity)
+            for model in models:
+                self.loaded.labels(worker, model)
         Gauge("schedocr_assembly_processes", "Processes assembling pages (CPU)", registry=r).set(
             assembly_processes
         )
@@ -199,11 +207,17 @@ class PrometheusSink:
                 self.ooms.labels(f["model"], "load" if f["size"] == 0 else "run").inc()
             case Ev.LOAD:
                 self.loads.labels(f["model"]).inc()
+                self.loaded.labels(f["worker"], f["model"]).set(1)
+                self._loaded.setdefault(f["worker"], set()).add(f["model"])
                 self.busy.labels(f["worker"], "load").inc(f["time_ns"] / NS_PER_S)
             case Ev.EVICT:
                 self.evictions.labels(f["model"]).inc()
+                self.loaded.labels(f["worker"], f["model"]).set(0)
+                self._loaded.get(f["worker"], set()).discard(f["model"])
             case Ev.WORKER_DIED:
                 self.deaths.inc()
+                for model in self._loaded.pop(f["worker"], ()):
+                    self.loaded.labels(f["worker"], model).set(0)
             case Ev.WORKER_RESTARTED:
                 self.restarts.inc()
             case Ev.ASSEMBLY:

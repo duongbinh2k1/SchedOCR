@@ -281,7 +281,10 @@ def serve(
     profile: Path = defaults.PROFILE,
     out: Annotated[Path | None, typer.Option(help="Also write documents here.")] = None,
     events: Annotated[Path | None, typer.Option(help="Also write the event log here.")] = None,
-    spool: Annotated[Path | None, typer.Option(help="Uploaded files (default: temp).")] = None,
+    spool: Annotated[Path | None, typer.Option(help="Where to keep uploaded files.")] = None,
+    keep_files_gib: Annotated[
+        float, typer.Option(help="Files of done jobs kept to look at their pages, in GiB.")
+    ] = 2.0,
     run_id: str = "serve",
     assembly_processes: int = 2,
     device: int = 0,
@@ -325,9 +328,21 @@ def serve(
     )
     if not (0 <= slo_base_s < math.inf and 0 < slo_per_page_s < math.inf):
         raise typer.BadParameter("--slo-base-s must be >= 0 and --slo-per-page-s > 0, finite")
+    if not 0 <= keep_files_gib < math.inf:
+        raise typer.BadParameter("--keep-files-gib must be >= 0, finite")
     slo = Slo(round(slo_base_s * NS_PER_S), round(slo_per_page_s * NS_PER_S))
     run_server(
-        ServeConfig(node, host, port, spool=spool, out=out, events=events, run_id=run_id, slo=slo)
+        ServeConfig(
+            node,
+            host,
+            port,
+            slo=slo,
+            spool=spool,
+            keep_files_bytes=gib_to_bytes(keep_files_gib),
+            out=out,
+            events=events,
+            run_id=run_id,
+        )
     )
 
 

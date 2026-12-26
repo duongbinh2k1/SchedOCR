@@ -33,7 +33,7 @@ English everywhere: docs, code, comments, commit messages, event names.
 
 - Branch from `main`; small commits with messages `type: summary` (`feat`, `fix`, `docs`, `test`, `refactor`, `exp`).
 - Never commit models, datasets, results or secrets.
-- Results are referenced by directory name and commit in `docs/08-decisions.md` and the thesis, not committed.
+- Results are referenced by directory name and commit in `docs/08-decisions.md` and the report, not committed.
 
 ## 6.7. Documentation
 

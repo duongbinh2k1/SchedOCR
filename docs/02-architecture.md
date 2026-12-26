@@ -3,7 +3,7 @@
 ## 2.1. Overview (one node)
 
 ```
- HTTP clients (users, or the bench replaying a trace)
+ Web page (server/web), other HTTP clients, or the bench replaying a trace
         │  POST /jobs (files) → job id;  GET /jobs/{id}/result → documents
         ▼
 ┌──────────────────────────── node process ────────────────────────────┐
@@ -34,13 +34,15 @@
                           └──────────── one GPU ───────────┘
 ```
 
-The node is **centralized**: one planner owns every decision for one GPU (RQ1, RQ2). Several GPUs are out of scope (D-20).
+The node is **centralized**: one planner owns every decision for one GPU (Q1, Q2). Several GPUs are out of scope (D-20).
 
 ## 2.2. Components
 
 | Component | Process | Responsibility |
 |---|---|---|
 | HTTP server | node, main thread | `schedocr serve` (`server/`): accepts a job's files, stamps its arrival when the request comes in and its deadline (`Slo`), measures its pages from the file headers, queues it; answers status and results; `/ready`, `/info`, `/metrics` |
+| Web interface | the browser | `server/web/` (plain HTML, CSS and JavaScript, no build step; D-29): sends files, lists the jobs, shows each page with its blocks marked next to what was read, and what the engine is doing. Its page images are drawn in processes of their own (`server/views.py`), so that nobody looking at a page holds up the node. It uses the HTTP API and `/metrics` only, like any client |
+| Spool | node | The files of the jobs the server holds (`server/spool.py`): the uploads, needed while a job runs, and the figures cut from its pages. A done job's stay, so its pages can be looked at, until the job is dropped or the done jobs' files take more than `--keep-files-gib` (oldest first); a failed job's go at once |
 | Job source | node | Gives the loop the jobs due now (`node/sources.py`): the server's queue, or a schedule known in advance (`parse`) |
 | Sinks | node | Where events and finished pages go (the protocol and the event log in `node/sinks.py`): the document writer (`node/output.py`), the server's job store (`server/jobs.py`), the Prometheus metrics (`server/metrics.py`), the server log's notable events (`server/run.py`) |
 | Render pool | CPU threads | Page sizes from the document header at intake (PDF via PyMuPDF, images via Pillow; `pages.py`); decoding off the loop (`node/images.py`), read ahead in arrival order (at most 16 pages not yet asked for) and, for a page a worker needs that is not decoding yet, in threads of their own rather than behind the read-ahead; an image is held only while its page is in flight |
@@ -49,7 +51,7 @@ The node is **centralized**: one planner owns every decision for one GPU (RQ1, R
 | Worker transport | node ↔ workers | ZeroMQ request/reply per worker; images are sent once per page and referenced by id afterwards |
 | GPU worker | one process per budget | Hosts one runtime and the model adapters; loads, evicts and runs models; one command at a time; reports run time, peak memory, output tokens and OOM per batch |
 | Assembly pool | CPU processes | Assembles a page whose tasks are done into Markdown and blocks (the workflow's assembler), off the GPU loop; may ask the planner for more tasks on the page |
-| Bench | separate package and CLI (`schedocr_bench`, `schedocr-bench`) | Research only, a client of the product: trace generation; a run starts one `schedocr serve` and replays a trace against it over HTTP (open loop); the memory check, metrics from the event log, reports, MLflow logging. The product never imports it |
+| Bench | separate package and CLI (`schedocr_bench`, `schedocr-bench`) | For measurements only, a client of the product: trace generation; a run starts one `schedocr serve` and replays a trace against it over HTTP (open loop); the memory check, metrics from the event log, reports, MLflow logging. The product never imports it |
 
 ## 2.3. Page workflow
 
@@ -105,9 +107,10 @@ src/schedocr/
   eventlog.py  JSONL event log writer and reader (event names live in core)
   pages.py     documents (PDF, images) to page sizes and BGR page images
   plugins.py   the built-in plugin modules, imported once by entry points
-  server/      HTTP API (starlette), intake and spool, job store, Prometheus metrics
+  server/      HTTP API (starlette), intake, spool, job store, Prometheus metrics; web/ is the
+               web interface (KaTeX in web/vendor draws the formulas)
   cli.py       schedocr: serve, parse, profile, env-check, check-budget, version
-src/schedocr_bench/  research only: dataset, traces, an open-loop HTTP client, replay (one
+src/schedocr_bench/  measurement only: dataset, traces, an open-loop HTTP client, replay (one
                server per run), memory check, verdicts, metrics, report, MLflow logging;
                cli.py is schedocr-bench
 deploy/        Prometheus, Loki (logs, shipped by Alloy) and Grafana (Docker Compose) for a

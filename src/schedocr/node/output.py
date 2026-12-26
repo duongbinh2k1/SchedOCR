@@ -1,10 +1,10 @@
-"""A node sink writing finished pages: Markdown per page and a JSON line per page."""
+"""A node sink writing finished pages: Markdown and figures per page, a JSON line per page."""
 
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
-from dataclasses import asdict
+from collections.abc import Iterable, Mapping
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from types import TracebackType
 
@@ -20,30 +20,57 @@ def markdown_name(ref: PageRef) -> str:
     return f"{stem}.md" if ref.path.suffix.lower() != ".pdf" else f"{stem}_{ref.index}.md"
 
 
+def figure_file(index: int, link: str) -> str:
+    """Where a figure of page ``index`` goes, next to the Markdown of the job's pages: two
+    pages may each have a figure at the same place, under the same name."""
+    return f"imgs/{index}/{Path(link).name}"
+
+
+def relink(markdown: str, index: int, links: Iterable[str]) -> str:
+    """The Markdown of page ``index`` with its figures linked at ``figure_file``."""
+    for link in links:
+        markdown = markdown.replace(link, figure_file(index, link))
+    return markdown
+
+
+@dataclass(frozen=True, slots=True)
+class _Held:
+    file: str  # within the job
+    index: int
+    doc: PageDocument
+    record: dict[str, object]
+
+
 class DocumentWriter:
-    """``out/pages/<job>/<source>.md`` and ``out/documents.jsonl`` (every page, with its
-    blocks), written when the job is done; a failed job leaves nothing. Pages are named
-    after their source file, within their job; a second page of a job with the same name
-    gets ``~<page index>`` added."""
+    """``out/pages/<job>/<source>.md``, its figures under ``out/pages/<job>/imgs/<page
+    index>/``, and ``out/documents.jsonl`` (every page, with its blocks), written when the
+    job is done; a failed job leaves nothing. Pages are named after their source file, within
+    their job; a second page of a job with the same name gets ``~<page index>`` added."""
 
     def __init__(self, out: Path, refs: Mapping[PageId, PageRef]) -> None:
         self._pages = out / "pages"
         self._refs = refs
         self._pages.mkdir(parents=True, exist_ok=True)
         self._index = (out / "documents.jsonl").open("w", encoding="utf-8")
-        # per job still running: its pages so far, (file within the job, markdown, record)
-        self._held: dict[str, list[tuple[str, str, dict[str, object]]]] = {}
+        self._held: dict[str, list[_Held]] = {}  # per job still running: its pages so far
 
     def on_event(self, event: Event) -> None:
         if event.ev not in (Ev.JOB_DONE, Ev.JOB_FAILED):
             return
-        pages = self._held.pop(str(event.fields["job"]), [])
+        job = str(event.fields["job"])
+        pages = self._held.pop(job, [])
         if event.ev is Ev.JOB_FAILED:
             return
-        for file, markdown, record in pages:
-            (self._pages / str(record["job"])).mkdir(exist_ok=True)
-            (self._pages / str(record["job"]) / file).write_text(markdown, encoding="utf-8")
-            self._index.write(json.dumps(record, ensure_ascii=False) + "\n")
+        folder = self._pages / job
+        for page in pages:
+            folder.mkdir(exist_ok=True)
+            markdown = relink(page.doc.markdown, page.index, page.doc.images)
+            (folder / page.file).write_text(markdown, encoding="utf-8")
+            for link, data in page.doc.images.items():
+                figure = folder / figure_file(page.index, link)
+                figure.parent.mkdir(parents=True, exist_ok=True)
+                figure.write_bytes(data)
+            self._index.write(json.dumps(page.record, ensure_ascii=False) + "\n")
         self._index.flush()
 
     def on_page(self, page: PageOutputs, doc: PageDocument) -> None:
@@ -51,7 +78,7 @@ class DocumentWriter:
         job = page.page.job_id
         held = self._held.setdefault(job, [])
         file = markdown_name(ref)
-        if file in {f for f, _, _ in held}:
+        if file in {h.file for h in held}:
             file = f"{Path(file).stem}~{page.page.index}.md"
         record = {
             "page": page.page.page_id,
@@ -59,9 +86,12 @@ class DocumentWriter:
             "source": str(ref.path),
             "index": ref.index,
             "markdown": f"{job}/{file}",
-            "blocks": [asdict(b) for b in doc.blocks],
+            "blocks": [
+                {**asdict(b), "image": b.image and figure_file(page.page.index, b.image)}
+                for b in doc.blocks
+            ],
         }
-        held.append((file, doc.markdown, record))
+        held.append(_Held(file, page.page.index, doc, record))
 
     def close(self) -> None:
         self._index.close()

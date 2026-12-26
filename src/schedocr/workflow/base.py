@@ -40,12 +40,15 @@ class Block:
     label: str
     box: Box
     content: str
+    image: str | None = None  # for a figure: its key in the page's ``images``
 
 
 @dataclass(frozen=True, slots=True)
 class PageDocument:
     markdown: str
     blocks: tuple[Block, ...]
+    # the figures cut from the page (JPEG), by the path the Markdown links them at
+    images: Mapping[str, bytes] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

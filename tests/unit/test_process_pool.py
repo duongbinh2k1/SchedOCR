@@ -17,7 +17,8 @@ from schedocr.core.commands import Result
 from schedocr.core.events import Ev
 from schedocr.core.ids import WorkerId
 from schedocr.eventlog import read_events
-from schedocr.node.assembly import ProcessAssembly, processes_of
+from schedocr.lifecycle import processes_of
+from schedocr.node.assembly import ProcessAssembly
 from schedocr.node.pool import ProcessPool
 from schedocr.worker.process import WorkerConfig
 

@@ -12,11 +12,11 @@ A document page goes through five models. How much work it needs is known only o
 
 **Nexus** [2] chooses batch sizes together with the placement of models on GPUs, and drops early the requests that would spoil a batch. **Symphony** [3] delays a batch while its deadlines allow, to make it larger. **Clipper** [4] finds the batch size by trial: it grows by a fixed step, and shrinks when the latency target is exceeded. SchedOCR's cap after an out-of-memory error moves in a similar way, with memory in the place of latency.
 
-In all four, the question is how large a batch the *deadline* allows. Memory for intermediate results is not what limits it: Clockwork sets aside a fixed 512 MB, since it runs one model at a time (§5.2 of [1]). In document parsing under a small budget, *memory* can be the first limit: a single large page may not fit.
+In all four, the question is how large a batch the *deadline* allows. Memory is at most a side condition: Clockwork sets aside a fixed 512 MB for intermediate results, since it runs one model at a time (§5.2 of [1]), and Nexus checks that models fit in memory together when it places them on one GPU. In document parsing under a small budget, *memory* can be the first limit: a single large page may not fit.
 
 ## 9.3. Several models in one GPU's memory
 
-Clockwork keeps model weights in GPU pages and evicts the least recently used model (§5.3 of [1]). **FaaSwap** [5] keeps models in host memory and moves them to the GPU on demand.
+Clockwork keeps model weights in GPU pages and evicts the least recently used model (§5.3 of [1]). **Torpor** [5] keeps models in host memory and moves them to the GPU on demand.
 
 **RT-Swap** [6] is the closest work found. It orders jobs by earliest deadline first (EDF) and, when memory runs out, swaps out the task whose next job is released last (§V of [6]). SchedOCR's planner combines the same two principles: EDF, and *lookahead*, which evicts the model needed furthest in the future (the rule Belady showed optimal for page replacement when the future is known [7]). **Neither, nor their combination, is new here.** The setting differs in three ways:
 
@@ -59,7 +59,7 @@ The ingredients exist: EDF, eviction by next use, batches sized from measurement
 
 What the measurements say (`04-experiments.md` §4.8), on one trace per experiment:
 
-- Deadline order carries most of the gain. Without memory-aware batching fewer documents are on time at both budgets, but that cell mixes two effects. Recovery from out-of-memory errors is what keeps documents from failing at 3 GiB; at 8 GiB and above it is not needed. Lookahead brings nothing.
+- Deadline order carries most of the gain, together with the preference for a loaded model that is switched off with it. Without memory-aware batching fewer documents are on time at both budgets, but that cell mixes two effects. Recovery from out-of-memory errors is what keeps documents from failing at 3 GiB; at 8 GiB and above it is not needed. Lookahead brings nothing.
 - Against the simple baseline, the planner finishes more documents on time from 6 GiB up, not significantly so, and the claim fails at 4 and 3 GiB. Two workers give more throughput than one, and no clear change in documents on time.
 
 What it does not do, and the works above do: guarantee deadlines (RT-Swap), refuse work that would be late (Clockwork), control interference between workers (Gpulet), or scale to a cluster (Nexus, InferLine).
@@ -72,7 +72,7 @@ Read in the sections cited: 1, 2, 6, 9, 13. Read in part or through a summary of
 2. H. Shen et al. *Nexus: A GPU Cluster Engine for Accelerating DNN-Based Video Analysis*. SOSP 2019. [PDF](https://homes.cs.washington.edu/~arvind/papers/nexus.pdf)
 3. L. Chen et al. *Symphony: Optimized DNN Model Serving using Deferred Batch Scheduling*. 2023. [arXiv:2308.07470](https://arxiv.org/abs/2308.07470)
 4. D. Crankshaw et al. *Clipper: A Low-Latency Online Prediction Serving System*. NSDI 2017. [arXiv:1612.03079](https://arxiv.org/abs/1612.03079)
-5. M. Yu et al. *FaaSwap: SLO-Aware, GPU-Efficient Serverless Inference via Model Swapping*. 2024. [arXiv:2306.03622](https://arxiv.org/abs/2306.03622)
+5. M. Yu et al. *Torpor: GPU-Enabled Serverless Computing for Low-Latency, Resource-Efficient Inference* (first version: *FaaSwap*). 2023. [arXiv:2306.03622](https://arxiv.org/abs/2306.03622)
 6. W. Kang et al. *RT-Swap: Addressing GPU Memory Bottlenecks for Real-Time Multi-DNN Inference*. RTAS 2024. [doi:10.1109/RTAS61025.2024.00037](https://doi.org/10.1109/RTAS61025.2024.00037)
 7. L. A. Belady. *A study of replacement algorithms for a virtual-storage computer*. IBM Systems Journal, 1966.
 8. J. Cao et al. *EdgeServing: Deadline-Aware Multi-DNN Serving at the Edge*. 2026. [arXiv:2605.05527](https://arxiv.org/abs/2605.05527)

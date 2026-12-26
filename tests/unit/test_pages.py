@@ -10,7 +10,7 @@ import pytest
 from schedocr.core.ids import JobId, PageId
 from schedocr.core.jobs import Page
 from schedocr.node.images import PageImages
-from schedocr.pages import PageRef, describe, render
+from schedocr.pages import PageRef, describe, render, view
 
 
 def test_an_image_is_described_from_its_header_and_rendered_as_bgr(tmp_path: Path) -> None:
@@ -134,3 +134,24 @@ def test_a_hung_decode_does_not_keep_the_process_from_exiting() -> None:
     started = time.monotonic()
     done = subprocess.run([sys.executable, "-c", code], timeout=60, check=False)
     assert done.returncode == 0 and time.monotonic() - started < 30
+
+
+def test_a_page_is_shown_no_larger_than_asked_and_never_enlarged(tmp_path: Path) -> None:
+    def shown(width: int, height: int, max_px: int) -> tuple[int, int]:
+        path = tmp_path / f"{width}x{height}.png"
+        cv2.imwrite(str(path), np.full((height, width, 3), 255, np.uint8))
+        data = np.frombuffer(view(PageRef(path), max_px), np.uint8)
+        image = cv2.imdecode(data, cv2.IMREAD_COLOR)
+        assert image is not None
+        return int(image.shape[0]), int(image.shape[1])
+
+    assert shown(300, 150, 100) == (50, 100)
+    assert shown(3000, 2, 100) == (1, 100)
+    assert shown(30, 20, 100) == (20, 30)
+
+
+def test_a_page_that_cannot_be_read_is_named_without_its_folder(tmp_path: Path) -> None:
+    """The message reaches the client that sent the file."""
+    (tmp_path / "bad.png").write_bytes(b"not a PNG")
+    with pytest.raises(ValueError, match=r"^cannot read bad\.png$"):
+        render(PageRef(tmp_path / "bad.png"))
