@@ -1,6 +1,6 @@
 """Event names and the event record (03-design §3.13).
 
-Producers (planner, node, workers) build :class:`Event` values; only the event log writer
+Producers (planner, node) build :class:`Event` values; only the event log writer
 does I/O. Fields use internal units: ``*_ns`` nanoseconds, ``*_bytes`` bytes.
 """
 

@@ -158,7 +158,7 @@ def profile(
 
 # Options shared by parse and serve: what node to start.
 Budget = Annotated[float, typer.Option(help="VRAM budget per worker, GiB.")]
-Workers = Annotated[int, typer.Option(help="GPU worker processes, each with the budget.")]
+Workers = Annotated[int, typer.Option(min=1, help="GPU worker processes, each with the budget.")]
 Policy = Annotated[str, typer.Option(help="Policy preset: P (default), B1 or B0.")]
 Overrides = Annotated[
     list[str] | None, typer.Option("--set", help="Override one policy switch: switch=value.")
@@ -216,7 +216,7 @@ def parse(
     runtime: Annotated[str, typer.Option(hidden=True)] = "paddle",
     plugin: Annotated[list[str] | None, typer.Option(hidden=True)] = None,
 ) -> None:
-    """Parse documents into Markdown, then exit."""
+    """Parse documents into Markdown, then exit (1 if any document failed)."""
     from contextlib import ExitStack
 
     from schedocr.core.ids import JobId, PageId
@@ -225,7 +225,7 @@ def parse(
     from schedocr.logs import log_to
     from schedocr.node.build import start_node
     from schedocr.node.output import DocumentWriter
-    from schedocr.node.sinks import LogSink, NodeSink
+    from schedocr.node.sinks import Failures, LogSink, NodeSink
     from schedocr.node.sources import Arrival, ScheduledJobs
     from schedocr.pages import PageRef, describe, render
 
@@ -257,11 +257,16 @@ def parse(
     out.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
         node = stack.enter_context(start_node(cfg, lambda page: render(refs[page.page_id])))
-        sinks: list[NodeSink] = [stack.enter_context(DocumentWriter(out, refs))]
+        failures = Failures()
+        sinks: list[NodeSink] = [stack.enter_context(DocumentWriter(out, refs)), failures]
         if events:
             sinks.append(LogSink(stack.enter_context(EventLog(out / "events.jsonl", "parse"))))
         node.serve(ScheduledJobs(arrivals), sinks)
-    typer.echo(f"{len(refs)} pages of {len(files)} documents in {out}")
+    for job, reason in failures.reasons.items():
+        typer.echo(f"{job} failed: {reason}", err=True)
+    typer.echo(f"{len(files) - len(failures.reasons)} of {len(files)} documents in {out}")
+    if failures.reasons:
+        raise typer.Exit(1)
 
 
 @app.command()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import weakref
 from pathlib import Path
 
 import numpy as np
@@ -259,6 +260,23 @@ def test_a_forgotten_id_reused_is_not_evicted_by_its_old_entry() -> None:
     assert store.forget("x")
     ended("x")  # the old entry for x is still queued for eviction
     assert store.taken("x")
+
+
+class _Text(str):
+    """A str that can be weakly referenced."""
+
+
+def test_forgetting_a_job_frees_its_documents() -> None:
+    store = JobStore()
+    page = Page(PageId("x-p0"), JobId("x"), 0, 1, 1)
+    store.add(Job.arrive(JobId("x"), (page,), 0))
+    text = _Text("text")
+    held = weakref.ref(text)
+    store.on_page(PageOutputs(page, {}, {}), PageDocument(text, ()))
+    store.on_event(Event(Ev.JOB_DONE, 0, {"job": "x", "latency_ns": 1, "on_time": True}))
+    del text
+    assert held() is not None and store.forget("x")
+    assert held() is None
 
 
 def test_every_dataset_page_is_within_the_intake_limits() -> None:

@@ -14,7 +14,7 @@ Serving such a pipeline to many clients on limited GPUs raises problems that a s
 
 - **Work per page is unknown until layout runs.** A page may hold no formulas or thirty; the stages after layout fan out by content.
 - **Costs differ by orders of magnitude.** On an RTX 5060 Ti a layout batch takes a few tens of milliseconds; a formula batch takes about a second and, in the worst case, tens of seconds, because the formula decoder is autoregressive and one long formula holds the whole batch.
-- **VRAM is shared by weights and activations.** Keeping every model loaded leaves little room for large batches; loading on demand costs seconds per switch.
+- **VRAM is shared by weights and activations.** The weights of these five models are small (1.1 GiB in all); activations are not: at 4 GiB and below one large input can run out of memory, and room for it competes with the weights kept loaded. Loading on demand costs time per switch.
 - **Documents differ in length.** A 46-page report processed page by page blocks a 1-page receipt that arrived later.
 - **Out-of-memory errors are input-dependent.** The same batch size that fits one page fails on a large one.
 
@@ -24,7 +24,7 @@ Build a serving system that keeps per-job deadlines under load, within a fixed V
 
 ## 1.3. Research questions
 
-- **RQ1 (single worker).** Within a fixed VRAM budget, how much do deadline ordering, memory-aware batching and budgeted model residency improve the on-time rate and throughput over page-by-page serving? How low can the budget go?
+- **RQ1 (single worker).** Within a fixed VRAM budget, how much do deadline ordering, memory-aware batching and budgeted model residency improve the on-time rate and throughput over first-come, first-served serving with fixed batches (B0, B1)? How low can the budget go?
 - **RQ2 (several workers, one GPU).** With the same total VRAM, do several workers on one GPU, each under its own budget, finish more jobs on time than one, and should they share every model or split them?
 
 ## 1.4. Contributions
@@ -34,7 +34,7 @@ Build a serving system that keeps per-job deadlines under load, within a fixed V
 | C1 | Sans-I/O planner for a multi-model page pipeline: EDF page ordering, memory-aware batch sizing from a calibrated cost model, model residency within a budget | RQ1 |
 | C2 | Per-input OOM recovery: halve the batch, learn a per-input memory floor, fail only jobs that cannot fit an empty worker | RQ1 |
 | C3 | Several workers sharing one GPU, each under its own VRAM budget, with every kind shared or a fixed split, and recovery from a dead worker | RQ2 |
-| C4 | Model-agnostic design: task contracts, model adapters, runtimes and workflows as plugins with a contract test suite; a new model needs an adapter and a profile, no planner change | contract tests |
+| C4 | Model-agnostic design: task contracts, model adapters, runtimes and workflows as plugins with a contract test suite; a new model needs an adapter and a profile, no planner change (not yet shown with a swapped model, 05-plan §5.5) | contract tests |
 | C5 | Evaluation on OmniDocBench v1.6 against own baselines, same models and GPU | E1–E3 |
 
 ## 1.5. Out of scope

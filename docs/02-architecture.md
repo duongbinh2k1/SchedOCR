@@ -113,7 +113,7 @@ src/schedocr_bench/  research only: dataset, traces, an open-loop HTTP client, r
 deploy/        Prometheus, Loki (logs, shipped by Alloy) and Grafana (Docker Compose) for a
                running server (07-environment §7.3)
 tests/
-  unit/        pure modules, fake clock and profiles
+  unit/        everything without a GPU: pure modules, and processes on a fake runtime
   contract/    adapter and runtime contract suite (marked gpu)
   integration/ worker and node end to end (marked gpu)
 configs/       models.yaml, profiles/
