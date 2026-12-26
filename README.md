@@ -12,4 +12,4 @@ SchedOCR places a planner between incoming documents and the GPU:
 - an out-of-memory error costs one retry with a smaller batch, not a crashed run;
 - several worker processes can share one GPU, each under its own VRAM budget.
 
-Status: built and tested; experiments E0–E3 are being run again on the final code (see [docs/05-plan.md](docs/05-plan.md)). Documentation: [docs/README.md](docs/README.md).
+Status: built and tested; experiments E0–E3 are done (results: [docs/04-experiments.md](docs/04-experiments.md) §4.8; plan: [docs/05-plan.md](docs/05-plan.md)). Documentation: [docs/README.md](docs/README.md).
