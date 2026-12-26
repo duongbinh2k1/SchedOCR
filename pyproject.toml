@@ -50,7 +50,7 @@ untyped_calls_exclude = ["pymupdf"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["tests"]
+pythonpath = ["src", "tests"]  # src: this checkout's, not the one that is installed
 addopts = "-m 'not gpu and not slow'"
 markers = [
     "gpu: needs a CUDA GPU",

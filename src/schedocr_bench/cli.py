@@ -1,4 +1,4 @@
-"""The research command line: traces, runs against a node, reports (``schedocr-bench``)."""
+"""The measurement command line: traces, runs against a node, reports (``schedocr-bench``)."""
 
 from __future__ import annotations
 
@@ -220,6 +220,7 @@ def compare(
     import json
 
     from schedocr.eventlog import read_events
+    from schedocr_bench.compare import unlike
     from schedocr_bench.metrics import on_time_jobs, sign_test
     from schedocr_bench.verdict import problems
 
@@ -229,21 +230,13 @@ def compare(
         if found := problems(run):
             raise typer.BadParameter(f"{run} is not reported: {found[0]}", param_hint="RUNS")
     configs = [json.loads((run / "config.json").read_text(encoding="utf-8")) for run in runs]
-    for side in (configs[::2], configs[1::2]):
-        if any(c["switches"] != side[0]["switches"] for c in side):
-            raise typer.BadParameter("each side of the pairs must be one system", param_hint="RUNS")
-    if configs[0]["switches"] == configs[1]["switches"]:
-        raise typer.BadParameter("both sides are the same system", param_hint="RUNS")
-    if any(
-        (c["budget_bytes"], c["workers"]) != (configs[0]["budget_bytes"], configs[0]["workers"])
-        for c in configs
-    ):
-        raise typer.BadParameter("runs of different budgets or workers", param_hint="RUNS")
-    traces = [c["trace"] for c in configs]
-    if traces[::2] != traces[1::2]:
-        raise typer.BadParameter("the runs of a pair must replay one trace", param_hint="RUNS")
-    if any(t in traces[: 2 * i] for i, t in enumerate(traces[::2])):
-        raise typer.BadParameter("a trace given twice counts its jobs twice", param_hint="RUNS")
+    if why := unlike(configs):
+        raise typer.BadParameter(why, param_hint="RUNS")
+    read = [bool(c.get("metrics_scrapes")) for c in configs]
+    for i in range(0, len(runs), 2):
+        if read[i] != read[i + 1]:
+            names = f"{runs[i].name}, {runs[i + 1].name}"
+            typer.echo(f"note: /metrics was read during only one of {names}")
     total_a = total_b = 0
     for run_a, run_b in zip(runs[::2], runs[1::2], strict=True):
         a, b = (on_time_jobs(read_events(r / "events.jsonl")) for r in (run_a, run_b))

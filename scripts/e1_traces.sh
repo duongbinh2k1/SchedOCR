@@ -28,13 +28,17 @@ wait_quiet() {
   done
 }
 
+before_try() { wait_quiet; }
+
 wait_quiet
 for budget in "${budgets[@]}"; do
   say "budget check at ${budget} GiB"
   do_or_print make check-budget BUDGET_GIB="$budget"
 done
 if [ -z "$DRY" ]; then
+  mkdir -p "$(dirname $log)"
   python3 scripts/other_cpu.py sample $log $$ &
+  sampler=$!
   if ! curl -s -m 2 -o /dev/null localhost:9090/-/ready; then  # no Prometheus: in its place
     while :; do curl -s -m 2 -o /dev/null "localhost:$PORT/metrics" || true; sleep 5; done &
     trap "kill $!" EXIT
@@ -47,12 +51,15 @@ for seed in "${seeds[@]}"; do
       name=${system}_${budget}g_s$seed
       out=$RUNS/e1_traces/${name}_r1
       for ((k = 1; ; k++)); do
-        [ -f "$out/verdict.json" ] || wait_quiet
         run e1_traces "$name" 1 "${BENCH[@]}" replay "$trace" \
           --policy "$system" --budget-gib "$budget"
         [ -n "$DRY" ] && break
         if grep -q '"metrics_scrapes": 0' "$out/config.json"; then
           echo "$out: nothing read /metrics" >&2
+          exit 1
+        fi
+        if ! kill -0 "$sampler" 2>/dev/null; then  # nothing can be said of this run
+          echo "the CPU sampler stopped; start the script again" >&2
           exit 1
         fi
         python3 scripts/other_cpu.py check $log "$out" && break

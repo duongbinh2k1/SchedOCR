@@ -17,11 +17,13 @@ HERE = Path(__file__).resolve().parent
 # scripts/lib.sh's list (it reads this line)
 CODE = (":/src", ":/configs", ":/scripts", ":/pyproject.toml")
 # installed apart from the code (`make setup-paddle`): recorded, not compared by the scripts
-PACKAGES = ("paddlepaddle-gpu", "paddleocr", "paddlex", "numpy", "opencv-contrib-python")
+PACKAGES = ("paddlepaddle-gpu", "paddleocr", "paddlex", "numpy")
 
 
 def versions() -> dict[str, str | None]:
-    """Each of PACKAGES's installed version (None: not installed)."""
+    """Each of PACKAGES's installed version, and that of the ``cv2`` in use (None: not
+    installed). Two packages provide ``cv2``, ours and PaddleX's: the one installed last is
+    used, so the module is asked, not the packages."""
 
     def version(name: str) -> str | None:
         try:
@@ -29,7 +31,12 @@ def versions() -> dict[str, str | None]:
         except metadata.PackageNotFoundError:
             return None
 
-    return {name: version(name) for name in PACKAGES}
+    found = {name: version(name) for name in PACKAGES}
+    try:
+        import cv2
+    except ImportError:
+        return {**found, "cv2": None}
+    return {**found, "cv2": cv2.__version__}
 
 
 def provenance() -> dict[str, Any]:

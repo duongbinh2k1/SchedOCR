@@ -64,7 +64,8 @@ class ClientReport:
     jobs: int
     accepted: int
     send_lag_p95_ms: float  # the client's own lateness in sending
-    arrival_lag_p95_ms: float  # server stamp - due: what the run's latencies include
+    # server stamp - due, early or late: how far the load offered was from the trace's
+    arrival_lag_p95_ms: float
     arrival_lag_max_ms: float
     ok: bool
 
@@ -145,7 +146,7 @@ def report(played: Played, arrivals: Mapping[str, int]) -> ClientReport:
     sends = played.sends
     send_lags = [(s.sent_ns - s.due_ns) / 1e6 for s in sends]
     lags = [
-        (arrivals[s.job] - played.start_ns - s.due_ns) / 1e6 for s in sends if s.job in arrivals
+        abs(arrivals[s.job] - played.start_ns - s.due_ns) / 1e6 for s in sends if s.job in arrivals
     ]
     accepted = sum(s.status == 202 for s in sends)
     p95 = percentile(lags, 95) if lags else 0.0

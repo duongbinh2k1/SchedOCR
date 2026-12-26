@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# E3 (RQ2, H2): one worker vs several on one GPU, shared or split kinds, mixed trace.
+# E3 (Q2, H2): one worker vs several on one GPU, shared or split kinds, mixed trace.
 # Usage: scripts/e3.sh capacity   (P on the mixed mix at 4 GiB, from e0)
 # Load: 1.5 x one worker's capacity, so one worker cannot keep up. 8 GiB as 1x8 and 2x4
 # (shared, fixed); then 3x4 fixed, a third worker for the kinds other than formula and table.

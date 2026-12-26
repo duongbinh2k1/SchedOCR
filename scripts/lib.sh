@@ -29,6 +29,9 @@ INTERRUPTED=130  # Ctrl-C: the trap stops the script once the bench exits; run()
 trap 'echo "interrupted" >&2; exit $INTERRUPTED' INT
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
+# this checkout's code, whatever checkout the environment was installed from (a git worktree
+# may share the environment of another)
+export PYTHONPATH=$PWD/src${PYTHONPATH:+:$PYTHONPATH}
 export LD_LIBRARY_PATH=/usr/lib/wsl/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 BENCH=(.venv/bin/python -m schedocr_bench.cli)
 REPEATS=${REPEATS:-1}
@@ -134,6 +137,9 @@ sys.exit(0 if setting(argv) == setting(now) else 1)
 PY
 }
 
+# before_try: called before each try of a run; a script may define its own after sourcing this.
+before_try() { :; }
+
 crashed() { [ -f "$1/verdict.json" ] && grep -q '"CRASHED' "$1/verdict.json"; }
 
 # aside experiment run where: keep an ended run out of the experiment's runs, with its log,
@@ -181,6 +187,7 @@ run() {
     if crashed "$out"; then aside "$exp" "$out" .crashed; fi
     rm -rf "$out"  # left half done
     mkdir -p "$(dirname "$out")"
+    before_try
     say "$out: running$([ "$try" -gt 1 ] && echo " (try $try of $RUN_TRIES)")"
     status=0
     "$@" --out "$out" ${PORT:+--port "$PORT"} >"$out.log" 2>&1 || status=$?

@@ -125,14 +125,16 @@ def test_a_run_does_not_start_on_uncommitted_code(tmp_path: Path) -> None:
 
 FAKE = """#!/bin/bash
 # a stand-in for `schedocr-bench replay`: each call takes the next verdict from $PLAN
-out=${@: -1}
+out=
+for ((i = 1; i <= $#; i++)); do [ "${!i}" = --out ] && j=$((i + 1)) && out=${!j}; done
 mkdir -p "$out"
 echo "$*" >> "$CALLS"
 python3 - "$out" "$@" <<'PY'
 import json, os, subprocess, sys
 out, argv = sys.argv[1], sys.argv[2:]
 head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-json.dump({"argv": ["cli.py", *argv], "commit": head}, open(out + "/config.json", "w"))
+config = {"argv": ["cli.py", *argv], "commit": head, "metrics_scrapes": 9}
+json.dump(config, open(out + "/config.json", "w"))
 plan = open(os.environ["PLAN"]).read().splitlines()
 open(os.environ["PLAN"], "w").write("\\n".join(plan[1:]))
 if plan[0] == "Ctrl-C":
@@ -260,6 +262,158 @@ def test_a_run_left_half_done_is_cleared(tmp_path: Path) -> None:
     assert bench.tries == 1 and not (bench.runs / "c_r1" / "events.jsonl").exists()
 
 
+def test_a_script_can_wait_before_each_try(tmp_path: Path) -> None:
+    bench = Bench(tmp_path)
+    bench.plan.write_text("CRASHED: the server died\nok")
+    script = (
+        f'source "{bench.repo}/scripts/lib.sh"; BENCH=(true); before_try() {{ echo waited; }}; '
+        f'for i in 1 2; do run e9 c 1 "{bench.fake}" replay t.jsonl; done'
+    )
+    environ = {**os.environ, "PLAN": str(bench.plan), "CALLS": str(bench.calls)}
+    done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=environ)
+    # before the retry too, and not for the run that is done already
+    assert bench.tries == 2 and done.stdout.count("waited") == 2 and "done already" in done.stdout
+
+
+def test_a_script_runs_the_code_of_its_own_checkout(tmp_path: Path) -> None:
+    # the environment may have been installed from another checkout (that of these tests)
+    repo = tmp_path / "repo"
+    make_repo(repo)
+    (repo / "src" / "schedocr_bench" / "__init__.py").touch()
+    where = "import schedocr_bench; print(schedocr_bench.__file__)"
+    script = f'source "{repo}/scripts/lib.sh"; "{sys.executable}" -c "{where}"'
+    done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True)
+    assert Path(done.stdout.strip()).is_relative_to(repo)
+
+
+def test_a_stored_trace_the_generator_no_longer_makes_stops_the_script(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    make_repo(repo)
+    generator = tmp_path / "generator.sh"  # writes $MADE, whatever its arguments
+    generator.write_text('#!/bin/bash\necho "$MADE" > "$2"\n')
+    generator.chmod(0o755)
+    script = (
+        f'source "{repo}/scripts/lib.sh"; BENCH=("{generator}"); t=$(make_trace t mixed 0.2 1); '
+        'echo "got $t"'
+    )
+
+    def make(made: str) -> CompletedProcess[str]:
+        env = {**os.environ, "MADE": made}
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env)
+
+    assert "got results/traces/t.jsonl" in make("one").stdout
+    assert make("one").returncode == 0  # made again, the same
+    other = make("two")
+    assert other.returncode == 1 and "differs from what the generator makes" in other.stderr
+    assert "got" not in other.stdout
+    assert (repo / "results" / "traces" / "t.jsonl").read_text() == "one\n"
+
+
+# --- scripts/e1_traces.sh, everything it calls replaced by a stand-in --------------------
+
+BENCH_PYTHON = """#!/bin/bash
+# .venv/bin/python -m schedocr_bench.cli COMMAND ...
+shift 2
+case $1 in
+  trace) echo trace > "$2" ;;
+  replay) shift; exec "$FAKE" replay "$@" ;;
+  report) echo "report ${@:2}" ;;
+esac
+"""
+OTHER_CPU = """
+import os, sys, time
+with open(os.environ["CALLS"], "a") as f:
+    print("cpu", *sys.argv[1:2], file=f)
+if sys.argv[1] == "sample":  # until the script ends, like the real one
+    with open(sys.argv[2], "a"):
+        while os.environ.get("SAMPLER") != "dies" and os.getppid() == int(sys.argv[3]):
+            time.sleep(0.05)
+if sys.argv[1] == "check":  # one answer a check, from $CHECKS
+    left = open(os.environ["CHECKS"]).read().split()
+    open(os.environ["CHECKS"], "w").write(" ".join(left[1:]))
+    sys.exit(left[:1] == ["disturbed"])
+"""
+
+
+def _e1_traces(tmp_path: Path, checks: str, **env: str) -> tuple[CompletedProcess[str], Path]:
+    repo = tmp_path / "repo"
+    if not repo.exists():
+        git = make_repo(repo)
+        (repo / "scripts" / "e1_traces.sh").write_text(
+            (ROOT / "scripts" / "e1_traces.sh").read_text()
+        )
+        (repo / "scripts" / "other_cpu.py").write_text(OTHER_CPU)
+        subprocess.run([*git, "add", "-A"], check=True)
+        subprocess.run([*git, "commit", "-qm", "e1"], check=True)
+        bin_dir = tmp_path / "bin"
+        (repo / ".venv" / "bin").mkdir(parents=True)
+        bin_dir.mkdir()
+        for path, text in (
+            (repo / ".venv" / "bin" / "python", BENCH_PYTHON),
+            (tmp_path / "fake.sh", FAKE),
+            (bin_dir / "nvidia-smi", "#!/bin/bash\necho 500\n"),
+            (bin_dir / "make", "#!/bin/bash\n"),
+            (bin_dir / "curl", "#!/bin/bash\nsleep 0.3\n"),  # the real one takes a while too
+        ):
+            path.write_text(text)
+            path.chmod(0o755)
+    (tmp_path / "plan").write_text("\n".join(["ok"] * 20))
+    (tmp_path / "checks").write_text(checks)
+    environ = {
+        **os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+        "PLAN": str(tmp_path / "plan"), "CALLS": str(tmp_path / "calls"),
+        "CHECKS": str(tmp_path / "checks"), "FAKE": str(tmp_path / "fake.sh"), **env,
+    }  # fmt: skip
+    script = ["bash", str(repo / "scripts" / "e1_traces.sh"), "0.275"]
+    done = subprocess.run(script, capture_output=True, text=True, env=environ, timeout=60)
+    return done, repo / "results" / "runs" / "e1_traces"
+
+
+def _replays(tmp_path: Path) -> list[str]:
+    calls = (tmp_path / "calls").read_text().splitlines()
+    return [c.split("--out ")[1].split()[0].split("/")[-1] for c in calls if "--out" in c]
+
+
+def test_e1_on_two_more_traces_runs_each_system_once_in_the_order_set(tmp_path: Path) -> None:
+    done, _ = _e1_traces(tmp_path, "")
+    assert done.returncode == 0, done.stderr
+    names = [
+        "B1_8g_s14_r1", "P_8g_s14_r1", "B1_4g_s14_r1", "P_4g_s14_r1",
+        "P_8g_s15_r1", "B1_8g_s15_r1", "P_4g_s15_r1", "B1_4g_s15_r1",
+    ]  # fmt: skip
+    assert _replays(tmp_path) == names
+    calls = (tmp_path / "calls").read_text().splitlines()
+    # the machine was quiet before the budget check and before every run
+    assert calls.count("cpu quiet") == 9 and calls.count("cpu check") == 8
+    assert done.stdout.splitlines()[-1].split() == [
+        "report",
+        *(str(Path("results/runs/e1_traces") / n) for n in names),
+    ]
+    # started again, there is nothing left to run
+    done, _ = _e1_traces(tmp_path, "")
+    assert done.returncode == 0 and len(_replays(tmp_path)) == 8
+
+
+def test_a_disturbed_run_is_kept_aside_and_run_again(tmp_path: Path) -> None:
+    done, runs = _e1_traces(tmp_path, "ok disturbed ok")
+    assert done.returncode == 0, done.stderr
+    assert _replays(tmp_path)[:4] == ["B1_8g_s14_r1", "P_8g_s14_r1", "P_8g_s14_r1", "B1_4g_s14_r1"]
+    [kept] = (runs / ".disturbed").iterdir()
+    assert kept.name.startswith("P_8g_s14_r1.") and (runs / "P_8g_s14_r1" / "verdict.json").exists()
+
+
+def test_a_run_disturbed_at_every_try_stops_the_script(tmp_path: Path) -> None:
+    done, _ = _e1_traces(tmp_path, "disturbed " * 9)
+    assert done.returncode == 1 and "disturbed 3 times" in done.stderr
+    assert _replays(tmp_path) == ["B1_8g_s14_r1"] * 3
+
+
+def test_a_sampler_that_died_stops_the_script_and_throws_no_run_away(tmp_path: Path) -> None:
+    done, runs = _e1_traces(tmp_path, "", SAMPLER="dies")
+    assert done.returncode == 1 and "the CPU sampler stopped" in done.stderr
+    assert _replays(tmp_path) == ["B1_8g_s14_r1"] and not (runs / ".disturbed").exists()
+
+
 def test_report_names_only_the_runs_the_script_asked_for(tmp_path: Path) -> None:
     bench = Bench(tmp_path)
     other = bench.runs / "old_r1"
@@ -300,7 +454,7 @@ def test_a_run_disturbed_by_other_programs_is_told_from_the_log(
     other_cpu = _other_cpu()
     log = tmp_path / "cpu.log"
     # 1000-1100 quiet, 1100-1200 busy, 1200-1300 quiet; nothing sampled after
-    log.write_text("1000 1100 0.4\n1100 1200 6.0\n1200 1300 1.9\n")
+    log.write_text("1000 1100 0.4\n1100 1200 2.1\n1200 1300 1.9\n")
 
     def run(name: str, start: float, end: float) -> Path:
         path = tmp_path / name
@@ -322,6 +476,14 @@ def test_a_run_disturbed_by_other_programs_is_told_from_the_log(
     assert "no events.jsonl: RUN AGAIN" in (out := capsys.readouterr().out) and "b: others" in out
 
 
+def test_idle_time_is_not_use(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    stat = tmp_path / "stat"  # user nice system idle iowait irq softirq steal guest guest_nice
+    stat.write_text("cpu  1 2 4 8 16 32 64 128 256 512\ncpu0 9 9 9 9 9 9 9 9 9 9\n")
+    other_cpu = _other_cpu()
+    monkeypatch.setattr(other_cpu, "Path", lambda path: {"/proc/stat": stat}[path])
+    assert other_cpu.machine_ticks() == 1 + 2 + 4 + 32 + 64
+
+
 def test_the_machine_is_quiet_after_two_minutes_without_other_programs() -> None:
     use = [0.1] * 11 + [9.0] + [0.1] * 20  # 110 s quiet, a disturbance, then quiet
     samples = iter([(10.0 * i, 10.0 * i + 10, cores) for i, cores in enumerate(use)])
@@ -335,7 +497,7 @@ def test_a_program_s_own_cpu_time_includes_children_that_ended() -> None:
     before = other_cpu.tree_ticks(os.getpid())
     subprocess.run([sys.executable, "-c", burn], check=True)
     used = other_cpu.tree_ticks(os.getpid()) - before
-    assert used >= 0.5 * os.sysconf("SC_CLK_TCK")
+    assert used >= 0.4 * os.sysconf("SC_CLK_TCK")  # the kernel's count is a few ticks off
     assert other_cpu.tree_ticks(2**30) is None
     ended = subprocess.Popen(["true"])
     os.waitid(os.P_PID, ended.pid, os.WEXITED | os.WNOWAIT)  # ended, and not reaped

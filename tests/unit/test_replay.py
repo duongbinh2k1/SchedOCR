@@ -46,7 +46,7 @@ def test_a_trace_is_replayed_into_a_result_directory(
         (
             TraceJob("j0", 0, (A,)),
             TraceJob(
-                "j1", 10_000_000, (TracePage("a.png", 300, 200), TracePage("b.png", 300, 200))
+                "j1", 1_000_000_000, (TracePage("a.png", 300, 200), TracePage("b.png", 300, 200))
             ),
         ),
         {"kind": "test"},
@@ -82,9 +82,9 @@ def test_a_trace_is_replayed_into_a_result_directory(
 
     sent = [json.loads(line) for line in (out / "client.jsonl").read_text().splitlines()]
     assert [s["status"] for s in sent] == [202, 202]
-    # the arrivals the server stamped keep the trace's spacing (10 ms)
+    # the arrivals the server stamped keep the trace's spacing (1 s)
     arrived = [e["arrival_ns"] for e in read_events(out / "events.jsonl", Ev.JOB_ARRIVED)]
-    assert len(arrived) == 2 and arrived[1] - arrived[0] > 5_000_000
+    assert len(arrived) == 2 and 0.9e9 < arrived[1] - arrived[0] < 1.4e9
     with pytest.raises(FileExistsError, match="already holds a run"):
         replay(trace, cfg)
 
@@ -167,6 +167,34 @@ def test_the_client_gives_up_on_a_server_where_no_job_ends(
             asyncio.run(client.play(trace, tmp_path, f"http://127.0.0.1:{server.server_port}"))
     finally:
         server.shutdown()
+
+
+def test_a_server_that_exits_with_an_error_keeps_the_run_out_of_the_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from contextlib import ExitStack, nullcontext
+
+    from schedocr_bench import client
+
+    async def play(*_: object) -> client.Played:
+        return client.Played(0, [])
+
+    def answer(url: str, **_: object) -> SimpleNamespace:
+        return SimpleNamespace(json=lambda: {"clock_origin_ns": 0}, text="")
+
+    (tmp_path / "config.json").write_text("{}")
+    (tmp_path / "events.jsonl").write_text("")
+    monkeypatch.setattr(replay_module, "_wait_ready", lambda *_: None)
+    monkeypatch.setattr("httpx.get", answer)
+    monkeypatch.setattr(client, "play", play)
+    for code, said in ((0, []), (3, ["the server exited with 3 (server.log)"])):
+        server = SimpleNamespace(poll=lambda: None, terminate=lambda: None,
+                                 wait=lambda timeout=None, code=code: code)  # fmt: skip
+        monkeypatch.setattr(replay_module, "_server", lambda *_, s=server: nullcontext(s))
+        cfg = SimpleNamespace(out=tmp_path, pages_root=tmp_path, port=0)
+        with ExitStack() as stack:
+            found = replay_module._serve_and_play(stack, Trace((), {}), cfg)  # type: ignore[arg-type]
+        assert found == said
 
 
 class FakeServer:

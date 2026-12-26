@@ -48,6 +48,17 @@ def test_on_time_rates_count_every_arrived_job() -> None:
     assert m.goodput_pages_s == pytest.approx(11 / 40)
 
 
+def test_a_run_lasts_until_its_last_job_ends_done_or_failed() -> None:
+    page = {"ev": "page_done", "ts_ns": 0, "latency_ns": S}
+    # a page of the failed job was finished: work done, so it counts for throughput alone
+    events = [arrived("a", 1, 0), arrived("b", 3, 0), page, done("a", 10, 10, True), page,
+              {"ev": "job_failed", "ts_ns": 20 * S, "job": "b"}]  # fmt: skip
+    m = compute(events)
+    assert m.span_s == 20
+    assert m.throughput_pages_s == pytest.approx(2 / 20)
+    assert m.goodput_pages_s == pytest.approx(1 / 20)
+
+
 def test_batch_and_load_ooms_are_counted_apart() -> None:
     oom = {"ev": "oom", "ts_ns": 0, "worker": "w0", "model": "m", "room_bytes": 0}
     m = compute([{**oom, "size": 4}, {**oom, "size": 1}, {**oom, "size": 0}])
@@ -99,11 +110,16 @@ def test_provenance_names_the_commit_and_command() -> None:
     p = provenance()
     assert p["commit"] and len(p["commit"]) == 40 and isinstance(p["argv"], list)
     assert p["packages"]["numpy"] and set(p["packages"]) >= {"paddlepaddle-gpu", "paddlex"}
+    import cv2  # two packages provide it: the version is that of the module in use
+
+    assert p["packages"]["cv2"] == cv2.__version__
 
 
 def test_an_overwrite_leaves_nothing_of_the_run_before(tmp_path: Path) -> None:
     from schedocr_bench.replay import RESULT_FILES, prepare_out
 
+    # what problems() and compute() read must be among them
+    assert {"events.jsonl", "memory.json", "client.json", "verdict.json"} <= set(RESULT_FILES)
     for name in RESULT_FILES:
         (tmp_path / name).write_text("old")
     prepare_out(tmp_path, overwrite=True)
@@ -161,7 +177,9 @@ def test_the_sign_test_is_two_sided_and_exact(a: int, b: int, p: float) -> None:
     assert sign_test(a, b) == pytest.approx(p)
 
 
-def _run(path: Path, on_time: str, system: str, seed: int = 1, budget: int = 8) -> Path:
+def _run(
+    path: Path, on_time: str, system: str, seed: int = 1, budget: int = 8, **other: object
+) -> Path:
     """A run of jobs j0, j1, ...: "1" on time, "0" late."""
     path.mkdir()
     events = [{**arrived(f"j{i}", 1, 0), "ts_ns": 0} for i in range(len(on_time))]
@@ -169,7 +187,9 @@ def _run(path: Path, on_time: str, system: str, seed: int = 1, budget: int = 8) 
     (path / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
     config = {
         "trace": {"seed": seed}, "switches": {"order": system},
-        "budget_bytes": budget, "workers": 1,
+        "budget_bytes": budget, "workers": 1, "commit": "c1", "dirty": False,
+        "catalog": "c.yaml", "profile": "p.yaml", "assembly_processes": 2,
+        "metrics_scrapes": 9, **other,
     }  # fmt: skip
     (path / "config.json").write_text(json.dumps(config))
     return path
@@ -207,6 +227,16 @@ def test_compare_counts_the_jobs_only_one_run_finished_on_time(
         ((a1, a1), "the same system"),
         ((a1, other_budget), "different budgets"),
         ((a1, b1, a1, b1), "counts its jobs twice"),
+        ((a1, _run(tmp_path / "b4", "1111", "edf", dirty=True)), "uncommitted code"),
+        ((a1, _run(tmp_path / "b5", "1111", "edf", commit="c2")), "of one commit"),
+        ((a1, _run(tmp_path / "b6", "1111", "edf", profile="q.yaml")), "one profile"),
+        ((a1, _run(tmp_path / "b7", "1111", "edf", catalog="d.yaml")), "one catalog"),
+        ((a1, _run(tmp_path / "b8", "1111", "edf", assembly_processes=3)), "assembly processes"),
     ):
         refused = compare(*runs)
         assert refused.exit_code == 2 and why in said(refused), (why, said(refused))
+    # read by a monitor in one run only: said, not refused
+    unread = _run(tmp_path / "b9", "1111", "edf", metrics_scrapes=0)
+    noted = compare(a1, unread)
+    assert noted.exit_code == 0 and "during only one of a1, b9" in said(noted)
+    assert "note" not in out.output
