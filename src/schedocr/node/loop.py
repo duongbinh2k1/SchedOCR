@@ -249,7 +249,7 @@ class Node:
         now = self._now()
         self._progress_ns = now
         if not self._live(page):
-            return  # its job failed meanwhile (its id may have come back with a new job)
+            return  # its job failed meanwhile
         try:
             done = item.future.result()
         except Exception as e:
@@ -281,9 +281,8 @@ class Node:
             sink.on_page(item.page, done.result)
 
     def _live(self, page: Page) -> bool:
-        """The page belongs to a job still in the run: the same object, not just the same id,
-        since a client may submit a failed job's id again while its assembly is under way."""
-        return self._pages.get(page.page_id) is page
+        """The page belongs to a job still in the run (a job id is used once in a run)."""
+        return page.page_id in self._pages
 
     def _forget_job_pages(self, job_id: JobId) -> None:
         for page_id in [p for p, page in self._pages.items() if page.job_id == job_id]:

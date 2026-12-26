@@ -50,7 +50,15 @@ from schedocr.core.contracts import (
 )
 from schedocr.core.jobs import Task
 from schedocr.core.kinds import TaskKind
-from schedocr.workflow.base import Block, NeedsTasks, PageDocument, PageOutputs, TaskRequest
+from schedocr.workflow.base import (
+    Block,
+    NeedsTasks,
+    PageDocument,
+    PageOutputs,
+    Role,
+    TaskRequest,
+    figure_link,
+)
 from schedocr.workflow.ppstructure.inputs import paint_white
 from schedocr.workflow.ppstructure.workflow import MASK_ATTR, TABLE_LABELS, clip
 
@@ -66,6 +74,20 @@ MARKDOWN_IGNORE_LABELS = (
     "footer_image",
     "aside_text",
 )
+# The layout model's labels that are not plain text.
+ROLES = {
+    "doc_title": Role.TITLE,
+    "paragraph_title": Role.HEADING,
+    **dict.fromkeys(("content", "reference", "abstract", "algorithm"), Role.LINES),
+    "table": Role.TABLE,
+    "formula": Role.FORMULA,
+    "formula_number": Role.FORMULA_NUMBER,
+    **dict.fromkeys(("image", "chart", "seal"), Role.FIGURE),
+    **dict.fromkeys(
+        ("figure_title", "table_title", "chart_title", "vision_footnote"), Role.CAPTION
+    ),
+    **dict.fromkeys(MARKDOWN_IGNORE_LABELS, Role.MARGIN),
+}
 TEXT_REC_SCORE_THRESH = 0.0
 JPEG_QUALITY = 90  # of the figures cut from a page
 # ``SortQuadBoxes``: lines whose top-left corners are this close in y form one row.
@@ -181,12 +203,11 @@ class PaddleXAssembler:
         text = str(markdown["markdown_texts"])
         # PaddleX also hands over the crops of tables and formulas, which nothing links to
         images = {
-            path: _jpeg(img) for path, img in markdown["markdown_images"].items() if path in text
+            _name(path): _jpeg(img)
+            for path, img in markdown["markdown_images"].items()
+            if path in text
         }
-        blocks = tuple(
-            Block(b.label, _int_box(b.bbox), b.content, _image_of(b, images)) for b in parsing
-        )
-        return PageDocument(text, blocks, images)
+        return PageDocument(text, tuple(_block(b, images) for b in parsing), images)
 
 
 def _jpeg(image: Any) -> bytes:
@@ -196,9 +217,23 @@ def _jpeg(image: Any) -> bytes:
     return out.getvalue()
 
 
-def _image_of(block: Any, images: Mapping[str, bytes]) -> str | None:
-    path = None if block.image is None else str(block.image["path"])
-    return path if path in images else None
+def _name(path: str) -> str:
+    """The name of a figure PaddleX links at ``path``."""
+    name = path.rpartition("/")[2]
+    if path != figure_link(name):
+        raise ValueError(f"PaddleX links a figure at {path}, not at {figure_link(name)}")
+    return name
+
+
+def _block(block: Any, images: Mapping[str, bytes]) -> Block:
+    image = None if block.image is None else _name(str(block.image["path"]))
+    return Block(
+        block.label,
+        ROLES.get(block.label, Role.TEXT),
+        _int_box(block.bbox),
+        block.content,
+        image if image in images else None,
+    )
 
 
 def _parts(page: PageOutputs) -> _Parts:

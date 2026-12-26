@@ -4,6 +4,7 @@ import * as api from "./api.js";
 import { Chart } from "./chart.js";
 import { el, gib, seconds, svg } from "./dom.js";
 import { parse } from "./metrics.js";
+import { Poller } from "./poll.js";
 
 const POLL_MS = 2000;
 const KEPT_MS = 180_000; // the memory chart
@@ -41,43 +42,27 @@ const card = (name, cls, ...content) =>
 
 export class Engine {
   #root;
-  #onAnswer;
+  #poller;
   #samples = []; // { at, metrics }, of the last KEPT_MS
   #parts = null; // what is updated, once the page is built
   #info = null;
-  #timer = null;
-  #visible = false;
 
   constructor(root, onAnswer) {
     this.#root = root;
-    this.#onAnswer = onAnswer;
-    document.addEventListener("visibilitychange", () => this.#poll());
+    this.#poller = new Poller({
+      ask: () => Promise.all([api.info(), api.metricsText()]),
+      take: ([info, text]) => this.#take(info, parse(text)),
+      wait: () => POLL_MS,
+      onAnswer,
+    });
   }
 
   show() {
-    this.#visible = true;
-    this.#poll();
+    this.#poller.start();
   }
 
   hide() {
-    this.#visible = false;
-    clearTimeout(this.#timer);
-  }
-
-  async #poll() {
-    clearTimeout(this.#timer);
-    if (document.hidden || !this.#visible) return;
-    try {
-      const [info, text] = await Promise.all([api.info(), api.metricsText()]);
-      this.#onAnswer(true);
-      this.#take(info, parse(text));
-    } catch (e) {
-      if (!(e instanceof api.ApiError)) throw e;
-      this.#onAnswer(e.status !== 0);
-    } finally {
-      clearTimeout(this.#timer);
-      if (this.#visible) this.#timer = setTimeout(() => this.#poll(), POLL_MS);
-    }
+    this.#poller.stop();
   }
 
   #take(info, metrics) {
@@ -143,7 +128,7 @@ export class Engine {
     const others = Object.keys(this.#info.models).filter((k) => !STEPS.some((s) => s.kind === k));
     const step = ({ kind, name, column, row }) => {
       const waiting = el("strong", {}, "0");
-      const node = el("div", { class: "step", style: column ? { "grid-column": column, "grid-row": row } : {} },
+      const node = el("div", { class: "step", style: { "--column": column, "--row": row } },
         el("span", { class: "name" }, name), waiting,
         el("span", { class: "muted" }, kind === null ? "pages, on the CPU" : "waiting"));
       parts.steps.set(kind, { node, waiting });
@@ -165,7 +150,7 @@ export class Engine {
       lines.append(path);
     }
     return el("div", { class: "pipeline" }, lines, known.map(step),
-      others.map((kind) => step({ kind, name: kind.replaceAll("_", " ") })));
+      others.map((kind) => step({ kind, name: kind.replaceAll("_", " "), column: "auto", row: "auto" })));
   }
 
   #worker(id, m, parts) {

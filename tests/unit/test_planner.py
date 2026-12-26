@@ -688,26 +688,6 @@ def test_a_worker_s_overhead_must_fit_its_budget(overhead: int) -> None:
         WorkerSpec(W0, 1000, overhead)
 
 
-def test_a_late_oom_of_a_failed_job_does_not_fail_its_resubmission() -> None:
-    from planner_support import execute as run_command
-    from planner_support import planner as make_planner
-
-    p = make_planner("B1")
-    p.submit(job("a"), 0)
-    now = 0
-    while True:
-        now += 10
-        [cmd] = p.step(now)
-        if isinstance(cmd, Run):
-            break
-        p.on_result(run_command(cmd), now)
-    p.fail_job(cmd.tasks[0].job_id, "unreadable page", now)
-    p.submit(job("a"), now + 1)  # the client sends the same id again
-    p.take_events()
-    p.on_result(RunOom(cmd.worker, cmd.model, cmd.tasks), now + 2)  # the old run's result
-    assert not [e for e in p.take_events() if e.ev is Ev.JOB_FAILED]
-
-
 def test_a_model_s_next_use_is_its_queue_head_or_its_parents_work() -> None:
     p = planner("P", budget=10_000)
     p.submit(job("late", arrival_ns=50), 50)

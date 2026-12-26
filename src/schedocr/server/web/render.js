@@ -4,34 +4,13 @@
 
 import { el } from "./dom.js";
 
-const GROUPS = {
-  title: ["doc_title", "paragraph_title"],
-  table: ["table"],
-  formula: ["formula", "formula_number"],
-  figure: ["image", "chart", "seal", "figure_title", "table_title", "chart_title"],
-  margin: [
-    "header", "footer", "number", "footnote", "vision_footnote", "aside_text",
-    "header_image", "footer_image",
-  ],
-};
-// not part of the text: the Markdown leaves these out too
-const LEFT_OUT = new Set([
-  "header", "footer", "number", "footnote", "aside_text", "header_image", "footer_image",
-]);
-const KEEP_LINES = new Set(["content", "reference", "abstract", "algorithm"]);
 const TABLE_TAGS = new Set(["TABLE", "THEAD", "TBODY", "TFOOT", "TR", "TD", "TH"]);
-const FIGURE_LINK = /^imgs\/[\w.-]+$/;
+const FIGURE_LINK = /^imgs\/[\w.-]+$/; // as the server names them
 // commands the formula model writes and KaTeX does not know
 const MACROS = { "\\boldmath": "", "\\unboldmath": "", "\\upmu": "\\mu" };
 // $...$ as Pandoc reads it (no space inside the dollars, no digit after them), so that prices
 // stay prices; $$...$$ anywhere
 const MATH = /\$\$([^$]+)\$\$|\$(?!\s)([^$\n]*[^$\s])\$(?!\d)/g;
-
-export function group(label) {
-  return Object.keys(GROUPS).find((g) => GROUPS[g].includes(label)) ?? "text";
-}
-
-export const labelName = (label) => label.replaceAll("_", " ");
 
 export function math(latex, display) {
   const node = el(display ? "div" : "span", { class: "math" });
@@ -79,31 +58,25 @@ function table(html, figureUrl) {
   return el("div", { class: "wide" }, [...body.childNodes].flatMap(copy));
 }
 
-// The element of a block; null if it has nothing to show.
-export function block({ label, content, image }, figureUrl) {
+// The element of a block, by its role (workflow/base.py); null if it has nothing to show.
+export function block({ role, content, image }, figureUrl) {
   const text = content.trim();
   if (image) {
     return el("figure", {}, el("img", { src: figureUrl(image), alt: text.slice(0, 300) }));
   }
-  if (!text || group(label) === "figure" && ["image", "chart", "seal"].includes(label)) return null;
-  switch (label) {
-    case "doc_title":
+  if (!text) return null;
+  switch (role) {
+    case "title":
       return el("h2", {}, inline(text));
-    case "paragraph_title":
+    case "heading":
       return el("h3", {}, inline(text));
     case "table":
       return table(text, figureUrl);
     case "formula":
       return math(text, true);
-    case "formula_number":
-      return el("p", { class: "number" }, text);
-    default: {
-      const cls = [
-        LEFT_OUT.has(label) ? "leftout" : "",
-        /_title$|vision_footnote/.test(label) ? "caption" : "",
-        KEEP_LINES.has(label) ? "lines" : "",
-      ];
-      return el("p", { class: cls.filter(Boolean).join(" ") || null }, inline(text));
-    }
+    case "figure": // what was read inside one that could not be cut out
+      return null;
+    default: // text, lines, caption, formula_number, margin: styled by their role
+      return el("p", {}, inline(text));
   }
 }

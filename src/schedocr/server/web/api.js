@@ -36,9 +36,9 @@ export const info = () => json("/info");
 export const metricsText = async () => (await ask("/metrics")).text();
 export const archive = (job) => `${of(job)}/archive`;
 // Images are told apart by their address: with the time the job came in, one with the same id
-// (after a restart, say) has others. px: the longest side at most.
-export const pageImage = ({ job, submitted }, page, px = 1800) =>
-  `${of(job)}/pages/${page}/image?px=${px}&v=${submitted}`;
+// (of a server started again) has others. px: the longest side at most, if not the server's own.
+export const pageImage = ({ job, submitted }, page, px = null) =>
+  `${of(job)}/pages/${page}/image?v=${submitted}${px ? `&px=${px}` : ""}`;
 export const figure = ({ job, submitted }, page, link) =>
   `${of(job)}/pages/${page}/${link}?v=${submitted}`;
 

@@ -1,10 +1,15 @@
 """Accepting a job: its files go to a folder of their own (``Spool``), their pages are
 measured from the file headers, and the job is stamped with the arrival time its request came
 in at and the deadline the SLO gives it.
+
+A job id names one job for as long as the server runs, also after the job is forgotten. So
+whoever still hears of a job that is gone (a client, the node, a cache) never takes another
+for it.
 """
 
 from __future__ import annotations
 
+import itertools
 import re
 import shutil
 import threading
@@ -42,6 +47,10 @@ class RejectedError(ValueError):
         self.status = status
 
 
+def _used(job_id: str) -> RejectedError:
+    return RejectedError(409, f"job id {job_id} was used before")
+
+
 @dataclass(frozen=True, slots=True)
 class Upload:
     name: str  # the client's file name
@@ -60,58 +69,59 @@ class Intake:
         self._queue = queue
         self._store = store
         self._slo = slo
-        self._lock = threading.Lock()
-        self._auto = 0
+        self._lock = threading.Lock()  # of the ids
+        self._ids: set[str] = set()  # of every job there was, and those being accepted
+        self._numbers = itertools.count(1)
 
     def check_id(self, wanted: str | None) -> None:
-        """Refuse a bad or taken job id (before the request body is read)."""
+        """Refuse a bad job id, or a used one (before the request body is read)."""
         if wanted is None:
             return
         if not JOB_ID.fullmatch(wanted):
             raise RejectedError(
                 400, f"a job id is 1-64 of A-Z a-z 0-9 _ . -, from a letter or digit: {wanted!r}"
             )
-        if self._store.taken(wanted):
-            raise RejectedError(409, f"job {wanted} exists")
+        with self._lock:
+            if wanted in self._ids:
+                raise _used(wanted)
 
     def accept(self, uploads: Sequence[Upload], wanted: str | None, arrival_ns: int) -> Job:
         """A job of the uploaded files' pages, in order, arrived at ``arrival_ns``."""
         self.check_id(wanted)
         if not uploads:
             raise RejectedError(400, "a job needs at least one file")
-        with self._lock:
-            job_id = wanted if wanted is not None else self._new_id()
-            folder = self._spool.open(job_id)
-        if folder is None:  # being accepted by another request
-            raise RejectedError(409, f"job {job_id} exists")
-        added = False
+        job_id = self._take_id(wanted)
         try:
-            pages, refs = self._pages(JobId(job_id), uploads, folder)
-            job = Job.arrive(JobId(job_id), tuple(pages), arrival_ns, self._slo)
+            pages, refs = self._pages(job_id, uploads, self._spool.open(job_id))
+            job = Job.arrive(job_id, tuple(pages), arrival_ns, self._slo)
             self._spool.add_pages(job_id, refs)
-            if not self._store.add(job, [Path(u.name).name for u in uploads]):
-                raise RejectedError(409, f"job {job_id} exists")
-            added = True
+            self._store.add(job, [Path(u.name).name for u in uploads])
             self._queue.put(job)
-        except BaseException:
-            if added:
-                self._store.discard(job_id)
+        except BaseException:  # there was no such job: its id is free again
+            self._store.discard(job_id)
             self._spool.drop(job_id)
+            with self._lock:
+                self._ids.discard(job_id)
             raise
         return job
 
-    def _new_id(self) -> str:
-        while True:
-            self._auto += 1
-            job_id = f"job-{self._auto}"
-            if not self._store.taken(job_id) and not self._spool.has(job_id):
-                return job_id
+    def _take_id(self, wanted: str | None) -> JobId:
+        with self._lock:
+            if wanted is None:
+                names = (f"job-{n}" for n in self._numbers)
+                job_id = next(name for name in names if name not in self._ids)
+            elif wanted in self._ids:  # by a request since check_id
+                raise _used(wanted)
+            else:
+                job_id = wanted
+            self._ids.add(job_id)
+            return JobId(job_id)
 
     def _pages(
         self, job_id: JobId, uploads: Sequence[Upload], folder: Path
-    ) -> tuple[list[Page], dict[PageId, PageRef]]:
+    ) -> tuple[list[Page], list[PageRef]]:
         pages: list[Page] = []
-        refs: dict[PageId, PageRef] = {}
+        refs: list[PageRef] = []
         pixels = 0
         for n, upload in enumerate(uploads):
             name = Path(upload.name).name  # no directories from the client
@@ -147,7 +157,7 @@ class Intake:
                     )
                 page = Page(PageId(f"{job_id}-p{index}"), job_id, index, info.width, info.height)
                 pages.append(page)
-                refs[page.page_id] = info.ref
+                refs.append(info.ref)
         if not pages:
             raise RejectedError(400, "the files hold no page")
         return pages, refs

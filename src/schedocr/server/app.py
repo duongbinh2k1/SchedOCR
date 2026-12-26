@@ -3,7 +3,8 @@
     GET    /                  the web interface (its files under /ui/)
     POST   /jobs[?id=...]     multipart, one or more ``file`` parts (PDFs, images): a job of
                               their pages in order -> 202 {"job", "pages", "deadline_in_s"}
-                              (400 bad id or files, 409 id taken, 411 no Content-Length,
+                              (400 bad id or files, 409 an id used before, also by a job
+                              forgotten since, 411 no Content-Length,
                               413 too large: bytes, pages or pixels, 415 not a PDF or
                               image, 503 not taking jobs)
     GET    /jobs[?last=N]     how many jobs are queued, running, done, failed; with ``last``,
@@ -34,7 +35,7 @@ from __future__ import annotations
 import hashlib
 import time
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import IO, Any
 from urllib.parse import quote
@@ -52,15 +53,18 @@ from schedocr.pages import VIEW_PX
 from schedocr.server.archive import write_archive
 from schedocr.server.assets import CONTENT_SECURITY_POLICY, INDEX, load_assets
 from schedocr.server.intake import MAX_PAGES, Intake, RejectedError, Upload
-from schedocr.server.jobs import JobStore, ShuttingDownError, State
+from schedocr.server.jobs import JobRecord, JobStore, ShuttingDownError, State
 from schedocr.server.spool import Spool
 from schedocr.server.views import Draw
+from schedocr.workflow.base import PageDocument, figure_link
 
 FILE_FIELD = "file"
 # Large documents: a few hundred page images.
 MAX_FILES = 1000
 MAX_UPLOAD_BYTES = 1 << 30
 MAX_LISTED = 1000  # jobs in one answer
+# Asked for the result of a job that is not done: try later, or there will be none.
+NO_RESULT = {State.QUEUED: 409, State.RUNNING: 409, State.FAILED: 410}
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,40 +127,41 @@ def make_app(
         )
 
     async def counts(request: Request) -> Response:
-        body: dict[str, Any] = dict(store.counts())
+        body: dict[str, Any] = {str(state): n for state, n in store.counts().items()}
         if "last" in request.query_params:
             last = _number(request.query_params["last"], MAX_LISTED)
             if last is None:
                 return _error(400, f"last is a number up to {MAX_LISTED}")
-            body["jobs"] = store.latest(last, clock())
+            now = clock()
+            body["jobs"] = [_status(job, now) for job in store.latest(last)]
         return JSONResponse(body)
 
     async def status(request: Request) -> Response:
-        body = store.status(request.path_params["job"], clock())
-        return _error(404, "no such job") if body is None else JSONResponse(body)
+        job = store.get(request.path_params["job"])
+        return _error(404, "no such job") if job is None else JSONResponse(_status(job, clock()))
 
     async def result(request: Request) -> Response:
-        found = store.result(request.path_params["job"], clock())
+        found = store.result(request.path_params["job"])
         if found is None:
             return _error(404, "no such job")
-        state, body = found
-        # not done yet: 409, try later; failed: 410, there will be no result
-        code = {State.DONE: 200, State.FAILED: 410}.get(state, 409)
-        return JSONResponse(body, status_code=code)
+        job, documents = found
+        if job.state is not State.DONE:
+            return JSONResponse(_status(job, clock()), status_code=NO_RESULT[job.state])
+        return JSONResponse(_result(job, documents))
 
     async def archive(request: Request) -> Response:
-        job = request.path_params["job"]
-        found = store.result(job, clock())
+        found = store.result(request.path_params["job"])
         if found is None:
             return _error(404, "no such job")
-        state, body = found
-        if state is not State.DONE:
-            return _error(410 if state is State.FAILED else 409, f"the job is {state}")
-        status = store.status(job, clock())
-        files = [] if status is None else status["files"]
-        name = Path(files[0]).stem if len(files) == 1 else job
+        job, documents = found
+        if job.state is not State.DONE:
+            return _error(NO_RESULT[job.state], f"the job is {job.state}")
+        name = Path(job.files[0]).stem if len(job.files) == 1 else job.job
         file = await run_in_threadpool(
-            write_archive, name, body["pages"], lambda index: spool.figures(job, index)
+            write_archive,
+            name,
+            [(index, doc.markdown) for index, doc in sorted(documents.items())],
+            lambda index: spool.figures(job.job, index),
         )
         return StreamingResponse(
             _chunks(file),
@@ -248,7 +253,7 @@ def make_app(
             Route("/jobs/{job}/result", result, methods=["GET"]),
             Route("/jobs/{job}/archive", archive, methods=["GET"]),
             Route("/jobs/{job}/pages/{page}/image", page_image, methods=["GET"]),
-            Route("/jobs/{job}/pages/{page}/imgs/{name}", figure, methods=["GET"]),
+            Route("/jobs/{job}/pages/{page}/" + figure_link("{name}"), figure, methods=["GET"]),
             Route("/ready", is_ready),
             Route("/info", describe),
             Route("/metrics", prometheus),
@@ -288,6 +293,40 @@ class _Observed:
             self._on_request(Answered(route, scope["method"], path, status, seconds))
 
 
+def _status(job: JobRecord, now_ns: int) -> dict[str, Any]:
+    return {
+        "job": job.job,
+        "files": list(job.files),
+        "submitted": job.submitted,
+        "state": str(job.state),
+        "pages": len(job.sizes),
+        "pages_done": job.pages_done,
+        "deadline_in_s": (job.deadline_ns - now_ns) / NS_PER_S,  # negative once passed
+        "latency_s": None if job.latency_ns is None else job.latency_ns / NS_PER_S,
+        "on_time": job.on_time,
+        "reason": job.reason,
+    }
+
+
+def _result(job: JobRecord, documents: Mapping[int, PageDocument]) -> dict[str, Any]:
+    return {
+        "job": job.job,
+        "pages": [
+            {
+                "index": index,
+                "width": job.sizes[index][0],
+                "height": job.sizes[index][1],
+                "markdown": doc.markdown,
+                # a figure as the Markdown links it
+                "blocks": [
+                    {**asdict(b), "image": b.image and figure_link(b.image)} for b in doc.blocks
+                ],
+            }
+            for index, doc in sorted(documents.items())
+        ],
+    }
+
+
 def _number(text: str, most: int) -> int | None:
     """What a client wrote, if it is a whole number from 0 to ``most``."""
     if not (text.isascii() and text.isdigit() and len(text) <= len(str(most))):
@@ -303,8 +342,8 @@ def _has(request: Request, etag: str) -> bool:
 def _file(
     data: bytes, media_type: str, etag: str, headers: Mapping[str, str] | None = None
 ) -> Response:
-    """To be asked for again each time, and sent again only if it changed: a job id may come
-    back with another document."""
+    """To be asked for again each time, and sent again only if it changed: the server may have
+    been started again, and the job id be another document's."""
     return Response(
         data,
         media_type=media_type,

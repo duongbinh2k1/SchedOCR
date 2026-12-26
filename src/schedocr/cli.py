@@ -260,7 +260,10 @@ def parse(
     with ExitStack() as stack:
         node = stack.enter_context(start_node(cfg, lambda page: render(refs[page.page_id])))
         failures = Failures()
-        sinks: list[NodeSink] = [stack.enter_context(DocumentWriter(out, refs)), failures]
+        sinks: list[NodeSink] = [
+            stack.enter_context(DocumentWriter(out, lambda page: refs[page.page_id])),
+            failures,
+        ]
         if events:
             sinks.append(LogSink(stack.enter_context(EventLog(out / "events.jsonl", "parse"))))
         node.serve(ScheduledJobs(arrivals), sinks)
@@ -306,7 +309,8 @@ def serve(
     import math
 
     from schedocr.lifecycle import exit_with_parent as watch_parent
-    from schedocr.server.run import ServeConfig, setup_logging
+    from schedocr.server.log import setup_logging
+    from schedocr.server.run import ServeConfig
     from schedocr.server.run import serve as run_server
 
     if exit_with_parent:

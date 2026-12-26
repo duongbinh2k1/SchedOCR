@@ -20,7 +20,7 @@ from schedocr.core.contracts import (
 from schedocr.core.ids import JobId, PageId, TaskId
 from schedocr.core.jobs import Page, Task
 from schedocr.core.kinds import TaskKind
-from schedocr.workflow.base import NeedsTasks, PageDocument, PageOutputs
+from schedocr.workflow.base import NeedsTasks, PageDocument, PageOutputs, Role, figure_link
 
 pytestmark = pytest.mark.slow
 
@@ -161,9 +161,13 @@ def test_a_figure_is_cut_from_the_page_and_named_as_the_markdown_links_it() -> N
     image[480:580, 100:300] = (0, 0, 255)  # red, as BGR
     doc = PaddleXAssembler().assemble(PageOutputs(PAGE, page.tasks, outputs), image, final=True)
     assert isinstance(doc, PageDocument)
-    [(link, data)] = doc.images.items()  # and no crop of the formula, which nothing links to
-    assert f'src="{link}"' in doc.markdown
+    [(name, data)] = doc.images.items()  # and no crop of the formula, which nothing links to
+    assert f'src="{figure_link(name)}"' in doc.markdown
     cut = Image.open(io.BytesIO(data))
     red, green, blue = cut.convert("RGB").getpixel((100, 50))  # type: ignore[misc]
     assert cut.size == (200, 100) and red > 240 and green < 15 and blue < 15
-    assert {b.label: b.image for b in doc.blocks} == {"text": None, "formula": None, "image": link}
+    assert {b.label: (b.role, b.image) for b in doc.blocks} == {
+        "text": (Role.TEXT, None),
+        "formula": (Role.FORMULA, None),
+        "image": (Role.FIGURE, name),
+    }

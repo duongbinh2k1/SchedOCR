@@ -1,23 +1,22 @@
 """The server's two sides of a job: ``QueuedJobs`` hands accepted jobs to the node loop,
 ``JobStore`` follows them through the node's events and keeps their documents.
 
-Both are shared between the HTTP thread and the node thread, behind a lock each.
+Both are used by the HTTP threads and the node's, behind a lock each.
 """
 
 from __future__ import annotations
 
 import threading
 import time
-from collections import deque
-from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass, field, replace
+from collections import Counter, deque
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from itertools import islice
 from typing import Any
 
 from schedocr.core.events import Ev, Event
 from schedocr.core.jobs import Job
-from schedocr.core.units import NS_PER_S
 from schedocr.workflow.base import PageDocument, PageOutputs
 
 # How often the node loop looks for new jobs while it has nothing else to do: the most an
@@ -76,126 +75,95 @@ class State(StrEnum):
     FAILED = "failed"
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class JobRecord:
+    """What the server knows of a job, at one moment."""
+
     job: str
-    pages: int
-    arrival_ns: int
-    deadline_ns: int
     files: tuple[str, ...]  # the client's names
     sizes: tuple[tuple[int, int], ...]  # width and height of each page
+    arrival_ns: int
+    deadline_ns: int
     submitted: float  # wall clock, Unix time
     state: State = State.QUEUED
     pages_done: int = 0
     latency_ns: int | None = None
     on_time: bool | None = None
-    reason: str | None = None
-    documents: dict[int, PageDocument] = field(default_factory=dict)
-    claimed: bool = False  # ended, and its result (or, if it failed, its status) was asked for
+    reason: str | None = None  # of a failed one
 
     @property
     def ended(self) -> bool:
         return self.state in (State.DONE, State.FAILED)
 
-    def status(self, now_ns: int) -> dict[str, Any]:
-        return {
-            "job": self.job,
-            "files": list(self.files),
-            "submitted": self.submitted,
-            "state": str(self.state),
-            "pages": self.pages,
-            "pages_done": self.pages_done,
-            "deadline_in_s": (self.deadline_ns - now_ns) / NS_PER_S,  # negative once passed
-            "latency_s": None if self.latency_ns is None else self.latency_ns / NS_PER_S,
-            "on_time": self.on_time,
-            "reason": self.reason,
-        }
-
-    def result(self) -> dict[str, Any]:
-        return {
-            "job": self.job,
-            "pages": [
-                {
-                    "index": i,
-                    "width": self.sizes[i][0],
-                    "height": self.sizes[i][1],
-                    "markdown": d.markdown,
-                    "blocks": [asdict(b) for b in d.blocks],
-                }
-                for i, d in sorted(self.documents.items())
-            ],
-        }
-
 
 class JobStore:
     """A node sink: every accepted job's state and, once done, its documents. Ended jobs are
     kept until a client forgets them, or until more than ``keep_ended`` have ended (the
-    oldest go first). ``on_drop`` is told of every job dropped, before its id can be taken
-    again (it is called with the store locked: it must not call the store)."""
+    oldest go first); ``on_drop`` is told of each that goes."""
 
     def __init__(
         self, keep_ended: int = 10_000, on_drop: Callable[[str], None] = lambda job_id: None
     ) -> None:
         self._lock = threading.Lock()
-        self._jobs: dict[str, JobRecord] = {}
-        self._ended: deque[tuple[str, JobRecord]] = deque()
+        self._jobs: dict[str, JobRecord] = {}  # in the order they were accepted
+        self._documents: dict[str, dict[int, PageDocument]] = {}  # by page index
+        self._ended: dict[str, None] = {}  # in the order they ended
+        # ended, and no client has heard of it: the result of a done job was not asked for,
+        # nor, of a failed one, its state
+        self._unclaimed: set[str] = set()
         self._keep_ended = keep_ended
         self._on_drop = on_drop
 
-    def add(self, job: Job, files: Sequence[str] = ()) -> bool:
-        """Record an accepted job; False if its id is taken."""
+    def add(self, job: Job, files: Sequence[str] = ()) -> None:
+        """An accepted job; its id was never used before."""
+        record = JobRecord(
+            job.job_id,
+            tuple(files),
+            tuple((p.width, p.height) for p in job.pages),
+            job.arrival_ns,
+            job.deadline_ns,
+            time.time(),
+        )
         with self._lock:
-            if job.job_id in self._jobs:
-                return False
-            self._jobs[job.job_id] = JobRecord(
-                job.job_id,
-                len(job.pages),
-                job.arrival_ns,
-                job.deadline_ns,
-                tuple(files),
-                tuple((p.width, p.height) for p in job.pages),
-                time.time(),
-            )
-            return True
+            self._jobs[job.job_id] = record
+            self._documents[job.job_id] = {}
 
     def discard(self, job_id: str) -> None:
-        """Drop a job that was recorded but never queued."""
+        """Drop a job that was never queued, if it was recorded."""
         with self._lock:
-            self._jobs.pop(job_id, None)
+            self._drop(job_id)
 
-    def taken(self, job_id: str) -> bool:
-        with self._lock:
-            return job_id in self._jobs
+    # --- for clients -------------------------------------------------------------------------
 
-    def status(self, job_id: str, now_ns: int) -> dict[str, Any] | None:
-        """The job's state now; None if unknown."""
+    def get(self, job_id: str) -> JobRecord | None:
         with self._lock:
             record = self._jobs.get(job_id)
-            if record is None:
-                return None
-            return self._told(record, now_ns)
+            if record is not None:
+                self._told(record)
+            return record
 
-    def latest(self, n: int, now_ns: int) -> list[dict[str, Any]]:
-        """The states of the ``n`` jobs accepted last, the newest first."""
+    def latest(self, n: int) -> list[JobRecord]:
+        """The ``n`` jobs accepted last, the newest first."""
         with self._lock:
-            return [self._told(r, now_ns) for r in islice(reversed(self._jobs.values()), n)]
+            records = list(islice(reversed(self._jobs.values()), n))
+            for record in records:
+                self._told(record)
+            return records
 
-    @staticmethod
-    def _told(record: JobRecord, now_ns: int) -> dict[str, Any]:
-        """The status of a record, about to be given to a client."""
+    def _told(self, record: JobRecord) -> None:
+        """A client is told the job's state."""
         if record.state is State.FAILED:
-            record.claimed = True  # there is no result to ask for
-        return record.status(now_ns)
+            self._unclaimed.discard(record.job)  # there is no result to ask for
 
-    def result(self, job_id: str, now_ns: int) -> tuple[State, dict[str, Any]] | None:
-        """The job's documents if it is done, else its status; None if unknown."""
+    def result(self, job_id: str) -> tuple[JobRecord, Mapping[int, PageDocument]] | None:
+        """The job and, once it is done, its documents by page index; None if unknown."""
         with self._lock:
             record = self._jobs.get(job_id)
             if record is None:
                 return None
-            body = record.result() if record.state is State.DONE else record.status(now_ns)
-            record.claimed = record.ended
-            return record.state, body
+            self._unclaimed.discard(job_id)
+            done = record.state is State.DONE
+            return record, dict(self._documents[job_id]) if done else {}
 
     def forget(self, job_id: str) -> bool | None:
         """Drop an ended job and its documents: True; False if it has not ended; None if
@@ -206,60 +174,73 @@ class JobStore:
                 return None
             if not record.ended:
                 return False
-            del self._jobs[job_id]
-            record.documents.clear()  # the record itself stays queued in _ended until its turn
-            self._on_drop(job_id)
-            return True
+            self._drop(job_id)
+        self._on_drop(job_id)
+        return True
 
     def unclaimed(self) -> int:
-        """Ended jobs no client has heard of: a done job whose result, or a failed one whose
-        status or result, was not asked for (nor the job forgotten)."""
+        """Ended jobs no client has heard of."""
         with self._lock:
-            return sum(r.ended and not r.claimed for r in self._jobs.values())
+            return len(self._unclaimed)
 
-    def counts(self) -> dict[str, int]:
+    def counts(self) -> dict[State, int]:
         with self._lock:
-            counts = {str(s): 0 for s in State}
-            for record in self._jobs.values():
-                counts[str(record.state)] += 1
-            return counts
+            counted = Counter(r.state for r in self._jobs.values())
+        return {state: counted[state] for state in State}
 
-    # --- node sink -------------------------------------------------------------------------
+    def _drop(self, job_id: str) -> None:
+        self._jobs.pop(job_id, None)
+        self._documents.pop(job_id, None)
+        self._ended.pop(job_id, None)
+        self._unclaimed.discard(job_id)
+
+    # --- node sink ---------------------------------------------------------------------------
 
     def on_event(self, event: Event) -> None:
-        if event.ev not in (Ev.JOB_ARRIVED, Ev.PAGE_DONE, Ev.JOB_DONE, Ev.JOB_FAILED):
-            return
-        job_id = str(event.fields["job"])
+        f = event.fields
+        gone: list[str] = []
         with self._lock:
-            record = self._jobs.get(job_id)
-            if record is None:
-                return
             match event.ev:
                 case Ev.JOB_ARRIVED:
-                    record.state = State.RUNNING
+                    self._change(f["job"], state=State.RUNNING)
                 case Ev.PAGE_DONE:
-                    record.pages_done += 1
+                    self._change(f["job"], pages_done=self._jobs[f["job"]].pages_done + 1)
                 case Ev.JOB_DONE:
-                    record.state = State.DONE
-                    record.latency_ns = int(event.fields["latency_ns"])
-                    record.on_time = bool(event.fields["on_time"])
+                    self._change(
+                        f["job"],
+                        state=State.DONE,
+                        latency_ns=f["latency_ns"],
+                        on_time=f["on_time"],
+                    )
+                    gone = self._ended_now(f["job"])
                 case Ev.JOB_FAILED:
-                    record.state = State.FAILED
-                    record.latency_ns = int(event.fields["latency_ns"])
-                    record.on_time = False
-                    record.reason = str(event.fields["reason"])
-                    record.documents.clear()
-            if record.ended:
-                self._ended.append((job_id, record))
-                while len(self._ended) > self._keep_ended:
-                    old, old_record = self._ended.popleft()
-                    if self._jobs.get(old) is old_record:  # not forgotten and reused since
-                        del self._jobs[old]
-                        self._on_drop(old)
+                    self._change(
+                        f["job"],
+                        state=State.FAILED,
+                        latency_ns=f["latency_ns"],
+                        on_time=False,
+                        reason=f["reason"],
+                    )
+                    self._documents[f["job"]].clear()
+                    gone = self._ended_now(f["job"])
+                case _:
+                    pass
+        for job_id in gone:
+            self._on_drop(job_id)
+
+    def _change(self, job_id: str, **changes: Any) -> None:
+        self._jobs[job_id] = replace(self._jobs[job_id], **changes)
+
+    def _ended_now(self, job_id: str) -> list[str]:
+        """The jobs that go to make room for it, already dropped."""
+        self._ended[job_id] = None
+        self._unclaimed.add(job_id)
+        gone = list(islice(self._ended, max(0, len(self._ended) - self._keep_ended)))
+        for old in gone:
+            self._drop(old)
+        return gone
 
     def on_page(self, page: PageOutputs, doc: PageDocument) -> None:
         with self._lock:
-            record = self._jobs.get(page.page.job_id)
-            if record is not None:
-                # the figures are on disk (Spool), not here
-                record.documents[page.page.index] = replace(doc, images={})
+            # the figures are on disk (Spool), not here
+            self._documents[page.page.job_id][page.page.index] = replace(doc, images={})

@@ -4,14 +4,17 @@ import * as api from "./api.js";
 import { count, el, icon } from "./dom.js";
 import { active, address, chip, key, pages, title } from "./jobs.js";
 
-const ACCEPTED = /\.(pdf|png|jpe?g|bmp|tiff?|webp)$/i;
+// The files the server takes (server/intake.py).
+const TYPES = [".pdf", ".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"];
 const THUMBNAIL_PX = 480;
+
+const accepted = (file) => TYPES.some((type) => file.name.toLowerCase().endsWith(type));
 
 // A page on its way from an image to text: its blocks marked in the colours of the viewer.
 function picture() {
-  const kinds = ["title", "text", "figure", "text", "table", "formula"];
+  const roles = ["title", "text", "figure", "text", "table", "formula"];
   return el("div", { class: "picture", "aria-hidden": "true" },
-    el("div", { class: "leaf" }, kinds.map((kind) => el("i", { class: kind }))));
+    el("div", { class: "leaf" }, roles.map((role) => el("i", { "data-role": role }))));
 }
 
 export class Library {
@@ -26,7 +29,7 @@ export class Library {
     this.#jobs = jobs;
     this.input = el("input", {
       id: "files", type: "file", multiple: true, class: "unseen",
-      accept: ".pdf,.png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp",
+      accept: TYPES.join(","),
       onchange: () => {
         this.#send([...this.input.files]);
         this.input.value = "";
@@ -78,10 +81,10 @@ export class Library {
   async #send(files) {
     if (!files.length) return;
     const good = files
-      .filter((f) => ACCEPTED.test(f.name))
+      .filter(accepted)
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     const problems = files
-      .filter((f) => !ACCEPTED.test(f.name))
+      .filter((f) => !accepted(f))
       .map((f) => `${f.name} is not a PDF or an image.`);
     const documents = this.combine.checked && good.length ? [good] : good.map((f) => [f]);
     this.#sending += documents.length;
