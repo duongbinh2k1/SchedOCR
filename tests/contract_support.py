@@ -3,7 +3,6 @@ once per process. Model weights come from ``$SCHEDOCR_MODEL_DIR`` (default ``./m
 
 from __future__ import annotations
 
-import multiprocessing as mp
 import os
 from pathlib import Path
 
@@ -19,6 +18,7 @@ from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.units import GIB
 from schedocr.models.base import ModelAdapter, build_adapter
 from schedocr.plugins import load_plugins
+from schedocr.processes import in_new_process
 from schedocr.runtime.base import Runtime, runtimes
 from schedocr.runtime.budget import BudgetSplit
 
@@ -93,11 +93,5 @@ def adapter_max_batch(key: str) -> int:
 
 
 def in_fresh_process(fn_name: str, *args: object) -> list[str]:
-    ctx = mp.get_context("spawn")
-    pool = ctx.Pool(1)
-    try:
-        result: list[str] = pool.apply(globals()[fn_name], args)
-    finally:
-        pool.close()  # let the child exit by itself; terminate() makes Paddle print a trace
-        pool.join()
+    result: list[str] = in_new_process(globals()[fn_name], *args)
     return result

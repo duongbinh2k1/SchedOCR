@@ -3,7 +3,7 @@
 import * as api from "./api.js";
 import { Chart } from "./chart.js";
 import { el, gib, seconds, svg } from "./dom.js";
-import { parse } from "./metrics.js";
+import { parse, Recent } from "./metrics.js";
 import { Poller } from "./poll.js";
 
 const POLL_MS = 2000;
@@ -37,13 +37,17 @@ const POLICIES = {
   placement: ["Models on workers", { shared: "any on any", fixed: "each on its own" }],
 };
 
+// "last minute", or "last 12 s" while there is less to go by
+export const lately = (s) =>
+  s > RATE_MS / 1000 - 5 ? "last minute" : `last ${Math.max(1, Math.round(s))} s`;
+
 const card = (name, cls, ...content) =>
   el("section", { class: `panel ${cls}` }, name && el("h2", {}, name), content);
 
 export class Engine {
   #root;
   #poller;
-  #samples = []; // { at, metrics }, of the last KEPT_MS
+  #recent = null; // what was read lately, of the server #info is about
   #parts = null; // what is updated, once the page is built
   #info = null;
 
@@ -67,24 +71,12 @@ export class Engine {
 
   #take(info, metrics) {
     if (this.#info?.clock_origin_ns !== info.clock_origin_ns) {
-      this.#samples = []; // another server: its counts start again
+      this.#recent = new Recent(KEPT_MS); // another server: its counts start again
       this.#info = info;
       this.#build(metrics);
     }
-    const at = performance.now();
-    this.#samples = [...this.#samples.filter((s) => at - s.at <= KEPT_MS), { at, metrics }];
+    this.#recent.add(performance.now(), metrics);
     this.#update(metrics);
-  }
-
-  // The growth of a counter per second over the last ms, or since this page was opened if that
-  // is less, and over how many seconds; null before a second sample.
-  #rate(name, where, ms) {
-    const now = this.#samples.at(-1);
-    const before = this.#samples.find((s) => now.at - s.at <= ms);
-    if (before === now) return null;
-    const grown = (now.metrics.sum(name, where) ?? 0) - (before.metrics.sum(name, where) ?? 0);
-    const seconds = (now.at - before.at) / 1000;
-    return { perSecond: grown / seconds, seconds };
   }
 
   // --- built once per server --------------------------------------------------------------
@@ -188,13 +180,13 @@ export class Engine {
     const running = n("schedocr_jobs_in_flight");
     const done = n("schedocr_jobs_finished_total", { outcome: "done" });
     const onTime = n("schedocr_jobs_on_time_total");
-    const pages = this.#rate("schedocr_pages_done_total", {}, RATE_MS);
+    const pages = this.#recent.rate("schedocr_pages_done_total", {}, RATE_MS);
     put("busy", running);
     put("done", done);
     put("onTime", done ? `${Math.round((100 * onTime) / done)}%` : "–", done ? `${onTime} of ${done}` : "");
     put("failed", n("schedocr_jobs_finished_total", { outcome: "failed" }));
-    const over = pages && (pages.seconds > RATE_MS / 1000 - 5 ? "last minute" : `last ${pages.seconds.toFixed(0)} s`);
-    put("rate", pages ? (60 * pages.perSecond).toFixed(0) : "–", over ?? "");
+    if (pages) put("rate", (60 * pages.perSecond).toFixed(0), lately(pages.seconds));
+    else put("rate", "–");
     this.#parts.state.textContent = running ? "Working" : "Idle";
     this.#parts.state.className = `chip ${running ? "busy" : ""}`;
 
@@ -209,7 +201,7 @@ export class Engine {
       }
     }
     for (const [id, { busy, memory, models }] of workers) {
-      const share = this.#rate("schedocr_worker_busy_seconds_total", { worker: id }, 3 * POLL_MS);
+      const share = this.#recent.rate("schedocr_worker_busy_seconds_total", { worker: id }, 3 * POLL_MS);
       const percent = Math.min(100, Math.round(100 * (share?.perSecond ?? 0)));
       busy.value.textContent = `${percent}%`;
       busy.fill.style.width = `${percent}%`;
@@ -228,11 +220,7 @@ export class Engine {
       ? ["The GPU does not report its memory."]
       : [el("strong", {}, gib(used)), ` of ${gib(total)}, all programs together`]));
     if (used !== null) {
-      const points = this.#samples.flatMap((s) => {
-        const value = s.metrics.sum("schedocr_gpu_memory_used_bytes");
-        return value === null ? [] : [{ at: s.at, value }];
-      });
-      chart.update(points, total, `GPU memory in use: ${gib(used)} of ${gib(total)}`);
+      chart.update(this.#recent.values("schedocr_gpu_memory_used_bytes"), total, `GPU memory in use: ${gib(used)} of ${gib(total)}`);
     }
     this.#parts.facts.replaceChildren(...facts([
       ["Pages read", n("schedocr_pages_done_total")],

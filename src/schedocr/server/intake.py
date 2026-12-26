@@ -20,14 +20,13 @@ from typing import BinaryIO
 
 from schedocr.core.ids import JobId, PageId
 from schedocr.core.jobs import DEFAULT_SLO, Job, Page, Slo
-from schedocr.pages import IMAGE_SUFFIXES, PageInfo, PageRef, describe
+from schedocr.pages import IMAGE_SUFFIXES, MAX_NAME_BYTES, PageInfo, PageRef, describe
 from schedocr.server.jobs import JobStore, QueuedJobs
 from schedocr.server.spool import Spool
 
 # A letter or digit first: no ".", "..", or hidden names.
 JOB_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 SUFFIXES = frozenset({".pdf", *IMAGE_SUFFIXES})
-MAX_NAME_BYTES = 255  # the file system's limit (names are kept in the spool)
 MAX_PAGES = 1000  # per job
 # A page is decoded whole in memory (3 bytes a pixel). OmniDocBench's largest page is 145 M
 # pixels (a 10142 x 14342 scan); an A4 PDF page at the rendering dpi is about 2 M.
@@ -129,8 +128,10 @@ class Intake:
             name = Path(upload.name).name  # no directories from the client
             if not name or Path(name).suffix.lower() not in SUFFIXES:
                 raise RejectedError(415, f"{name!r}: not a PDF or an image")
-            if len(name.encode()) > MAX_NAME_BYTES:
-                raise RejectedError(400, f"a file name is at most {MAX_NAME_BYTES} bytes")
+            if "\0" in name or len(name.encode()) > MAX_NAME_BYTES:  # the spool keeps the name
+                raise RejectedError(
+                    400, f"a file name is at most {MAX_NAME_BYTES} bytes, none of them zero"
+                )
             # a folder per file keeps the client's name (documents are named after it)
             path = folder / str(n) / name
             path.parent.mkdir(parents=True)
@@ -139,8 +140,9 @@ class Intake:
             try:
                 infos = self._describe(path)
             except Exception as e:
-                # not where the server keeps it, nor its name twice
-                reason = str(e).replace(str(path), name).removeprefix(f"{name}: ")
+                # not where the server keeps it (the folder only: an error may show the name
+                # in quotes, with its odd characters escaped), nor its name twice
+                reason = str(e).replace(f"{path.parent}/", "").removeprefix(f"{name}: ")
                 raise RejectedError(400, f"{name}: unreadable ({reason})") from e
             for info in infos:
                 if info.width * info.height > MAX_PAGE_PIXELS:

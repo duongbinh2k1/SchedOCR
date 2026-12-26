@@ -10,11 +10,11 @@ NVML on WSL2 lags behind allocations, so device memory is read once more after i
 
 from __future__ import annotations
 
-import multiprocessing as mp
 import time
 from dataclasses import dataclass
 
 from schedocr.core.units import MIB
+from schedocr.processes import in_new_process
 
 # The GPU must stay this far below capacity, or the Windows driver may spill to system RAM.
 HEADROOM_BYTES = 512 * MIB
@@ -78,14 +78,7 @@ class BudgetCheck:
 
 def check_budget(budget_bytes: int, outside_bytes: int, device_index: int = 0) -> BudgetCheck:
     """Run the fill in a fresh process: the budget must be set before Paddle is imported."""
-    ctx = mp.get_context("spawn")
-    pool = ctx.Pool(1)
-    try:
-        result: BudgetCheck = pool.apply(_fill, (budget_bytes, outside_bytes, device_index))
-    finally:
-        pool.close()
-        pool.join()
-    return result
+    return in_new_process(_fill, budget_bytes, outside_bytes, device_index)
 
 
 def _fill(budget_bytes: int, outside_bytes: int, device_index: int) -> BudgetCheck:

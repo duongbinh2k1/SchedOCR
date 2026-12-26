@@ -37,6 +37,8 @@ curl -o j1.zip localhost:8000/jobs/j1/archive   # one Markdown file and its figu
 
 The API is described at the top of `src/schedocr/server/app.py`. A job is at most 1 GiB, 1000 pages and 1000 megapixels in all (about 500 A4 pages; 03-design §3.4 says why); a TIFF of several pages is refused, not cut to its first. A job's deadline is its arrival + 10 s + 5 s per page by default (`--slo-base-s`, `--slo-per-page-s`; why these numbers: D-04). A job id, given or not, is used once for as long as the server runs, also after its job was forgotten (409 otherwise; D-32). On the first SIGINT/SIGTERM the server stops taking jobs (`/ready` and new submissions answer 503), finishes those it has while still answering status and result requests, then exits; without `--out`, where results exist only in the server, it first waits (up to 60 s) until every ended job's result has been asked for. A second signal stops the HTTP side (the node finishes its jobs); a third stops waiting for open requests; once HTTP has stopped, a signal aborts at once (the workers exit with the server). A Ctrl-C reaches only the server: workers and assembly processes ignore SIGINT.
 
+`--out` names a new folder: one that holds a `documents.jsonl` is refused, by `parse` too, since every server numbers its jobs from `job-1` again and would write over the documents of the one before. So a server that is started by a script needs another folder each time (`--out documents/$(date +%F-%H%M%S)`).
+
 Monitoring: `make monitoring` starts Prometheus, Loki and Grafana (§7.3).
 
 Running experiments (`schedocr-bench`, a separate package that drives the product):

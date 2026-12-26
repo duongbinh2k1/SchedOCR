@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import multiprocessing
 import os
 import signal
 import subprocess
@@ -11,7 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from schedocr.lifecycle import time_limit
+from schedocr import timeouts
+from schedocr.lifecycle import end, time_limit
 
 # A "node" that starts a child (the way workers start: spawn, daemon) and prints its pid,
 # then waits to be killed.
@@ -73,3 +76,47 @@ def test_a_process_without_stderr_can_be_given_a_time_limit(
     monkeypatch.setattr(sys, "stderr", None)  # as after 2>&-
     with time_limit(60):
         pass
+
+
+def _ignore_terminate(ready: str) -> None:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    Path(ready).touch()
+    time.sleep(60)
+
+
+def _leave_a_child(pid: str) -> None:
+    child = subprocess.Popen(["sleep", "60"], close_fds=False)
+    Path(pid).write_text(str(child.pid))
+    time.sleep(60)
+
+
+def test_a_child_is_ended_whatever_it_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(timeouts, "EXIT_S", 0.5)
+    spawn = multiprocessing.get_context("spawn")
+    ready = tmp_path / "ready"
+    stubborn = spawn.Process(target=_ignore_terminate, args=(str(ready),), daemon=True)
+    stubborn.start()
+    while not ready.exists():
+        time.sleep(0.02)
+    end(stubborn)
+    assert stubborn.exitcode == -signal.SIGKILL
+    # one whose own child lives on, and holds what it was given
+    pid = tmp_path / "pid"
+    parent = spawn.Process(target=_leave_a_child, args=(str(pid),), daemon=True)
+    parent.start()
+    while not (pid.exists() and pid.read_text()):
+        time.sleep(0.02)
+    with caplog.at_level(logging.ERROR, "schedocr"):
+        end(parent)
+    os.kill(int(pid.read_text()), signal.SIGKILL)
+    assert not caplog.records
+    # one that has exited, its status collected by another thread: not said to be stuck
+    gone = spawn.Process(target=int, daemon=True)
+    gone.start()
+    assert gone.pid is not None
+    os.waitpid(gone.pid, 0)
+    with caplog.at_level(logging.ERROR, "schedocr"):
+        end(gone)
+    assert not caplog.records

@@ -9,6 +9,7 @@ import pytest
 
 from helpers import job
 from schedocr.core.events import Ev, Event
+from schedocr.pages import MAX_NAME_BYTES
 from schedocr.server import intake
 from schedocr.server.jobs import JobStore
 from schedocr.workflow.base import PageDocument, PageOutputs, figure_link
@@ -83,7 +84,7 @@ def test_every_dataset_page_is_within_the_intake_limits() -> None:
     if not (DATASET / ANNOTATIONS).exists():
         pytest.skip("no dataset here")
     pages = load_pages(DATASET)
-    assert max(len(p.image.encode()) for p in pages) <= intake.MAX_NAME_BYTES
+    assert max(len(p.image.encode()) for p in pages) <= MAX_NAME_BYTES
     assert max(p.width * p.height for p in pages) <= intake.MAX_PAGE_PIXELS
 
 

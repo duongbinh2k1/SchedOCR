@@ -4,6 +4,8 @@ views).
 Each process runs one call at a time, handed to it when it is free. So a process that dies,
 or ends itself past the time limit, takes down the one call it was running: that call fails
 (or is tried again, in a new process), and no other is touched.
+
+``in_new_process`` is for the other kind: a call that needs a process nobody has used yet.
 """
 
 from __future__ import annotations
@@ -15,13 +17,15 @@ from collections.abc import Callable
 from concurrent.futures import Future, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from multiprocessing.process import BaseProcess
-from typing import Any
+from typing import Any, TypeVar
 
 from schedocr import timeouts
-from schedocr.lifecycle import end, start_child, time_limit
+from schedocr.lifecycle import end, exit_with_parent, start_child, time_limit
 from schedocr.threads import DaemonThreads
 
 log = logging.getLogger(__name__)
+
+T = TypeVar("T")
 
 
 class ProcessDiedError(RuntimeError):
@@ -108,6 +112,14 @@ class Processes(DaemonThreads):
             except BrokenProcessPool:
                 self._processes[i] = self._new()
                 return self._processes[i].submit(_limited, self._timeout_s, call)
+
+
+def in_new_process(call: Callable[..., T], *args: object) -> T:
+    """``call(*args)`` in a process that does nothing else: a runtime can be configured only
+    once, before its framework is loaded. ``BrokenProcessPool`` if it dies."""
+    spawn = mp.get_context("spawn")
+    with ProcessPoolExecutor(1, mp_context=spawn, initializer=exit_with_parent) as process:
+        return process.submit(call, *args).result()
 
 
 def _start(init: Callable[[], None] | None) -> None:

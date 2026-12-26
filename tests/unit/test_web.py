@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -51,6 +52,19 @@ def test_the_web_interface_is_served_with_everything_it_links_to(tmp_path: Path)
         assert http.get(outside).status_code == 404, outside
 
 
+def _in_node(tmp_path: Path, script: str) -> Any:
+    """What ``script``, next to the page's own modules, prints as JSON."""
+    for path in WEB.glob("*.js"):
+        shutil.copy(path, tmp_path)
+    (tmp_path / "package.json").write_text('{"type": "module"}')
+    (tmp_path / "run.js").write_text(script)
+    done = subprocess.run(
+        ["node", str(tmp_path / "run.js")], capture_output=True, text=True, timeout=30
+    )
+    assert done.stdout, done.stderr
+    return json.loads(done.stdout)
+
+
 # The page asks every 10 ms; the server's answers, one after another: good, broken off, not JSON,
 # none, an error of its own, one the page cannot take, good.
 POLLING = """
@@ -87,16 +101,45 @@ poller.start();
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
 def test_the_page_goes_on_asking_whatever_the_server_answers(tmp_path: Path) -> None:
-    for name in ("poll.js", "api.js"):
-        shutil.copy(WEB / name, tmp_path)
-    (tmp_path / "package.json").write_text('{"type": "module"}')
-    (tmp_path / "run.js").write_text(POLLING)
-    done = subprocess.run(
-        ["node", str(tmp_path / "run.js")], capture_output=True, text=True, timeout=30
-    )
-    assert json.loads(done.stdout or "null") == [
+    assert _in_node(tmp_path, POLLING) == [
         True, 1, False, False, False, True, True, "a bug", True, 2
-    ], done.stderr  # fmt: skip
+    ]  # fmt: skip
+
+
+# A counter read every 2 s, from 4 at the start; then the page is hidden for 5 minutes, and two
+# answers come close together.
+RATES = """
+import { parse, Recent } from "./metrics.js";
+import { lately } from "./engine.js";
+
+const recent = new Recent(180_000);
+const said = [];
+const read = (s, pages) => {
+  recent.add(1000 * s, parse(`pages_total{worker="w0"} ${pages}\\npages_total{worker="w1"} 1`));
+  const rate = recent.rate("pages_total", {}, 60_000);
+  said.push(rate && [60 * rate.perSecond, lately(rate.seconds)]);
+};
+read(0, 4);
+read(2, 5);
+for (let s = 4; s < 120; s += 2) recent.add(1000 * s, parse(`pages_total ${s}`));
+read(120, 179);
+read(420, 200);
+read(420.25, 201);
+console.log(JSON.stringify([said, recent.values("pages_total").length, recent.values("none")]));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+def test_pages_per_minute_says_over_how_long(tmp_path: Path) -> None:
+    said, kept, none = _in_node(tmp_path, RATES)
+    assert said == [
+        None,
+        [30, "last 2 s"],
+        [120, "last minute"],
+        None,  # the answer before is too old to say anything about now
+        [240, "last 1 s"],
+    ]
+    assert kept == 2 and none == []
 
 
 def test_what_the_page_knows_by_name_is_the_server_s() -> None:

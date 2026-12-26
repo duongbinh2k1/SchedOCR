@@ -8,13 +8,17 @@ import time
 import zipfile
 from pathlib import Path
 
+import pytest
 from PIL import Image as PILImage
 from starlette.testclient import TestClient
 from starlette.types import Message
 
 from schedocr.core.events import Ev
 from schedocr.core.units import NS_PER_S
+from schedocr.pages import PageInfo
+from schedocr.processes import ProcessDiedError
 from schedocr.server.app import Answered
+from schedocr.server.intake import Intake, RejectedError, Upload
 from schedocr.workflow.base import PageDocument, PageOutputs, figure_link
 from server_support import FIGURE, Server, png, with_figure
 
@@ -48,6 +52,34 @@ def test_bad_requests_are_refused(tmp_path: Path) -> None:
     # a refused job leaves nothing in the spool, and nothing outside it is touched
     assert len(list((tmp_path / "spool").iterdir())) == 1
     assert (tmp_path / "keep.txt").exists()
+
+
+@pytest.mark.parametrize(
+    "name", ["bad.png", "bad\u00a0one.png", "bad\\one.png", "bad\u00a0one.pdf"]
+)
+def test_an_unreadable_file_is_named_once_and_its_place_not_told(tmp_path: Path, name: str) -> None:
+    s = Server(tmp_path)
+    upload = Upload(name, io.BytesIO(b"no such document"))
+    with pytest.raises(RejectedError) as e:
+        s.intake.accept([upload], None, 0)
+    assert str(e.value).startswith(f"{name}: unreadable (")
+    assert "/" not in str(e.value) and "spool" not in str(e.value)
+
+    def died(path: Path) -> list[PageInfo]:
+        raise ProcessDiedError(f"{path.name}: its PDF size process died")
+
+    with pytest.raises(RejectedError) as e:
+        Intake(s.spool, s.queue, s.store, describe=died).accept([upload], None, 0)
+    assert str(e.value) == f"{name}: unreadable (its PDF size process died)"
+
+
+def test_a_file_name_no_file_can_have_is_refused(tmp_path: Path) -> None:
+    s = Server(tmp_path)
+    for name in ("a\0.png", "n" * 252 + ".png"):
+        with pytest.raises(RejectedError) as e:
+            s.intake.accept([Upload(name, io.BytesIO(png()))], None, 0)
+        assert e.value.status == 400
+    assert s.post("n" * 251 + ".png").status_code == 202
 
 
 def test_a_job_follows_the_node_events_and_its_files_go_when_it_is_forgotten(

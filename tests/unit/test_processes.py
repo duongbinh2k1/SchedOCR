@@ -9,6 +9,7 @@ import time
 import weakref
 from collections.abc import Iterator
 from concurrent.futures import Future
+from concurrent.futures.process import BrokenProcessPool
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,8 @@ from typing import Any
 import pytest
 
 from schedocr import timeouts
-from schedocr.processes import ProcessDiedError, Processes
+from schedocr.processes import ProcessDiedError, Processes, in_new_process
+from schedocr.runtime import checks
 from schedocr.threads import DaemonThreads
 
 
@@ -38,6 +40,10 @@ def _pid() -> int:
 
 
 def _die() -> None:
+    os._exit(3)
+
+
+def _die_of(*args: object) -> None:
     os._exit(3)
 
 
@@ -203,3 +209,16 @@ def test_closing_ends_a_stuck_call_and_cancels_the_waiting_ones(
     finally:
         for child in children:  # so a failure here does not hang the test run
             child.kill()
+
+
+def test_a_call_in_a_process_of_its_own_comes_back_or_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert in_new_process(_pid) != os.getpid()
+    with pytest.raises(ValueError, match="invalid literal"):
+        in_new_process(int, "x")
+    with pytest.raises(BrokenProcessPool):
+        in_new_process(_die)
+    monkeypatch.setattr(checks, "_fill", _die_of)
+    with pytest.raises(BrokenProcessPool):  # a runtime that crashes: the check does not hang
+        checks.check_budget(1, 1)

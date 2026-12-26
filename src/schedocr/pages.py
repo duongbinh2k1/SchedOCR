@@ -19,6 +19,7 @@ from schedocr.core.contracts import Image
 from schedocr.processes import ProcessDiedError, Processes
 
 IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"})
+MAX_NAME_BYTES = 255  # of a file, on the usual file systems
 PDF_DPI = 144  # PaddleX renders PDF pages at 144 DPI
 TIFF_WIDTH, TIFF_HEIGHT = 256, 257  # tags
 TIFF_SUBFILE, TIFF_OLD_SUBFILE = 254, 255  # tags: what an image of the file is

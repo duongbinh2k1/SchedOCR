@@ -206,7 +206,7 @@ Each entry: context, decision, consequences. Newest last.
 
 - **Context:** a client could send a job under the id of one that had failed, was forgotten, or was dropped by the store. Whoever still held something of the first (a result on its way, a page being assembled, a cached image, the client itself) could take the second for it. Each place had grown its own defence, and each review had found another.
 - **Decision:** an id names one job for as long as the server runs; sending it again is refused (409), also after `DELETE`. An upload that was refused leaves its id free.
-- **Consequences:** a client that retries a failed document needs a new id, or none (the server then gives one). The server keeps the ids it has seen, about 100 bytes each. After a restart ids start again, so the web page tells jobs, and the addresses of their images, apart by the time they came in as well.
+- **Consequences:** a client that retries a failed document needs a new id, or none (the server then gives one). The server keeps the ids it has seen, about 100 bytes each. After a restart ids start again, so the web page tells jobs, and the addresses of their images, apart by the time they came in as well, and `--out` takes a new folder each time.
 
 ## Open
 

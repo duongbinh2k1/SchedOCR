@@ -87,6 +87,7 @@ One rule covers whatever ends a process or runs out of memory: **the work is tri
 | An assembler raises an error, or a page image cannot be read | the node loop | its job fails | |
 | Nothing moves while work is pending | the node loop, after 300 s (1800 s while a worker runs a command or starts) | the node logs a `stalled` event with the planner's state and stops with an error | |
 | No worker is alive and none is starting | the node loop, also when idle | the node stops with an error, so a server never takes a job it cannot run | |
+| A file of `--out` or the event log cannot be written (a full disk) | the node loop | the node stops with an error: what it did from then on would not be kept | |
 
 When the node stops with an error, so does the server: it takes no more jobs, gives open requests 5 s, and exits with the error.
 
@@ -124,7 +125,8 @@ src/schedocr/
                http.py: uvicorn and the stop signals; run.py puts them together; web/: the
                web interface (KaTeX in web/vendor draws the formulas)
   cli.py       schedocr: serve, parse, profile, env-check, check-budget, version
-  processes.py child processes for calls that may crash or hang (assembly, PDFs, page views)
+  processes.py child processes for calls that may crash or hang (assembly, PDFs, page
+               views), or that need a fresh one (profiling, the budget check)
   threads.py   threads for calls that may never return (page reading, and one per process above)
   lifecycle.py child processes: they exit with their parent, or past a time limit
   timeouts.py  every time limit of a node (§2.5)

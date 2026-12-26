@@ -17,6 +17,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
+from multiprocessing import connection
 from multiprocessing.process import BaseProcess
 
 from schedocr import timeouts
@@ -75,13 +76,20 @@ def time_limit(seconds: float) -> Iterator[None]:
 def end(process: BaseProcess) -> None:
     """End a child for good: terminated, killed if it does not exit (stuck in a driver call,
     say)."""
-    if process.is_alive():
+    if not _exited(process, 0):
         process.terminate()
-        process.join(timeouts.EXIT_S)
-    if process.is_alive():
+    if not _exited(process, timeouts.EXIT_S):
         process.kill()
-        process.join(timeouts.EXIT_S)
-    if process.is_alive():  # in an uninterruptible call: it goes when the call returns
+    if _exited(process, timeouts.EXIT_S):
+        process.join()  # at once: only its exit status is left to collect
+    else:  # in an uninterruptible call: it goes when the call returns
         # it may keep device memory (the next run then finds the GPU busy) and hold up
         # this process's exit
         log.error("%s did not exit after SIGKILL; it may hold device memory", process.name)
+
+
+def _exited(process: BaseProcess, within_s: float) -> bool:
+    """Whether the child is gone. Not by ``is_alive`` alone: that asks for the exit status, and
+    calls a child alive whose status another thread (an executor's, say) is just collecting.
+    Nor by the sentinel alone, a pipe that a process the child started may still hold."""
+    return bool(connection.wait([process.sentinel], within_s)) or not process.is_alive()

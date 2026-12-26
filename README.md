@@ -27,7 +27,7 @@ curl localhost:8000/jobs/job-1/result                # Markdown and blocks per p
 curl -o doc.zip localhost:8000/jobs/job-1/archive    # Markdown and its figures
 ```
 
-There is no login: keep it on this machine or a trusted network. Jobs live as long as the server; `--out` also writes them to a folder.
+There is no login: keep it on this machine or a trusted network. Jobs live as long as the server; `--out` also writes them to a new folder.
 
 ## Status
 

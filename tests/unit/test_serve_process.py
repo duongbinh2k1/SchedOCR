@@ -47,7 +47,7 @@ def _start(
     proc = subprocess.Popen(cmd, start_new_session=True)
     url = f"http://127.0.0.1:{port}"
     give_up = time.monotonic() + 60
-    while time.monotonic() < give_up:
+    while time.monotonic() < give_up and proc.poll() is None:
         try:
             if httpx.get(f"{url}/ready").status_code == 200:
                 return proc, url
@@ -135,7 +135,7 @@ def test_a_spool_folder_can_be_given_again_and_is_left_empty(
     # a server, and another one after it
     for name, data in (("a.png", image.tobytes()), ("a.pdf", pdf.tobytes())):
         proc, url = _start(
-            tmp_path, monkeypatch, "--spool", str(spool), "--out", str(tmp_path / "o")
+            tmp_path, monkeypatch, "--spool", str(spool), "--out", str(tmp_path / f"out-{name}")
         )
         try:
             files = {"file": (name, data)}

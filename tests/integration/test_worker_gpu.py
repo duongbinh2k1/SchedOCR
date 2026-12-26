@@ -4,13 +4,13 @@ the page, recognition on the detected lines (needs the GPU and the weights)."""
 from __future__ import annotations
 
 import itertools
-import multiprocessing as mp
 
 import cv2
 import numpy as np
 import pytest
 
 from contract_support import CATALOG, CONTEXT_BYTES, model_dir
+from schedocr.processes import in_new_process
 
 pytestmark = pytest.mark.gpu
 
@@ -70,10 +70,5 @@ def _parse() -> list[str]:
 
 
 def test_a_worker_reads_the_text_of_a_page() -> None:
-    pool = mp.get_context("spawn").Pool(1)
-    try:
-        texts = pool.apply(_parse)
-    finally:
-        pool.close()
-        pool.join()
+    texts = in_new_process(_parse)
     assert any(TEXT in t.upper() for t in texts), texts

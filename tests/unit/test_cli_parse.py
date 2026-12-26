@@ -10,12 +10,15 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
+from typer.testing import CliRunner
 
 import fakes
 from helpers import profile
+from schedocr.cli import app
 from schedocr.config.loader import save_profiles
 from schedocr.core.kinds import TaskKind
 from schedocr.core.profile import ProfileSet
+from schedocr.node.output import INDEX
 
 
 def _parse(
@@ -69,3 +72,23 @@ def test_no_workers_is_refused(tmp_path: Path, good: Path) -> None:
     r = _parse(tmp_path, [good], "--workers", "0")
     assert r.returncode == 2
     assert "--workers" in r.stderr
+
+
+def test_a_document_with_the_longest_name_is_written(tmp_path: Path, good: Path) -> None:
+    longest = good.rename(tmp_path / ("n" * 251 + ".png"))
+    r = _parse(tmp_path, [longest])
+    assert r.returncode == 0, r.stderr
+    [written] = (tmp_path / "o" / "pages").rglob("*.md")
+    assert written.name == "n" * 251 + ".md"
+
+
+@pytest.mark.parametrize("command", ["parse", "serve"])
+def test_a_folder_that_holds_documents_is_refused_at_once(tmp_path: Path, command: str) -> None:
+    (tmp_path / INDEX).write_text("{}\n")
+    files = ["a.png"] if command == "parse" else []
+    # without a catalog, so that nothing real is started if it is not refused
+    args = [command, *files, "--out", str(tmp_path), "--catalog", str(tmp_path / "none.yaml")]
+    r = CliRunner().invoke(app, args, env={"COLUMNS": "300"})
+    assert r.exit_code == 2
+    assert "was used before" in r.output and "--out" in r.output
+    assert (tmp_path / INDEX).read_text() == "{}\n"

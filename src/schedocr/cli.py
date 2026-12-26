@@ -101,10 +101,9 @@ def profile(
 ) -> None:
     """Measure every model the catalog uses and write a profile (with --kind: measure those
     kinds again and update them in the existing profile)."""
-    import multiprocessing as mp
-
     from schedocr.core.kinds import TaskKind
     from schedocr.logs import log_to
+    from schedocr.processes import in_new_process
     from schedocr.profiling.session import (
         SessionConfig,
         check_context_target,
@@ -137,22 +136,12 @@ def profile(
         plugins=tuple(plugin or ()),
         kinds=kinds,
     )
-    pool = mp.get_context("spawn").Pool(1)  # the runtime must be configured before Paddle loads
     if context_only:
-        try:
-            context = pool.apply(measure_context, (cfg,))
-        finally:
-            pool.close()
-            pool.join()
+        context = in_new_process(measure_context, cfg)
         set_context(out, context)
         typer.echo(f"{out}: context {context / 2**20:.0f} MiB")
         return
-    try:
-        reports = pool.apply(run_session, (cfg,))
-    finally:
-        pool.close()
-        pool.join()
-    for r in reports:
+    for r in in_new_process(run_session, cfg):
         typer.echo(
             f"{r.model}: {len(r.samples)} batches ({r.ooms} OOM); median error of the fit: "
             f"activation {r.activation.rel_err:.1%}, run time {r.run_time.rel_err:.1%}"
@@ -167,6 +156,15 @@ Policy = Annotated[str, typer.Option(help="Policy preset: P (default), B1 or B0.
 Overrides = Annotated[
     list[str] | None, typer.Option("--set", help="Override one policy switch: switch=value.")
 ]
+
+
+def _new_output(out: Path | None) -> Path | None:
+    """Say at once, not after the models are loaded, that ``DocumentWriter`` will refuse it."""
+    from schedocr.node.output import INDEX
+
+    if out is not None and (out / INDEX).exists():
+        raise typer.BadParameter(f"{out} was used before (it has a {INDEX}): name another folder")
+    return out
 
 
 def _node_config(
@@ -206,7 +204,12 @@ def _node_config(
 @app.command()
 def parse(
     files: Annotated[list[Path], typer.Argument(help="PDFs and page images, one job each.")],
-    out: Annotated[Path, typer.Option(help="Where pages/<job>/*.md and documents.jsonl go.")],
+    out: Annotated[
+        Path,
+        typer.Option(
+            help="A new folder, for pages/<job>/*.md and documents.jsonl.", callback=_new_output
+        ),
+    ],
     budget_gib: Budget = 4.0,
     workers: Workers = 1,
     policy: Policy = "P",
@@ -227,7 +230,7 @@ def parse(
     from schedocr.eventlog import EventLog
     from schedocr.logs import log_to
     from schedocr.node.build import start_node
-    from schedocr.node.output import DocumentWriter
+    from schedocr.node.output import DocumentWriter, file_name
     from schedocr.node.sinks import Failures, LogSink, NodeSink
     from schedocr.node.sources import Arrival, ScheduledJobs
     from schedocr.pages import PageReader, PageRef
@@ -250,7 +253,7 @@ def parse(
         arrivals = []
         refs: dict[PageId, PageRef] = {}
         for n, path in enumerate(files):
-            job_id = JobId(f"{n}-{path.stem}")
+            job_id = JobId(file_name(f"{n}-{path.stem}"))  # its folder's name
             pages = []
             for i, info in enumerate(reader.describe(path)):
                 page = Page(PageId(f"{job_id}-p{i}"), job_id, i, info.width, info.height)
@@ -285,8 +288,13 @@ def serve(
     set_: Overrides = None,
     catalog: Path = defaults.CATALOG,
     profile: Path = defaults.PROFILE,
-    out: Annotated[Path | None, typer.Option(help="Also write documents here.")] = None,
-    events: Annotated[Path | None, typer.Option(help="Also write the event log here.")] = None,
+    out: Annotated[
+        Path | None,
+        typer.Option(help="Also write documents to this new folder.", callback=_new_output),
+    ] = None,
+    events: Annotated[
+        Path | None, typer.Option(help="Also write the event log here (replacing an old one).")
+    ] = None,
     spool: Annotated[Path | None, typer.Option(help="Where to keep uploaded files.")] = None,
     keep_files_gib: Annotated[
         float, typer.Option(help="Files of done jobs kept to look at their pages, in GiB.")

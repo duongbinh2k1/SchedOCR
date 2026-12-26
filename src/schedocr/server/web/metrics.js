@@ -1,4 +1,5 @@
-// The text format Prometheus scrapes, as far as the system view needs it.
+// The text format Prometheus scrapes, as far as the Engine page needs it, and what was read
+// lately.
 
 const LINE = /^([A-Za-z_:][\w:]*)(?:\{(.*)\})? (\S+)$/;
 const LABEL = /(\w+)="((?:[^"\\]|\\.)*)"/g;
@@ -33,5 +34,38 @@ export class Metrics {
   sum(name, where) {
     const found = this.all(name, where);
     return found.length ? found.reduce((total, { value }) => total + value, 0) : null;
+  }
+}
+
+// The metrics read over the last keptMs.
+export class Recent {
+  #keptMs;
+  #samples = []; // { at, metrics }, oldest first
+
+  constructor(keptMs) {
+    this.#keptMs = keptMs;
+  }
+
+  add(at, metrics) {
+    this.#samples = [...this.#samples.filter((s) => at - s.at <= this.#keptMs), { at, metrics }];
+  }
+
+  // a value at each time it was there
+  values(name) {
+    return this.#samples.flatMap(({ at, metrics }) => {
+      const value = metrics.sum(name);
+      return value === null ? [] : [{ at, value }];
+    });
+  }
+
+  // The growth of a counter per second over the last ms, or since the first sample if that is
+  // less, and over how many seconds; null before a second sample.
+  rate(name, where, ms) {
+    const now = this.#samples.at(-1);
+    const before = this.#samples.find((s) => now.at - s.at <= ms);
+    if (before === now) return null;
+    const grown = (now.metrics.sum(name, where) ?? 0) - (before.metrics.sum(name, where) ?? 0);
+    const seconds = (now.at - before.at) / 1000;
+    return { perSecond: grown / seconds, seconds };
   }
 }
