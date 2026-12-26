@@ -15,7 +15,7 @@ SchedOCR places a planner between incoming documents and the GPU:
 ## Use it
 
 ```bash
-make setup && make setup-paddle            # once; models and data: docs/07-environment.md
+make setup && make setup-paddle            # once; a new machine: docs/07-environment.md §7.1
 .venv/bin/schedocr serve --budget-gib 4    # then open http://localhost:8000
 ```
 

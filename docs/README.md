@@ -4,11 +4,11 @@
 |---|---|---|
 | [01-scope.md](01-scope.md) | Problem, goal, questions, what was built, out of scope | You want to know *why* |
 | [02-architecture.md](02-architecture.md) | Processes, data flow, VRAM budgets, failure handling, code layout | Before reading code |
-| [03-design.md](03-design.md) | Planner algorithms, worker protocol, events | Writing or changing a module |
+| [03-design.md](03-design.md) | Planner algorithms, worker protocol, adding a model or a pipeline, events, known limits | Writing or changing a module |
 | [04-experiments.md](04-experiments.md) | Hypotheses, baselines, workloads, metrics, protocol | Before running an experiment |
 | [05-plan.md](05-plan.md) | Roadmap, milestones, checklist | Start of each week |
 | [06-conventions.md](06-conventions.md) | Code, units, logging, testing, git | Before committing |
-| [07-environment.md](07-environment.md) | Hardware, software, WSL2 notes; commands, the bench, monitoring | Setting up a machine |
+| [07-environment.md](07-environment.md) | Setting up a machine, WSL2 notes; commands, the bench, monitoring | Setting up a machine |
 | [08-decisions.md](08-decisions.md) | Decision log | Changing direction |
 | [09-related-work.md](09-related-work.md) | What others did, and where this project stands | Writing, or asking "is this new?" |
 

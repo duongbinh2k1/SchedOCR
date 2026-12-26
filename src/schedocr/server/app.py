@@ -21,7 +21,7 @@
                               anyway)
     GET    /ready             200 while the node takes jobs, else 503 (draining); while the
                               node warms up, connections wait
-    GET    /info              what the node runs: workflow, models, policies, budget
+    GET    /info              what the node runs: workflow, models, policies, budget, GPU
     GET    /metrics           Prometheus metrics (server/metrics.py)
 
 A job's arrival time is taken when its request comes in, before its body is read: upload

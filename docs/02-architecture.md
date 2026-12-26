@@ -40,18 +40,18 @@ The node is **centralized**: one planner owns every decision for one GPU (Q1, Q2
 
 | Component | Process | Responsibility |
 |---|---|---|
-| HTTP server | node, main thread | `schedocr serve` (`server/`): accepts a job's files, stamps its arrival when the request comes in and its deadline (`Slo`), measures its pages from the file headers, queues it; answers status and results; `/ready`, `/info`, `/metrics` |
+| HTTP server | node, main thread | `schedocr serve` (`server/`): accepts a job's files, stamps its arrival when the request comes in and its deadline (`Slo`), measures its pages from the file headers, queues it; answers status and results; a job id names one job for as long as the server runs (D-32); `/ready`, `/info`, `/metrics` |
 | Web interface | the browser | `server/web/` (plain HTML, CSS and JavaScript, no build step; D-29): sends files, lists the jobs, shows each page with its blocks marked next to what was read, and what the engine is doing. Its page images are drawn in processes of their own (`server/views.py`), so that nobody looking at a page holds up the node. It uses the HTTP API and `/metrics` only, like any client |
 | Spool | node | The files of the jobs the server holds (`server/spool.py`): the uploads, needed while a job runs, and the figures cut from its pages. A done job's stay, so its pages can be looked at, until the job is dropped or the done jobs' files take more than `--keep-files-gib` (oldest first); a failed job's go at once |
 | Job source | node | Gives the loop the jobs due now (`node/sources.py`): the server's queue, or a schedule known in advance (`parse`) |
-| Sinks | node | Where events and finished pages go (the protocol and the event log in `node/sinks.py`): the document writer (`node/output.py`), the server's job store (`server/jobs.py`), the Prometheus metrics (`server/metrics.py`), the server log's notable events (`server/run.py`) |
+| Sinks | node | Where events and finished pages go (the protocol and the event log in `node/sinks.py`): the document writer (`node/output.py`), the server's job store (`server/jobs.py`), the Prometheus metrics (`server/metrics.py`), the server log's notable events (`server/log.py`) |
 | Render pool | CPU threads | Page sizes from the document header at intake (PDF via PyMuPDF, images via Pillow; `pages.py`); decoding off the loop (`node/images.py`), read ahead in arrival order (at most 16 pages not yet asked for) and, for a page a worker needs that is not decoding yet, in threads of their own rather than behind the read-ahead; an image is held only while its page is in flight |
 | Planner | node (library) | All scheduling decisions. No I/O, no clock, no Paddle: driven by events, returns commands |
 | Node loop | node, own thread | Feeds events (arrivals, results, timer ticks) to the planner, sends its commands to workers through a `WorkerPool` (worker processes over ZeroMQ, or in-process workers for tests), hands finished pages to assembly, every event and document to the sinks. `node/build.py` starts a node (planner, workers, assembly) from a `NodeConfig` and warms it up |
 | Worker transport | node ↔ workers | ZeroMQ request/reply per worker; images are sent once per page and referenced by id afterwards |
 | GPU worker | one process per budget | Hosts one runtime and the model adapters; loads, evicts and runs models; one command at a time; reports run time, peak memory, output tokens and OOM per batch |
-| Assembly pool | CPU processes | Assembles a page whose tasks are done into Markdown and blocks (the workflow's assembler), off the GPU loop; may ask the planner for more tasks on the page |
-| Bench | separate package and CLI (`schedocr_bench`, `schedocr-bench`) | For measurements only, a client of the product: trace generation; a run starts one `schedocr serve` and replays a trace against it over HTTP (open loop); the memory check, metrics from the event log, reports, MLflow logging. The product never imports it |
+| Assembly pool | CPU processes | Assembles a page whose tasks are done into Markdown and blocks (the workflow's assembler), off the GPU loop, one page at a time per process; may ask the planner for more tasks on the page |
+| Bench | separate package and CLI (`schedocr_bench`, `schedocr-bench`) | For measurements only, a client of the product: trace generation; a run starts one `schedocr serve` and replays a trace against it over HTTP (open loop); making the runs of an experiment, or making them again (`attempt.py`); the checks a run must pass, metrics from the event log, reports, MLflow logging. The product never imports it |
 
 ## 2.3. Page workflow
 
@@ -74,12 +74,22 @@ page ──► layout ──► regions ─┬─► table crops ──► table
 
 ## 2.5. Failure handling on one node
 
-- **OOM in a batch:** the worker reports it and the tasks are requeued (not counted as a retry). With OOM recovery (P) the planner halves the batch cap for that model; a single input that runs out of memory alone gets a memory floor and runs again only with more room; its job fails, with a reason, once the input has run out of memory twice with all the room the worker can give it, or alone 8 times. With basic OOM handling (B0, B1) a single input that runs out of memory fails its job.
-- **OOM while loading a model:** the worker reports it with nothing of the model left loaded; the planner loads it again only with more free memory, or, when the worker cannot give it more, tries once more; after a second failure there the work goes to another worker of the kind, or fails if there is none (§3.7).
-- **Assembly process crash:** every assembly queued in that process pool fails with it (the pool breaks as a whole); each of those pages is assembled once more alone, one after another, with nothing else in flight, in fresh processes (started without a warm-up, so they pay the assembler's import), and a page whose assembly dies a second time fails its job; one that comes through alone is cleared. Ready pages wait meanwhile, so throughput drops for that stretch.
-- **Worker crash** (e.g. an unrecoverable CUDA error): the node restarts the worker (at most 3 times in any hour; past that it stays down and its kinds move to live workers); its in-flight tasks are requeued once, then run alone, and a second crash fails their job.
-- **Hang:** a page's assembly has 120 s (`ASSEMBLY_TIMEOUT_S`; at most 8 s in E0–E3), a worker's batch 600 s (`COMMAND_TIMEOUT_S`; the longest took 37 s), a model load 900 s (`LOAD_TIMEOUT_S`; the first one may have to download the weights; a load that hangs every time still uses up the worker's restarts within the hour, and the server stops with an error). Past it the process ends itself, with its threads' tracebacks in the server log (`lifecycle.time_limit`: nothing in Python could interrupt a call that hangs in a library), and the node goes on as after a crash. So a hung page costs its job, not the server, also while other work keeps the stall detection quiet. A hung batch uses up two of its worker's three restarts an hour before its job fails, so a server with one worker survives one such job an hour, not two.
-- **Stall detection:** if nothing progresses for a fixed time while work is pending, the node dumps the planner state and stops the run with an error, instead of hanging.
+One rule covers whatever ends a process or runs out of memory: **the work is tried once more, by itself; if it fails again, its job fails, with the reason, and nothing else does.**
+
+| What fails | Who notices, and when | What happens | If it happens again |
+|---|---|---|---|
+| A batch runs out of memory | the worker, at once | its tasks are queued again, and the model's batches get smaller (03-design §3.7) | smaller still, down to single inputs |
+| A single input runs out of memory | the worker, at once | `oom=recover` (P): it runs again with more room, or once more if there is no more; `oom=basic` (B0, B1): its job fails | with all the room the worker can give, or 8 times in all: its job fails |
+| A model does not load, for lack of memory | the worker, at once | loaded there again only with more room, or once more if there is no more | another worker of the kind takes its work; if there is none, its job fails |
+| A worker process ends (a crash, a fatal CUDA error, a time limit) | the pool, within the loop's next pass | another process is started while the others work on; the tasks of the batch are queued again, each to run alone | the job of the task that ended it fails; the worker stays down once it was restarted 3 times within an hour |
+| An assembly process ends (a crash, its time limit) | the process's own slot | another process is started, and the page assembled once more there; no other page is touched | the page's job fails |
+| An assembler raises an error, or a page image cannot be read | the node loop | its job fails | |
+| Nothing moves while work is pending | the node loop, after 300 s (1800 s while a worker runs a command or starts) | the node logs a `stalled` event with the planner's state and stops with an error | |
+| No worker is alive and none is starting | the node loop, also when idle | the node stops with an error, so a server never takes a job it cannot run | |
+
+**A call that hangs** in a library cannot be interrupted from Python. So such calls run in processes that end themselves past a time limit (`lifecycle.time_limit`), leaving their threads' tracebacks in the server log, and the rows above do the rest: a page's assembly has 120 s, a batch 600 s, a model load 900 s, a page drawn for a person 60 s. A page image that a worker needs is waited for 120 s. All limits are in `timeouts.py`, with why each is as long as it is; they depend on one another (a hung page must fail its job before the node takes the silence for a stall), and `tests/unit/test_timeouts.py` checks that they fit.
+
+A load that hangs every time fails no job: it uses up the worker's restarts, and the server stops with an error. For the same reason a server with one worker survives one job an hour that hangs a batch, not two.
 
 ## 2.6. Observability
 
@@ -95,28 +105,38 @@ src/schedocr/
   config/      loading configs/models.yaml and profiles into core types
   planner/     the planner: state, ordering, batching, residency, OOM,
                placement                                              (pure)
-  workflow/    Workflow protocol and the PP-StructureV3 workflow (task expansion is pure;
-               assembly to Markdown/JSON lives in workflow/*/assemble.py, CPU only)
+  workflow/    Workflow protocol, what a parsed page is (base.py), and the PP-StructureV3
+               workflow (task expansion is pure; assembly to Markdown and blocks lives in
+               workflow/*/assemble.py, CPU only)
   models/      ModelAdapter protocol, adapter registry, adapters per runtime
-  runtime/     Runtime protocol, runtime registry, Paddle runtime, budget check
+  runtime/     Runtime protocol, runtime registry, Paddle runtime, budget check, GPU name
   worker/      GPU worker process: command loop over a runtime and adapters
-  node/        node loop, job sources, sinks (event log, documents), ZeroMQ transport, page
-               image and assembly pools, stall detection; build.py starts a node from its config
+  node/        node loop, job sources, sinks (event log, documents), the worker processes
+               and their ZeroMQ sockets (pool.py), page images, assembly; build.py starts a
+               node from its config
   profiling/   profiling tool: sweeps → profile YAML
-  lifecycle.py child processes exit when their parent is gone
-  logs.py      one log format (ISO times) for the server and its child processes
-  eventlog.py  JSONL event log writer and reader (event names live in core)
-  pages.py     documents (PDF, images) to page sizes and BGR page images
-  plugins.py   the built-in plugin modules, imported once by entry points
-  server/      HTTP API (starlette), intake, spool, job store, Prometheus metrics; web/ is the
+  server/      app.py: the HTTP API, requests to JSON; intake.py: uploads to jobs; jobs.py:
+               the queue and the jobs known; spool.py: their files; archive.py, views.py: a
+               result as ZIP, page images; metrics.py, log.py: Prometheus, the server's log;
+               http.py: uvicorn and the stop signals; run.py puts them together; web/: the
                web interface (KaTeX in web/vendor draws the formulas)
   cli.py       schedocr: serve, parse, profile, env-check, check-budget, version
+  processes.py child processes for calls that may crash or hang (assembly, page views)
+  lifecycle.py child processes: they exit with their parent, or past a time limit
+  timeouts.py  every time limit of a node (§2.5)
+  pages.py     documents (PDF, images) to page sizes and BGR page images
+  plugins.py   the built-in plugin modules, imported once by entry points
+  eventlog.py  JSONL event log writer and reader (event names live in core)
+  logs.py      one log format (ISO times) for the server and its child processes
 src/schedocr_bench/  measurement only: dataset, traces, an open-loop HTTP client, replay (one
-               server per run), memory check, verdicts, metrics, report, MLflow logging;
-               cli.py is schedocr-bench
+               server per run), attempt (a run made once, or again), the memory and CPU
+               checks, verdicts, metrics, report, comparison, MLflow logging; rundir.py names
+               a run's files; cli.py is schedocr-bench
+scripts/       one script per experiment, on lib.sh; the dataset; output quality
 deploy/        Prometheus, Loki (logs, shipped by Alloy) and Grafana (Docker Compose) for a
                running server (07-environment §7.3)
 tests/
+  *.py         what tests share: fakes, planners, nodes and servers to test with
   unit/        everything without a GPU: pure modules, and processes on a fake runtime
   contract/    adapter and runtime contract suite (marked gpu)
   integration/ worker and node end to end (marked gpu)

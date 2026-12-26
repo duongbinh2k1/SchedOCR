@@ -52,21 +52,7 @@ Eight months from mid-December 2026, one GPU (several GPUs dropped, D-20).
 
 ## 5.4. Restructure: product and bench apart (D-22)
 
-Target layout:
-
-```
-src/schedocr/            the product; never imports schedocr_bench
-  core/ planner/ workflow/ models/ runtime/ worker/ config/ profiling/
-  node/                  loop, pools, job sources (Protocol), event sinks, build.py (a running
-                         node from a NodeConfig; warm-up before the clock)
-  server/                HTTP app (submit, status, result, /ready, /info), job store,
-                         Prometheus sink
-  cli.py                 schedocr serve | parse | profile | env-check | check-budget | version
-src/schedocr_bench/      measurement only: dataset, trace, client (open-loop HTTP load), harness
-                         (memory watch, spawns serve per run), metrics, memory check,
-                         provenance, MLflow logging, report; cli: schedocr-bench
-deploy/                  docker compose: Prometheus (alert rules), Loki + Alloy (logs), Grafana
-```
+The code as it is laid out now is in 02-architecture §2.7. The steps:
 
 - [x] A. Clean in place: dead code, error types, dependencies, logging (script traps and provenance go with D, test helpers with B)
 - [x] B. Planner split (job book, coverage), explicit SLO, per-worker overhead in `WorkerSpec`
@@ -77,6 +63,7 @@ deploy/                  docker compose: Prometheus (alert rules), Loki + Alloy 
 - [x] G. Monitoring that keeps its history: Loki and Alloy for the logs, Prometheus alert rules, the dashboard by bottleneck (07-environment §7.3)
 - [x] H. Profile again with the current tool; E0–E3 rerun, E2 also at 3 GiB (D-24, D-25, D-26)
 - [x] I. Web interface on the HTTP API (D-29)
+- [x] J. What had grown by addition made whole: one way to make a run, one helper for child processes, one table of time limits, one use per job id, blocks with a role (D-31, D-32)
 
 ## 5.5. Designed but not done
 
@@ -84,7 +71,7 @@ Kept here so that none of it is mistaken for done.
 
 - Formula quality by CDM (rendered formulas): only edit distance was scored (04 §4.8, D-28).
 - Fixed batches without the recovery policy, all else as P: the E2 cell mixes the two effects (04 §4.8).
-- A bound on the work the preference for a resident model may put first (03-design §3.4): without one, all pages of a job are in memory at once, and an urgent job may wait for a long one's whole work on a model.
+- A bound on the work the preference for a resident model may put first (03-design §3.15). It would remove the two limits that matter most in use, and it changes every P run of E1–E3.
 - More than one trace per experiment, and more than one run per cell in E1.
 - The stock pipeline as a baseline: B0 and B1 already batch across pages.
 - Recovery from a dead worker under load: covered by tests only, no worker died in an experiment.
