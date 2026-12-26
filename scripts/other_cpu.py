@@ -3,9 +3,11 @@ alone (D-27).
 
     python3 scripts/other_cpu.py sample LOG PID   # until PID ends: one line every 10 s
     python3 scripts/other_cpu.py check LOG RUN... # per run: seconds above the limit
+    python3 scripts/other_cpu.py quiet PID        # returns once others were below it for 2 min
 
 Others = all CPU time of the machine less that of PID and its descendants, ended ones included
-(a parent that waited for a child holds the child's time).
+(a parent that waited for a child holds the child's time). Under WSL2 "the machine" is the
+Linux side: what Windows programs use is not seen.
 """
 
 from __future__ import annotations
@@ -13,11 +15,13 @@ from __future__ import annotations
 import os
 import sys
 import time
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 PERIOD_S = 10
 LIMIT_CORES = 2.0
 LIMIT_S = 60
+QUIET_S = 120
 
 
 def machine_ticks() -> int:
@@ -54,19 +58,32 @@ def tree_ticks(root: int) -> int | None:
     return total
 
 
-def sample(log: Path, root: int) -> None:
+def samples_of(root: int) -> Iterator[tuple[float, float, float]]:
+    """Until ``root`` ends, every PERIOD_S: from when, to when, cores others used."""
     hz = os.sysconf("SC_CLK_TCK")
     last, machine, own = time.time(), machine_ticks(), tree_ticks(root)
+    while own is not None:
+        time.sleep(PERIOD_S)
+        now, machine_now, own_now = time.time(), machine_ticks(), tree_ticks(root)
+        if own_now is None:
+            return
+        yield last, now, ((machine_now - machine) - (own_now - own)) / hz / (now - last)
+        last, machine, own = now, machine_now, own_now
+
+
+def sample(log: Path, root: int) -> None:
     with log.open("a", encoding="utf-8") as f:
-        while own is not None:
-            time.sleep(PERIOD_S)
-            now, machine_now, own_now = time.time(), machine_ticks(), tree_ticks(root)
-            if own_now is None:
-                return
-            cores = ((machine_now - machine) - (own_now - own)) / hz / (now - last)
-            f.write(f"{last:.1f} {now:.1f} {cores:.2f}\n")
+        for start, end, cores in samples_of(root):
+            f.write(f"{start:.1f} {end:.1f} {cores:.2f}\n")
             f.flush()
-            last, machine, own = now, machine_now, own_now
+
+
+def wait_until_quiet(samples: Iterable[tuple[float, float, float]]) -> None:
+    quiet_s = 0.0
+    for start, end, cores in samples:
+        quiet_s = quiet_s + end - start if cores <= LIMIT_CORES else 0.0
+        if quiet_s >= QUIET_S:
+            return
 
 
 def disturbed_s(samples: list[tuple[float, float, float]], start: float, end: float) -> float:
@@ -87,8 +104,13 @@ def check(log: Path, runs: list[Path]) -> int:
         samples.append((a, b, cores))
     bad = 0
     for run in runs:
-        start = (run / "nvidia-smi.before.txt").stat().st_mtime  # just before the server starts
-        end = (run / "events.jsonl").stat().st_mtime  # its last event
+        try:
+            start = (run / "nvidia-smi.before.txt").stat().st_mtime  # before the server starts
+            end = (run / "events.jsonl").stat().st_mtime  # its last event
+        except FileNotFoundError as e:
+            print(f"{run.name}: no {Path(e.filename).name}: RUN AGAIN")
+            bad += 1
+            continue
         above, seen = disturbed_s(samples, start, end), covered_s(samples, start, end)
         ok = above <= LIMIT_S and seen >= 0.9 * (end - start)
         bad += not ok
@@ -102,5 +124,7 @@ def check(log: Path, runs: list[Path]) -> int:
 if __name__ == "__main__":
     if sys.argv[1] == "sample":
         sample(Path(sys.argv[2]), int(sys.argv[3]))
+    elif sys.argv[1] == "quiet":
+        wait_until_quiet(samples_of(int(sys.argv[2])))
     else:
         sys.exit(check(Path(sys.argv[2]), [Path(p) for p in sys.argv[3:]]))

@@ -232,6 +232,8 @@ def compare(
     for side in (configs[::2], configs[1::2]):
         if any(c["switches"] != side[0]["switches"] for c in side):
             raise typer.BadParameter("each side of the pairs must be one system", param_hint="RUNS")
+    if configs[0]["switches"] == configs[1]["switches"]:
+        raise typer.BadParameter("both sides are the same system", param_hint="RUNS")
     if any(
         (c["budget_bytes"], c["workers"]) != (configs[0]["budget_bytes"], configs[0]["workers"])
         for c in configs
