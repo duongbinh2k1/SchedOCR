@@ -60,7 +60,7 @@ The ingredients exist: EDF, eviction by next use, batches sized from measurement
 What the measurements say (`04-experiments.md` §4.8), on one trace per experiment but for E1, whose comparison at 8 and 4 GiB was made on three:
 
 - Deadline order carries most of the gain, together with the preference for a loaded model that is switched off with it. Without memory-aware batching fewer documents are on time at both budgets, but that cell mixes two effects. Recovery from out-of-memory errors is what keeps documents from failing at 3 GiB; at 8 GiB and above it is not needed. Lookahead brings nothing.
-- Against the simple baseline, the planner finishes more documents on time from 6 GiB up; at 8 GiB it is ahead on all three traces, by more than noise on two of them. The claim fails at 4 and 3 GiB as it was stated, though the planner is ahead at 4 GiB on all three traces as well. Two workers give more throughput than one, and no clear change in documents on time.
+- Against the simple baseline, the planner finishes more documents on time from 6 GiB up: at 8 GiB on all three traces, by more than noise on two of them; at 12 and 6 GiB on the one trace run there, not significantly. The claim fails at 4 and 3 GiB as it was stated, though the planner is ahead at 4 GiB on all three traces as well. Two workers give more throughput than one, and no clear change in documents on time.
 
 What it does not do, and the works above do: guarantee deadlines (RT-Swap), refuse work that would be late (Clockwork), control interference between workers (Gpulet), or scale to a cluster (Nexus, InferLine).
 
