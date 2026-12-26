@@ -316,6 +316,17 @@ def test_a_run_disturbed_by_other_programs_is_told_from_the_log(
     a, b, c = capsys.readouterr().out.splitlines()
     assert a.endswith("ok") and b.endswith("RUN AGAIN") and c.endswith("RUN AGAIN")
     assert other_cpu.check(log, runs[:1]) == 0
+    # one that broke off has no events, and does not hide the next
+    (runs[0] / "events.jsonl").unlink()
+    assert other_cpu.check(log, runs[:2]) == 1
+    assert "no events.jsonl: RUN AGAIN" in (out := capsys.readouterr().out) and "b: others" in out
+
+
+def test_the_machine_is_quiet_after_two_minutes_without_other_programs() -> None:
+    use = [0.1] * 11 + [9.0] + [0.1] * 20  # 110 s quiet, a disturbance, then quiet
+    samples = iter([(10.0 * i, 10.0 * i + 10, cores) for i, cores in enumerate(use)])
+    _other_cpu().wait_until_quiet(samples)
+    assert len(list(samples)) == 8  # it took 12 more after the disturbance
 
 
 def test_a_program_s_own_cpu_time_includes_children_that_ended() -> None:

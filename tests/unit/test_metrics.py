@@ -204,6 +204,7 @@ def test_compare_counts_the_jobs_only_one_run_finished_on_time(
         ((a1, b1, a2), "in pairs"),
         ((a1, b2), "one trace"),
         ((a1, b1, b2, a2), "one system"),
+        ((a1, a1), "the same system"),
         ((a1, other_budget), "different budgets"),
         ((a1, b1, a1, b1), "counts its jobs twice"),
     ):

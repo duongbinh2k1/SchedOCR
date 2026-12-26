@@ -32,7 +32,7 @@ These differences may explain why lookahead brings no gain in this project: evic
 
 Nexus also serves queries whose models feed each other, and splits a query's deadline over its models using the average number of calls each stage makes to the next (§4.2 and §6.2 of [2]). **InferLine** [9] chooses hardware, batch size and number of replicas for every stage, by simulating a sample of the traffic against the latency target; each model is visited with a measured probability (its *scale factor*), and a second controller adds replicas when traffic grows.
 
-Both provision a cluster for a stream of many requests whose average behaviour is stable. SchedOCR works at the other end: a fixed GPU and a few long documents, where one page has no formula and the next thirty. It does not split the deadline: every task inherits its document's, and tasks join the queues as they are discovered. This is simpler, and gives no guarantee.
+Both provision a cluster for a stream of many requests whose average behaviour is stable. SchedOCR works at the other end: a fixed GPU and a few documents at a time, of one page or of forty, where one page has no formula and the next thirty. It does not split the deadline: every task inherits its document's, and tasks join the queues as they are discovered. This is simpler, and gives no guarantee.
 
 ## 9.5. Several workers on one GPU
 
@@ -46,20 +46,21 @@ Halving a batch after a failure is common practice. What SchedOCR adds is keepin
 
 ## 9.7. Document parsing in practice
 
-PaddleOCR 3.0 [13] offers two servers for its pipelines: a light one, and one built on Triton that can run several instances. According to the PP-StructureV3 documentation [14], a service handles one request at a time, and more concurrency means more instances. **PaddleOCR-VL-1.8** [15] decouples layout from recognition with bounded queues, so that regions of several pages share a batch, as SchedOCR does across documents. It replaces the specialised recognisers with one vision-language model, which is out of this project's scope (`01-scope.md` §1.5). Neither text mentions a deadline per document. OmniDocBench [16] supplies the pages used here; it measures parsing quality, not serving.
+PaddleOCR 3.0 [13] offers two servers for its pipelines: a light one, and one built on Triton that can run several instances. According to the PP-StructureV3 documentation [14], a service handles one request at a time, and more concurrency means more instances. **PaddleOCR-VL-1.8** [15] decouples layout from recognition with bounded queues, so that regions of several pages share a batch, as SchedOCR does across documents. It replaces the specialised recognisers with one vision-language model, which is out of this project's scope (`01-scope.md` §1.5). The parts read of [14] and [15] mention no deadline per document. OmniDocBench [16] supplies the pages used here; it measures parsing quality, not serving.
 
 ## 9.8. Where this project stands
 
 The ingredients exist: EDF, eviction by next use, batches sized from measurements, retrying after a failure, several workers on one GPU. The contributions of `01-scope.md` §1.4 are therefore to be read as engineering and measurement, not as new algorithms:
 
 - **C1, C2:** these ingredients put together for a case where they meet: the work appears during execution, and memory is needed per input, so weights and activations share one budget.
-- **C3:** the same planner driving several workers, each with a budget it cannot exceed.
+- **C3:** the same planner driving several workers, each within a memory budget of its own.
+- **C4:** models, runtimes and workflows added as plug-ins; no work read makes this its point, and a swapped model has not been shown yet.
 - **C5:** each mechanism switched off in turn on a real pipeline, with the results that go against the design kept.
 
 What the measurements say (`04-experiments.md` §4.8), on one trace per experiment:
 
 - Deadline order carries most of the gain. Without memory-aware batching fewer documents are on time at both budgets, but that cell mixes two effects. Recovery from out-of-memory errors is what keeps documents from failing at 3 GiB; at 8 GiB and above it is not needed. Lookahead brings nothing.
-- Against the simple baseline, the planner finishes more documents on time from 6 GiB up, not significantly so, and the claim fails at 4 and 3 GiB. Two workers give more throughput than one but not more documents on time.
+- Against the simple baseline, the planner finishes more documents on time from 6 GiB up, not significantly so, and the claim fails at 4 and 3 GiB. Two workers give more throughput than one, and no clear change in documents on time.
 
 What it does not do, and the works above do: guarantee deadlines (RT-Swap), refuse work that would be late (Clockwork), control interference between workers (Gpulet), or scale to a cluster (Nexus, InferLine).
 
