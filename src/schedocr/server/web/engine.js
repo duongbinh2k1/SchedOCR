@@ -76,13 +76,15 @@ export class Engine {
     this.#update(metrics);
   }
 
-  // The growth of a counter per second over the last ms; null before a second sample.
+  // The growth of a counter per second over the last ms, or since this page was opened if that
+  // is less, and over how many seconds; null before a second sample.
   #rate(name, where, ms) {
     const now = this.#samples.at(-1);
     const before = this.#samples.find((s) => now.at - s.at <= ms);
     if (before === now) return null;
     const grown = (now.metrics.sum(name, where) ?? 0) - (before.metrics.sum(name, where) ?? 0);
-    return grown / ((now.at - before.at) / 1000);
+    const seconds = (now.at - before.at) / 1000;
+    return { perSecond: grown / seconds, seconds };
   }
 
   // --- built once per server --------------------------------------------------------------
@@ -186,12 +188,13 @@ export class Engine {
     const running = n("schedocr_jobs_in_flight");
     const done = n("schedocr_jobs_finished_total", { outcome: "done" });
     const onTime = n("schedocr_jobs_on_time_total");
-    const perSecond = this.#rate("schedocr_pages_done_total", {}, RATE_MS);
+    const pages = this.#rate("schedocr_pages_done_total", {}, RATE_MS);
     put("busy", running);
     put("done", done);
     put("onTime", done ? `${Math.round((100 * onTime) / done)}%` : "–", done ? `${onTime} of ${done}` : "");
     put("failed", n("schedocr_jobs_finished_total", { outcome: "failed" }));
-    put("rate", perSecond === null ? "–" : (60 * perSecond).toFixed(0), "last minute");
+    const over = pages && (pages.seconds > RATE_MS / 1000 - 5 ? "last minute" : `last ${pages.seconds.toFixed(0)} s`);
+    put("rate", pages ? (60 * pages.perSecond).toFixed(0) : "–", over ?? "");
     this.#parts.state.textContent = running ? "Working" : "Idle";
     this.#parts.state.className = `chip ${running ? "busy" : ""}`;
 
@@ -207,7 +210,7 @@ export class Engine {
     }
     for (const [id, { busy, memory, models }] of workers) {
       const share = this.#rate("schedocr_worker_busy_seconds_total", { worker: id }, 3 * POLL_MS);
-      const percent = Math.min(100, Math.round(100 * (share ?? 0)));
+      const percent = Math.min(100, Math.round(100 * (share?.perSecond ?? 0)));
       busy.value.textContent = `${percent}%`;
       busy.fill.style.width = `${percent}%`;
       const budget = this.#info.budget_bytes;
