@@ -1,7 +1,8 @@
 """Finished runs into MLflow: each result directory becomes one MLflow run, with its
 configuration as parameters, its metrics, its verdict as tags and its small files as
 artifacts. Only finished runs (with a ``verdict.json``) are logged; a directory is logged
-again only if it holds a newer run (tags ``schedocr.path`` and ``schedocr.finished``).
+again if it holds a newer run (tags ``schedocr.path`` and ``schedocr.finished``), or if asked
+to (``--again``: after a change of the metrics).
 
 MLflow lives in its own environment, not in the venv with Paddle (``make mlflow-log``,
 docs/07-environment.md): this module imports it only when called.
@@ -9,17 +10,19 @@ docs/07-environment.md): this module imports it only when called.
 
 from __future__ import annotations
 
-import json
 import math
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
 from schedocr.eventlog import read_events
+from schedocr_bench import rundir
 from schedocr_bench.metrics import compute
-from schedocr_bench.verdict import VERDICT_FILE, problems
+from schedocr_bench.verdict import problems
 
-ARTIFACTS = ("config.json", "metrics.json", "memory.json", "client.json", "verdict.json")
+ARTIFACTS = (
+    rundir.CONFIG, rundir.METRICS, rundir.MEMORY, rundir.CPU, rundir.CLIENT, rundir.VERDICT,
+)  # fmt: skip
 PATH_TAG = "schedocr.path"
 FINISHED_TAG = "schedocr.finished"  # the verdict's mtime: a rerun into the same path differs
 
@@ -37,14 +40,13 @@ def params_of(config: Mapping[str, Any]) -> dict[str, str]:
 
     walk("", config)
     flat.pop("server.clock_origin_ns", None)  # a clock reading, not a setting
-    argv = config.get("argv", [])
-    if "replay" in argv[:-1]:
-        flat["trace.file"] = str(argv[argv.index("replay") + 1])
+    if trace := rundir.trace_of(config):
+        flat["trace.file"] = trace
     return flat
 
 
 def metrics_of(run: Path, workers: int = 1) -> dict[str, float]:
-    m = compute(read_events(run / "events.jsonl")).as_dict()
+    m = compute(read_events(run / rundir.EVENTS)).as_dict()
     out = {k: float(v) for k, v in m.items() if isinstance(v, int | float) and math.isfinite(v)}
     # the device reading after a batch is device-wide on WSL2: a worker's own only when alone
     alone = workers == 1
@@ -54,10 +56,12 @@ def metrics_of(run: Path, workers: int = 1) -> dict[str, float]:
     return out
 
 
-def log_runs(runs: Iterable[Path], tracking_uri: str, artifacts: Path) -> list[str]:
-    """Log every run not logged yet, under an experiment named after its parent directory
-    (``results/runs/e1/P_4g_r1`` -> ``e1``); an earlier run logged from the same directory
-    is deleted (the directory now holds another); returns what was logged."""
+def log_runs(
+    runs: Iterable[Path], tracking_uri: str, artifacts: Path, again: bool = False
+) -> list[str]:
+    """Log every run not logged yet (``again``: every run), under an experiment named after
+    its parent directory (``results/runs/e1/P_4g_r1`` -> ``e1``); an earlier run logged from
+    the same directory is deleted (the new one takes its place); returns what was logged."""
     import mlflow
 
     mlflow.set_tracking_uri(tracking_uri)
@@ -65,7 +69,7 @@ def log_runs(runs: Iterable[Path], tracking_uri: str, artifacts: Path) -> list[s
     logged = []
     for run in runs:
         run = run.resolve()
-        if not (run / VERDICT_FILE).exists():
+        if not (run / rundir.VERDICT).exists():
             continue  # not finished
         name = run.parent.name
         experiment = client.get_experiment_by_name(name)
@@ -74,19 +78,19 @@ def log_runs(runs: Iterable[Path], tracking_uri: str, artifacts: Path) -> list[s
             if experiment is not None
             else client.create_experiment(name, (artifacts / name).resolve().as_uri())
         )
-        finished = str((run / VERDICT_FILE).stat().st_mtime_ns)
+        finished = str((run / rundir.VERDICT).stat().st_mtime_ns)
         same_path = client.search_runs(
             [experiment_id], f"tags.`{PATH_TAG}` = '{_quoted(str(run))}'"
         )
-        if any(r.data.tags.get(FINISHED_TAG) == finished for r in same_path):
+        if not again and any(r.data.tags.get(FINISHED_TAG) == finished for r in same_path):
             continue
-        for old in same_path:  # an earlier run in this directory, since run again
+        for old in same_path:
             client.delete_run(old.info.run_id)
-        config = json.loads((run / "config.json").read_text(encoding="utf-8"))
+        config = rundir.read(run, rundir.CONFIG)
         found = problems(run)
         with mlflow.start_run(experiment_id=experiment_id, run_name=run.name):
             mlflow.log_params(params_of(config))
-            if (run / "events.jsonl").exists():
+            if (run / rundir.EVENTS).exists():
                 mlflow.log_metrics(metrics_of(run, int(config.get("workers", 1))))
             mlflow.set_tags(
                 {

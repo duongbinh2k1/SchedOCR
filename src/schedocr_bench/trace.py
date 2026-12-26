@@ -139,16 +139,16 @@ def _page(p: DatasetPage) -> TracePage:
 
 
 def write_trace(trace: Trace, path: Path) -> None:
+    """Refuses to replace another trace: runs that replayed the one there name it."""
+    records: list[dict[str, Any]] = [{"meta": dict(trace.meta)}]
+    for j in trace.jobs:
+        pages = [asdict(p) for p in j.pages]
+        records.append({"job": j.job, "at_s": j.at_ns / NS_PER_S, "pages": pages})
+    text = "".join(json.dumps(r) + "\n" for r in records)
+    if path.exists() and path.read_text(encoding="utf-8") != text:
+        raise FileExistsError(f"{path} holds another trace than this one: move it away")
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as f:
-        f.write(json.dumps({"meta": dict(trace.meta)}) + "\n")
-        for j in trace.jobs:
-            record = {
-                "job": j.job,
-                "at_s": j.at_ns / NS_PER_S,
-                "pages": [asdict(p) for p in j.pages],
-            }
-            f.write(json.dumps(record) + "\n")
+    path.write_text(text, encoding="utf-8")
 
 
 def read_trace(path: Path) -> Trace:

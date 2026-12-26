@@ -21,10 +21,10 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from schedocr_bench import rundir
 from schedocr_bench.metrics import percentile
 from schedocr_bench.trace import Trace, TraceJob
 
-CLIENT_FILE = "client.json"
 MAX_ARRIVAL_LAG_P95_MS = 50.0
 MAX_ARRIVAL_LAG_MS = 500.0  # any one job
 POLL_S = 0.5
@@ -164,10 +164,10 @@ def report(played: Played, arrivals: Mapping[str, int]) -> ClientReport:
 
 
 def write(played: Played, arrivals: Mapping[str, int], out: Path) -> ClientReport:
-    """``client.jsonl`` (one line per send) and ``client.json`` (the summary)."""
-    with (out / "client.jsonl").open("w", encoding="utf-8") as f:
+    """One line per send, and the summary."""
+    with (out / rundir.CLIENT_LOG).open("w", encoding="utf-8") as f:
         for s in played.sends:
             f.write(json.dumps(asdict(s)) + "\n")
     summary = report(played, arrivals)
-    (out / CLIENT_FILE).write_text(json.dumps(summary.as_dict(), indent=2), encoding="utf-8")
+    rundir.write(out, rundir.CLIENT, summary.as_dict())
     return summary

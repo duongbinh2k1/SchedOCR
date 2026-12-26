@@ -1,40 +1,46 @@
-"""Whether a run is reported (04-experiments §4.1): it ended, its memory check passed, and
-its client offered the trace's load. ``verdict.json`` records the answer when a run ends;
-``report`` leaves out the runs that fail and names them."""
+"""Whether a run is reported (04-experiments §4.1): it ended, it kept to its memory, its
+client offered the trace's load, and other programs left the machine to it. ``verdict.json``
+records the answer when a run ends; ``report`` leaves out the runs that fail and names them.
+"""
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
+from enum import StrEnum
 from pathlib import Path
 
 from schedocr.core.events import Ev
 from schedocr.eventlog import read_events, truncated
-from schedocr_bench.client import CLIENT_FILE
-from schedocr_bench.memory_check import MEMORY_FILE
+from schedocr_bench import rundir
 
-VERDICT_FILE = "verdict.json"
+
+class Outcome(StrEnum):
+    REPORTED = "reported"
+    # these two say nothing about the system measured: ``attempt`` runs the trace again
+    CRASHED = "crashed"  # it broke off, or left no verdict
+    DISTURBED = "disturbed"  # other programs used the CPU
+    UNREPORTED = "unreported"
+
+
+DISTURBED = "disturbed by other programs, or not watched to the end (cpu.json)"
 
 
 def problems(run: Path) -> list[str]:
     """Why the run is not reported; empty if it is. Problems recorded when the run ended
     (e.g. the server's exit) come first; the rest are read from the run's files."""
-    recorded = (_json(run / VERDICT_FILE) or {}).get("recorded", [])
-    found = list(recorded)
-    events = run / "events.jsonl"
+    found = list(rundir.read(run, rundir.VERDICT).get("recorded", []))
+    events = run / rundir.EVENTS
     if not events.exists() or not any(True for _ in read_events(events, Ev.RUN_END)):
         found.append("the run did not end")
     elif truncated(events):
         found.append("the event log is cut short")
-    config = _json(run / "config.json") or {}
-    watched = config.get("watch_memory", True)
-    memory = _json(run / MEMORY_FILE)
-    if watched and memory is None:
+    memory = rundir.read(run, rundir.MEMORY)
+    if not memory and rundir.read(run, rundir.CONFIG).get("watch_memory", True):
         found.append("no memory check")
-    elif memory is not None and not memory["ok"]:
+    elif memory and not memory["ok"]:
         found.append("failed the memory check (memory.json)")
-    client = _json(run / CLIENT_FILE)
-    if client is None:
+    client = rundir.read(run, rundir.CLIENT)
+    if not client:
         found.append("no client report")
     elif not client["ok"]:
         found.append(
@@ -42,17 +48,26 @@ def problems(run: Path) -> list[str]:
             f"{client['jobs']} jobs accepted, arrival lag p95 "
             f"{client['arrival_lag_p95_ms']:.0f} ms, max {client['arrival_lag_max_ms']:.0f} ms"
         )
+    # not kept by the runs before this check was there (E0-E3, 3aa96b9)
+    if not rundir.read(run, rundir.CPU).get("ok", True):
+        found.append(DISTURBED)
     return found
 
 
-def write_verdict(run: Path, more: Sequence[str] = ()) -> list[str]:
+def write_verdict(run: Path, more: Sequence[str] = (), broke_off: bool = False) -> list[str]:
     """``more``: problems only known while the run went (they are kept in the verdict)."""
-    (run / VERDICT_FILE).unlink(missing_ok=True)
+    (run / rundir.VERDICT).unlink(missing_ok=True)
     found = [*more, *problems(run)]
-    verdict = {"ok": not found, "problems": found, "recorded": list(more)}
-    (run / VERDICT_FILE).write_text(json.dumps(verdict, indent=2), encoding="utf-8")
+    verdict = {"ok": not found, "problems": found, "recorded": list(more), "broke_off": broke_off}
+    rundir.write(run, rundir.VERDICT, verdict)
     return found
 
 
-def _json(path: Path) -> dict | None:  # type: ignore[type-arg]
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+def outcome(run: Path) -> Outcome:
+    """How a run that has started turned out."""
+    verdict = rundir.read(run, rundir.VERDICT)
+    if not verdict or verdict.get("broke_off"):
+        return Outcome.CRASHED
+    if verdict["ok"]:
+        return Outcome.REPORTED
+    return Outcome.DISTURBED if DISTURBED in verdict["problems"] else Outcome.UNREPORTED
