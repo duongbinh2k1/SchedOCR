@@ -64,6 +64,7 @@ The code as it is laid out now is in 02-architecture §2.7. The steps:
 - [x] H. Profile again with the current tool; E0–E3 rerun, E2 also at 3 GiB (D-24, D-25, D-26)
 - [x] I. Web interface on the HTTP API (D-29)
 - [x] J. What had grown by addition made whole: one way to make a run, one helper for child processes, one table of time limits, one use per job id, blocks with a role (D-31, D-32)
+- [x] K. E1 on two more traces, against a rule written before the runs (D-27)
 
 ## 5.5. Designed but not done
 
@@ -72,7 +73,7 @@ Kept here so that none of it is mistaken for done.
 - Formula quality by CDM (rendered formulas): only edit distance was scored (04 §4.8, D-28).
 - Fixed batches without the recovery policy, all else as P: the E2 cell mixes the two effects (04 §4.8).
 - A bound on the work the preference for a resident model may put first (03-design §3.15). It would remove the two limits that matter most in use, and it changes every P run of E1–E3.
-- More than one trace per experiment, and more than one run per cell in E1.
+- More than one trace in E2 and E3, and more than one run per cell in E1. E1 has three traces, at two of its budgets (D-27).
 - The stock pipeline as a baseline: B0 and B1 already batch across pages.
 - Recovery from a dead worker under load: covered by tests only, no worker died in an experiment.
 - No comparison with an industrial serving system (PaddleX serving, D-12, removed in D-15).
