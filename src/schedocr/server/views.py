@@ -1,6 +1,5 @@
-"""Page images for people, drawn outside the server's process. Drawing a PDF page holds
-Python's global lock (PyMuPDF): about 0.1 s for a scanned page, seconds for one with thousands
-of lines. In the server's process the node loop would stand still meanwhile."""
+"""Page images for people, drawn outside the server's process (why: ``pages.PageReader``), and
+apart from those the engine needs, which do not wait for people."""
 
 from __future__ import annotations
 
@@ -17,11 +16,10 @@ Draw = Callable[[PageRef, int], Awaitable[bytes]]  # a page, its longest side at
 
 MAX_PROCESSES = 2  # each started when first needed: a server nobody looks at has none
 NICENESS = 10  # the CPU is the engine's first
-STOP_TIMEOUT_S = 1.0
 
 
 class PageViews:
-    def __init__(self, timeout_s: float = timeouts.VIEW_S) -> None:
+    def __init__(self, timeout_s: float = timeouts.DRAW_S) -> None:
         self._processes = Processes(
             "page view", MAX_PROCESSES, timeout_s=timeout_s, init=partial(_nice, NICENESS)
         )
@@ -30,7 +28,7 @@ class PageViews:
         return await asyncio.wrap_future(self._processes.submit(view, ref, max_px))
 
     def close(self) -> None:
-        self._processes.close(STOP_TIMEOUT_S)
+        self._processes.close()
 
 
 def _nice(by: int) -> None:

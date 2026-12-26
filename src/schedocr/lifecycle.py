@@ -1,5 +1,5 @@
-"""What every child process (worker, assembly, page view) does: it ends with the node that
-started it, leaves Ctrl-C to it, and does not hang forever in a library.
+"""What every child process (worker, assembly, PDF, page view) does: it ends with the node that
+started it, leaves Ctrl-C to it, and does not hang forever in a library; and how it is ended.
 
 ``daemon=True`` only cleans up children when the node exits normally; a node killed at once
 (SIGKILL, a crash) would leave workers holding their VRAM and waiting for commands forever.
@@ -17,6 +17,11 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
+from multiprocessing.process import BaseProcess
+
+from schedocr import timeouts
+
+log = logging.getLogger(__name__)
 
 CHECK_EVERY_S = 1.0
 
@@ -65,3 +70,18 @@ def time_limit(seconds: float) -> Iterator[None]:
             yield
         finally:
             faulthandler.cancel_dump_traceback_later()
+
+
+def end(process: BaseProcess) -> None:
+    """End a child for good: terminated, killed if it does not exit (stuck in a driver call,
+    say)."""
+    if process.is_alive():
+        process.terminate()
+        process.join(timeouts.EXIT_S)
+    if process.is_alive():
+        process.kill()
+        process.join(timeouts.EXIT_S)
+    if process.is_alive():  # in an uninterruptible call: it goes when the call returns
+        # it may keep device memory (the next run then finds the GPU busy) and hold up
+        # this process's exit
+        log.error("%s did not exit after SIGKILL; it may hold device memory", process.name)

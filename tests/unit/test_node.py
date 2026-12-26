@@ -22,6 +22,7 @@ from schedocr.core.jobs import Page
 from schedocr.core.kinds import TaskKind
 from schedocr.core.units import NS_PER_S
 from schedocr.eventlog import EventLog, read_events
+from schedocr.node import loop
 from schedocr.node.assembly import Assembled, InlineAssembly
 from schedocr.node.images import PageImages
 from schedocr.node.loop import MAX_ASSEMBLY_ATTEMPTS, Node
@@ -93,17 +94,20 @@ def test_an_assembly_error_fails_its_job_and_the_run_goes_on(tmp_path: Path) -> 
 
 
 class SlowFirstPage(InlineAssembly):
-    """Job a: its first page is assembled only once its second one's assembly has failed it."""
+    """Job a, of three pages: the assembly of the last fails it, while the first is under way
+    (and finished after that) and the second waits for a process."""
 
     def __init__(self) -> None:
         super().__init__(fakes.FakeAssembler())
         self.held: Future[Assembled] = Future()
+        self.held.set_running_or_notify_cancel()  # it has a process
+        self.waiting: Future[Assembled] = Future()
 
     def submit(self, page: PageOutputs, image: np.ndarray, final: bool) -> Future[Assembled]:
         if page.page.job_id != "a":
             return super().submit(page, image, final)
-        if page.page.index == 0:
-            return self.held
+        if page.page.index < 2:
+            return self.waiting if page.page.index else self.held
         failed: Future[Assembled] = Future()
         failed.set_exception(RuntimeError("boom"))
         return failed
@@ -117,24 +121,34 @@ class FinishesOnFailure(PagesSink):
         super().__init__()
         self.assembly = assembly
         self.events: list[Ev] = []
+        self.assembling: list[int] = []
 
     def on_event(self, event: Event) -> None:
         self.events.append(event.ev)
+        if event.ev is Ev.QUEUES:
+            self.assembling.append(event.fields["assembling"])
         if event.ev is Ev.JOB_FAILED:
             self.assembly.finish()
 
 
-def test_the_late_assembly_of_a_failed_job_is_dropped(tmp_path: Path) -> None:
+def test_the_late_assembly_of_a_failed_job_is_dropped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(loop, "QUEUES_EVERY_NS", 0)
     catalog = fakes.fake_catalog(tmp_path / "models.yaml")
     assembly = SlowFirstPage()
     sink = FinishesOnFailure(assembly)
     images = PageImages(blank)
     try:
         node = Node(fake_planner(catalog), InProcessPool([fake_worker(catalog)]), images, assembly)
-        node.serve(ScheduledJobs([Arrival(0, job(name, pages=2)) for name in "ab"]), [sink])
+        node.serve(
+            ScheduledJobs([Arrival(0, job("a", pages=3)), Arrival(0, job("b", pages=2))]), [sink]
+        )
     finally:
         images.close()
     assert assembly.held.done()
+    assert assembly.waiting.cancelled()  # it would keep a process from other jobs
+    assert max(sink.assembling) == 1  # what was cancelled is not being assembled
     assert sorted(str(p.page.page_id) for p, _ in sink.pages) == ["b-p0", "b-p1"]
     assert sink.events.count(Ev.JOB_FAILED) == sink.events.count(Ev.JOB_DONE) == 1
 
@@ -298,7 +312,6 @@ def test_scheduled_jobs_come_in_time_order() -> None:
 def test_queue_lengths_are_reported_when_they_change_and_at_most_so_often(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from schedocr.node import loop
 
     every = 2_000_000  # 20 clock readings
     monkeypatch.setattr(loop, "QUEUES_EVERY_NS", every)
@@ -323,7 +336,6 @@ def test_queue_lengths_are_reported_when_they_change_and_at_most_so_often(
 def test_the_queues_at_the_end_of_a_run_are_reported_however_recent_the_last(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from schedocr.node import loop
 
     monkeypatch.setattr(loop, "QUEUES_EVERY_NS", 10**15)  # never again after the first
     catalog = fakes.fake_catalog(tmp_path / "models.yaml")
@@ -358,7 +370,6 @@ class SlowAssembly(InlineAssembly):
 def test_pages_in_assembly_and_waiting_for_it_are_counted_in_the_queues(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from schedocr.node import loop
 
     monkeypatch.setattr(loop, "QUEUES_EVERY_NS", 1)  # every change
     catalog = fakes.fake_catalog(tmp_path / "models.yaml")

@@ -1,4 +1,5 @@
-"""Child processes for calls that may crash or hang in a library (page assembly, page views).
+"""Child processes for calls that may crash or hang in a library (page assembly, PDFs, page
+views).
 
 Each process runs one call at a time, handed to it when it is free. So a process that dies,
 or ends itself past the time limit, takes down the one call it was running: that call fails
@@ -9,29 +10,27 @@ from __future__ import annotations
 
 import logging
 import multiprocessing as mp
-import queue
-import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import Future, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
-from functools import partial
 from multiprocessing.process import BaseProcess
-from typing import Any, TypeVar
+from typing import Any
 
-from schedocr.lifecycle import start_child, time_limit
+from schedocr import timeouts
+from schedocr.lifecycle import end, start_child, time_limit
+from schedocr.threads import DaemonThreads
 
 log = logging.getLogger(__name__)
-
-T = TypeVar("T")
 
 
 class ProcessDiedError(RuntimeError):
     """The process of this call ended (a crash, or its time limit) before it returned."""
 
 
-class Processes:
-    """``count`` processes, each started when first needed, or all by ``warm_up``."""
+class Processes(DaemonThreads):
+    """``count`` processes, each started when first needed, or all by ``warm_up``. Each has a
+    thread here, which hands it a call and waits."""
 
     def __init__(
         self,
@@ -48,51 +47,29 @@ class Processes:
         self._timeout_s = timeout_s
         self._tries = tries
         self._init = init
-        self._calls: queue.SimpleQueue[tuple[Future[Any], Callable[[], Any]] | None] = (
-            queue.SimpleQueue()
-        )
-        self._lock = threading.Lock()  # of the two below: close() against a new process
-        self._closed = False
         self._processes = [self._new() for _ in range(count)]
-        for i in range(count):  # daemon threads: a stuck call does not hold up our exit
-            threading.Thread(target=self._serve, args=(i,), name=f"{name}-{i}", daemon=True).start()
-
-    def submit(self, call: Callable[..., T], *args: Any) -> Future[T]:
-        future: Future[T] = Future()
-        self._calls.put((future, partial(call, *args)))
-        return future
+        super().__init__(name, count)
 
     def warm_up(self, timeout_s: float) -> None:
         """Start every process, and wait until each has run ``init``."""
         give_up = time.monotonic() + timeout_s
-        for started in [p.submit(_nothing) for p in self._processes]:
+        for started in [self._hand_over(i, _nothing) for i in range(len(self._processes))]:
             try:
                 started.result(timeout=max(0.0, give_up - time.monotonic()))
             except (BrokenProcessPool, TimeoutError) as e:
-                raise RuntimeError(f"a {self._name} process did not start: {e!r}") from e
+                raise RuntimeError(f"the {self._name} process did not start: {e!r}") from e
 
-    def close(self, timeout_s: float) -> None:
-        """Calls that wait are cancelled. Idle processes have ``timeout_s`` to exit; one that
-        is stuck in a call is terminated."""
-        with self._lock:
-            self._closed = True
-        while True:
-            try:
-                item = self._calls.get_nowait()
-            except queue.Empty:
-                break
-            if item is not None:
-                item[0].cancel()
+    def close(self) -> None:
+        """Calls that wait are cancelled. Idle processes exit; one that is stuck in a call is
+        terminated."""
+        super().close()  # from here on none is started (_hand_over)
         children = self.children()
         for process in self._processes:
-            self._calls.put(None)
             process.shutdown(wait=False, cancel_futures=True)
-        give_up = time.monotonic() + timeout_s
+        give_up = time.monotonic() + timeouts.EXIT_S
         for child in children:
             child.join(timeout=max(0.0, give_up - time.monotonic()))
-            if child.is_alive():
-                child.terminate()
-                child.join(timeout=5)
+            end(child)
 
     def children(self) -> list[BaseProcess]:
         """The processes that run. An executor does not expose them: this reads CPython's
@@ -108,30 +85,29 @@ class Processes:
             1, mp_context=mp.get_context("spawn"), initializer=_start, initargs=(self._init,)
         )
 
-    def _serve(self, i: int) -> None:
-        while (item := self._calls.get()) is not None:
-            future, call = item
-            if not future.set_running_or_notify_cancel():
-                continue  # cancelled while it waited
-            try:
-                future.set_result(self._run(i, call))
-            except BaseException as e:  # handed to whoever waits for it
-                future.set_exception(e)
-
     def _run(self, i: int, call: Callable[[], Any]) -> Any:
         for _ in range(self._tries):
             try:
-                return self._processes[i].submit(_limited, self._timeout_s, call).result()
-            except BrokenProcessPool:
-                with self._lock:
-                    if self._closed:
-                        raise ProcessDiedError("closed") from None
-                    log.warning("a %s process died; starting another", self._name)
-                    self._processes[i].shutdown(wait=False)
-                    self._processes[i] = self._new()
+                return self._hand_over(i, call).result()
+            except BrokenProcessPool as e:
+                # what killed it is not known here: its last words are in the log. There is a
+                # cause if it did not die, but sent back what cannot be read
+                if not self._closed:  # else it was ended by close()
+                    log.warning("the %s process died (%s)", self._name, e.__cause__ or "a crash")
         times = "" if self._tries == 1 else f" {self._tries} times"
-        # what killed it is not known here: its last words are in the log
         raise ProcessDiedError(f"its {self._name} process died{times} (see the server log)")
+
+    def _hand_over(self, i: int, call: Callable[[], Any]) -> Future[Any]:
+        """Give process ``i`` the call; a new one, if it has died since its last. Under the
+        lock: this may start a process, which ``close`` must either prevent or see."""
+        with self._lock:
+            if self._closed:
+                raise ProcessDiedError("closed")
+            try:
+                return self._processes[i].submit(_limited, self._timeout_s, call)
+            except BrokenProcessPool:
+                self._processes[i] = self._new()
+                return self._processes[i].submit(_limited, self._timeout_s, call)
 
 
 def _start(init: Callable[[], None] | None) -> None:

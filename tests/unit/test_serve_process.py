@@ -14,6 +14,7 @@ from pathlib import Path
 import cv2
 import httpx
 import numpy as np
+import pymupdf
 import pytest
 
 import fakes
@@ -128,13 +129,16 @@ def test_a_spool_folder_can_be_given_again_and_is_left_empty(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _, image = cv2.imencode(".png", np.full((200, 300, 3), 255, np.uint8))
+    pdf = pymupdf.open()
+    pdf.new_page(width=150, height=100)
     spool = tmp_path / "spool"
-    for _ in range(2):  # a server, and another one after it
+    # a server, and another one after it
+    for name, data in (("a.png", image.tobytes()), ("a.pdf", pdf.tobytes())):
         proc, url = _start(
             tmp_path, monkeypatch, "--spool", str(spool), "--out", str(tmp_path / "o")
         )
         try:
-            files = {"file": ("a.png", image.tobytes(), "image/png")}
+            files = {"file": (name, data)}
             assert httpx.post(f"{url}/jobs?id=j0", files=files).status_code == 202
             give_up = time.monotonic() + 30
             while httpx.get(f"{url}/jobs/j0").json()["state"] != "done":

@@ -8,7 +8,7 @@
         ▼
 ┌──────────────────────────── node process ────────────────────────────┐
 │  HTTP server ──► job queue ──► node loop        /metrics ◄── sinks   │
-│  Render pool (CPU) ──► page images                                   │
+│  Page reader (CPU) ──► page images                                   │
 │                                   │                                  │
 │                         ┌─────────▼──────────┐                       │
 │                         │      Planner       │  pure logic:          │
@@ -45,7 +45,7 @@ The node is **centralized**: one planner owns every decision for one GPU (Q1, Q2
 | Spool | node | The files of the jobs the server holds (`server/spool.py`): the uploads, needed while a job runs, and the figures cut from its pages. A done job's stay, so its pages can be looked at, until the job is dropped or the done jobs' files take more than `--keep-files-gib` (oldest first); a failed job's go at once |
 | Job source | node | Gives the loop the jobs due now (`node/sources.py`): the server's queue, or a schedule known in advance (`parse`) |
 | Sinks | node | Where events and finished pages go (the protocol and the event log in `node/sinks.py`): the document writer (`node/output.py`), the server's job store (`server/jobs.py`), the Prometheus metrics (`server/metrics.py`), the server log's notable events (`server/log.py`) |
-| Render pool | CPU threads | Page sizes from the document header at intake (PDF via PyMuPDF, images via Pillow; `pages.py`); decoding off the loop (`node/images.py`), read ahead in arrival order (at most 16 pages not yet asked for) and, for a page a worker needs that is not decoding yet, in threads of their own rather than behind the read-ahead; an image is held only while its page is in flight |
+| Page reader | CPU threads; for PDFs, processes: 1 for sizes, 2 for pages | Page sizes from the document header at intake (PDF via PyMuPDF, images via Pillow; `pages.py`); decoding off the loop (`node/images.py`), PDFs in processes of their own (`PageReader`: MuPDF holds Python's lock while it draws, and a damaged file may crash it), read ahead in arrival order (at most 16 pages not yet asked for) and, for a page a worker needs that is not decoding yet, in threads of their own rather than behind the read-ahead; an image is held only while its page is in flight |
 | Planner | node (library) | All scheduling decisions. No I/O, no clock, no Paddle: driven by events, returns commands |
 | Node loop | node, own thread | Feeds events (arrivals, results, timer ticks) to the planner, sends its commands to workers through a `WorkerPool` (worker processes over ZeroMQ, or in-process workers for tests), hands finished pages to assembly, every event and document to the sinks. `node/build.py` starts a node (planner, workers, assembly) from a `NodeConfig` and warms it up |
 | Worker transport | node ↔ workers | ZeroMQ request/reply per worker; images are sent once per page and referenced by id afterwards |
@@ -74,7 +74,7 @@ page ──► layout ──► regions ─┬─► table crops ──► table
 
 ## 2.5. Failure handling on one node
 
-One rule covers whatever ends a process or runs out of memory: **the work is tried once more, by itself; if it fails again, its job fails, with the reason, and nothing else does.**
+One rule covers whatever ends a process or runs out of memory: **the work is tried once more, by itself; if it fails again, its job fails, with the reason, and nothing else does.** (Reading a PDF page is not tried again.)
 
 | What fails | Who notices, and when | What happens | If it happens again |
 |---|---|---|---|
@@ -82,12 +82,15 @@ One rule covers whatever ends a process or runs out of memory: **the work is tri
 | A single input runs out of memory | the worker, at once | `oom=recover` (P): it runs again with more room, or once more if there is no more; `oom=basic` (B0, B1): its job fails | with all the room the worker can give, or 8 times in all: its job fails |
 | A model does not load, for lack of memory | the worker, at once | loaded there again only with more room, or once more if there is no more | another worker of the kind takes its work; if there is none, its job fails |
 | A worker process ends (a crash, a fatal CUDA error, a time limit) | the pool, within the loop's next pass | another process is started while the others work on; the tasks of the batch are queued again, each to run alone | the job of the task that ended it fails; the worker stays down once it was restarted 3 times within an hour |
-| An assembly process ends (a crash, its time limit) | the process's own slot | another process is started, and the page assembled once more there; no other page is touched | the page's job fails |
+| An assembly process ends (a crash, its time limit) | the process's own slot | another process is started, and the page assembled once more there; no other page is touched, though others wait longer | the page's job fails |
+| A process that reads PDFs ends (a crash, its time limit) | the process's own slot | the page's job fails (the upload is refused, if it was being measured); not tried again, since pages of other jobs wait for the same processes | |
 | An assembler raises an error, or a page image cannot be read | the node loop | its job fails | |
 | Nothing moves while work is pending | the node loop, after 300 s (1800 s while a worker runs a command or starts) | the node logs a `stalled` event with the planner's state and stops with an error | |
 | No worker is alive and none is starting | the node loop, also when idle | the node stops with an error, so a server never takes a job it cannot run | |
 
-**A call that hangs** in a library cannot be interrupted from Python. So such calls run in processes that end themselves past a time limit (`lifecycle.time_limit`), leaving their threads' tracebacks in the server log, and the rows above do the rest: a page's assembly has 120 s, a batch 600 s, a model load 900 s, a page drawn for a person 60 s. A page image that a worker needs is waited for 120 s. All limits are in `timeouts.py`, with why each is as long as it is; they depend on one another (a hung page must fail its job before the node takes the silence for a stall), and `tests/unit/test_timeouts.py` checks that they fit.
+When the node stops with an error, so does the server: it takes no more jobs, gives open requests 5 s, and exits with the error.
+
+**A call that hangs** in a library cannot be interrupted from Python. So such calls run in processes that end themselves past a time limit (`lifecycle.time_limit`), leaving their threads' tracebacks in the server log, and the rows above do the rest: a page's assembly has 120 s, a batch 600 s, a model load 900 s, a PDF page drawn (for the engine or for a person) 60 s. The loop waits for a page image that a worker needs for 150 s. When a job fails, its pages that wait for an assembly process are dropped. What is under way is finished first: an assembly in each process, and up to four PDF pages read ahead. So a document whose pages all hang can hold up others for a few minutes, but not fail them. All limits are in `timeouts.py`, with why each is as long as it is; they depend on one another (a hung page must fail its job before the node takes the silence for a stall), and `tests/unit/test_timeouts.py` checks that they fit.
 
 A load that hangs every time fails no job: it uses up the worker's restarts, and the server stops with an error. For the same reason a server with one worker survives one job an hour that hangs a batch, not two.
 
@@ -121,10 +124,12 @@ src/schedocr/
                http.py: uvicorn and the stop signals; run.py puts them together; web/: the
                web interface (KaTeX in web/vendor draws the formulas)
   cli.py       schedocr: serve, parse, profile, env-check, check-budget, version
-  processes.py child processes for calls that may crash or hang (assembly, page views)
+  processes.py child processes for calls that may crash or hang (assembly, PDFs, page views)
+  threads.py   threads for calls that may never return (page reading, and one per process above)
   lifecycle.py child processes: they exit with their parent, or past a time limit
   timeouts.py  every time limit of a node (§2.5)
-  pages.py     documents (PDF, images) to page sizes and BGR page images
+  pages.py     documents (PDF, images) to page sizes and BGR page images; PageReader reads
+               PDFs in processes of their own
   plugins.py   the built-in plugin modules, imported once by entry points
   eventlog.py  JSONL event log writer and reader (event names live in core)
   logs.py      one log format (ISO times) for the server and its child processes

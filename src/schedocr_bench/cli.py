@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
@@ -198,18 +199,19 @@ def attempt(
 
     device = int(replay[replay.index("--device") + 1]) if "--device" in replay else 0
     try:
-        attempts.attempt(
-            out,
-            replay,
-            wait_until_quiet=lambda: wait_until_quiet(
-                lambda: gpu_state(device).used_bytes, BUSY_BYTES, say
-            ),
-            say=say,
-            port=port,
-            rerun=rerun or (),
-            dry=dry,
-            must_pass=must_pass,
-        )
+        with nullcontext() if dry else attempts.one_at_a_time(say):
+            attempts.attempt(
+                out,
+                replay,
+                wait_until_quiet=lambda: wait_until_quiet(
+                    lambda: gpu_state(device).used_bytes, BUSY_BYTES, say
+                ),
+                say=say,
+                port=port,
+                rerun=rerun or (),
+                dry=dry,
+                must_pass=must_pass,
+            )
     except attempts.StopError as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(1) from None

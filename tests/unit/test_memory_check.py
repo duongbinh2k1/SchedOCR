@@ -10,7 +10,7 @@ import pytest
 
 from schedocr.core.units import GIB, MIB
 from schedocr_bench.memory_check import DeviceWatch
-from schedocr_bench.verdict import problems
+from schedocr_bench.verdict import write_verdict
 
 FAILED = "failed the memory check (memory.json)"
 
@@ -32,7 +32,7 @@ def test_the_peak_is_seen_between_batches_and_the_run_passes(tmp_path: Path) -> 
     run_through(w, 5)
     check = w.check(2, 3 * GIB, {"w0": 2 * GIB, "w1": 2 * GIB})
     assert check.baseline_bytes == 1 * GIB and check.device_peak_bytes == 7 * GIB
-    assert check.ok and FAILED not in problems(tmp_path)
+    assert check.ok and FAILED not in write_verdict(tmp_path)
 
 
 def test_a_run_over_its_workers_budgets_fails(tmp_path: Path) -> None:
@@ -40,7 +40,7 @@ def test_a_run_over_its_workers_budgets_fails(tmp_path: Path) -> None:
     w = watch(tmp_path, [1 * GIB, over, 2 * GIB])
     run_through(w, 3)
     check = w.check(2, 3 * GIB, {})
-    assert not check.within_budget and FAILED in problems(tmp_path)
+    assert not check.within_budget and FAILED in write_verdict(tmp_path)
 
 
 def test_a_run_too_close_to_the_whole_gpu_fails(tmp_path: Path) -> None:
@@ -51,9 +51,9 @@ def test_a_run_too_close_to_the_whole_gpu_fails(tmp_path: Path) -> None:
 
 
 def test_a_gpu_run_without_a_check_is_not_reported(tmp_path: Path) -> None:
-    assert "no memory check" in problems(tmp_path)
+    assert "no memory check" in write_verdict(tmp_path)
     (tmp_path / "config.json").write_text('{"watch_memory": false}')
-    assert "no memory check" not in problems(tmp_path)
+    assert "no memory check" not in write_verdict(tmp_path)
 
 
 def test_a_run_breaks_off_on_a_gpu_that_stays_busy(
@@ -82,7 +82,7 @@ def test_a_run_waits_for_the_previous_one_to_free_the_gpu(
     run_through(w, 3)
     check = w.check(1, 4 * GIB, {})
     assert check.busy_at_start_bytes == 800 * MIB and check.ok
-    assert FAILED not in problems(tmp_path)
+    assert FAILED not in write_verdict(tmp_path)
 
 
 def test_a_hung_nvidia_smi_is_recorded_and_does_not_hold_up_the_run(

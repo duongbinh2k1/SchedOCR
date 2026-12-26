@@ -57,8 +57,7 @@ def report(runs: Sequence[Path]) -> Iterator[str]:
         held = max(m.reserved_peak_bytes.values(), default=0) // MIB
         yield f"{run.name:{NAME_WIDTH}} {m.jobs:4d} {cells} {held:8d}"
     yield from discarded
-    if note := _mixed_code([run for run in runs if run.name in reported]):
-        yield note
+    yield from _code_notes([run for run in runs if run.name in reported])
     summary = summarize(reported)
     if any(n > 1 for n, _ in summary.values()):
         yield ""
@@ -71,12 +70,14 @@ def report(runs: Sequence[Path]) -> Iterator[str]:
             yield f"{config} x{n}: {cells}"
 
 
-def _mixed_code(runs: Sequence[Path]) -> str | None:
+def _code_notes(runs: Sequence[Path]) -> Iterator[str]:
     """Runs side by side differ in what the report says they do, or it says so."""
-    commits = sorted({str(read(run, CONFIG).get("commit")) for run in runs})
-    if all(same_code(a, b) for a, b in itertools.pairwise(commits)):
-        return None
-    return f"note: these runs were made by different code: {', '.join(c[:7] for c in commits)}"
+    made_by = {run.name: read(run, CONFIG) for run in runs}
+    commits = sorted({str(config.get("commit")) for config in made_by.values()})
+    if not all(same_code(a, b) for a, b in itertools.pairwise(commits)):
+        yield f"note: these runs were made by different code: {', '.join(c[:7] for c in commits)}"
+    if unknown := [name for name, config in made_by.items() if config.get("dirty") is not False]:
+        yield f"note: made by code that was not committed: {', '.join(unknown)}"
 
 
 def configuration(run: str) -> str:

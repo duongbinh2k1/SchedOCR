@@ -145,8 +145,10 @@ def write_trace(trace: Trace, path: Path) -> None:
         pages = [asdict(p) for p in j.pages]
         records.append({"job": j.job, "at_s": j.at_ns / NS_PER_S, "pages": pages})
     text = "".join(json.dumps(r) + "\n" for r in records)
-    if path.exists() and path.read_text(encoding="utf-8") != text:
-        raise FileExistsError(f"{path} holds another trace than this one: move it away")
+    if path.exists():
+        if path.read_text(encoding="utf-8") != text:
+            raise FileExistsError(f"{path} holds another trace than this one: move it away")
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
 

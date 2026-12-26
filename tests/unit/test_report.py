@@ -27,8 +27,8 @@ def test_runs_are_reported_with_their_repeats_and_the_others_named(
 ) -> None:
     jobs = [arrived("a", 1, 0), arrived("b", 1, 0), done("a", 1, 1, True)]
     runs = [
-        finished_run(tmp_path / "P_4g_r1", *jobs, done("b", 2, 2, True), commit="c1"),
-        finished_run(tmp_path / "P_4g_r2", *jobs, done("b", 2, 2, False), commit="c2"),
+        finished_run(tmp_path / "P_4g_r1", *jobs, done("b", 2, 2, True), commit="c1", dirty=False),
+        finished_run(tmp_path / "P_4g_r2", *jobs, done("b", 2, 2, False), commit="c2", dirty=False),
         finished_run(tmp_path / "B0_4g_r1", *jobs),
     ]
     (runs[2] / "client.json").unlink()
@@ -44,9 +44,17 @@ def test_runs_are_reported_with_their_repeats_and_the_others_named(
     assert left_out == "discarded: B0_4g_r1 (no client report)"
     assert mean.startswith("P_4g x2: ") and "on_time_rate 0.75 (0.5-1)" in mean
     assert (runs[0] / "metrics.json").exists() and not (runs[2] / "metrics.json").exists()
+    # one that broke off while its verdict was written has no word to say for itself
+    verdict = (runs[1] / "verdict.json").read_text()
+    for broken in (verdict[:9], ""):
+        (runs[1] / "verdict.json").write_text(broken)
+        assert "discarded: P_4g_r2 (it broke off: it left no verdict)" in report()
+    (runs[1] / "verdict.json").write_text(verdict)
     # side by side, runs of different code are not the same system
     monkeypatch.setattr(module, "same_code", lambda a, b: False)
     assert "note: these runs were made by different code: c1, c2" in report()
+    (runs[1] / "config.json").write_text('{"watch_memory": false, "commit": "c1", "dirty": true}')
+    assert "note: made by code that was not committed: P_4g_r2" in report()
 
 
 def test_repeats_are_summarized_per_configuration() -> None:

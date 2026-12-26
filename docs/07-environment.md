@@ -6,7 +6,7 @@
 
 **A new machine,** step by step:
 
-1. `make setup && make setup-paddle`: the venv, the package, Paddle for the GPU (about 3 GB; `PADDLE_WHEEL=<file>` for a local one).
+1. `make setup && make setup-paddle` (they need [uv](https://docs.astral.sh/uv/)): the venv, the package, Paddle for the GPU (about 3 GB; `PADDLE_WHEEL=<file>` for a local one).
 2. `make env-check`: the GPU is seen and free. `make test`: the code is whole.
 3. Model weights go to `./models` (PaddleX layout, `official_models/<name>/`; another place with `--model-dir`, or a symlink). They are downloaded when first needed.
 4. Page images to measure the models on: `.venv/bin/python scripts/fetch_dataset.py` fetches OmniDocBench v1.6 at the pinned revision into `./data/omnidocbench` (1651 pages; experiments need it too). Any folder of page images will do for a profile.
@@ -16,13 +16,13 @@
    .venv/bin/schedocr profile configs/profiles/<gpu>_<date>.yaml --pages data/omnidocbench/images
    ```
 
-   and then `--profile configs/profiles/<gpu>_<date>.yaml` for `serve` and `parse`. The profile records the GPU's name as NVML gives it; a server started on another GPU says so in its log, and `/info` gives both.
+   and then make it the default, `PROFILE` in `src/schedocr/config/defaults.py`: `make check-budget` and the experiment scripts use that one (`--profile` gives another to a single `serve` or `parse`). The profile records the GPU's name as NVML gives it; a server started on another GPU says so in its log, and `/info` gives both.
 6. `make check-budget`: Paddle's allocator keeps to a budget here (§7.2).
 7. `make test-gpu` (contract tests, one process per model, since a budget is set once per process; reads `SCHEDOCR_MODEL_DIR`), with the GPU free of other processes.
 
 None of `models`, `data`, `results` and `logs` is committed.
 
-Using the system (the planner's default policies, P, unless `--policy`/`--set`):
+Using the system (the planner's default policies, P, unless `--policy`/`--set`; `schedocr` and `schedocr-bench` are in `.venv/bin`):
 
 ```bash
 schedocr parse doc.pdf page.png --out out/ --budget-gib 4      # a batch of files, then exit
@@ -105,7 +105,7 @@ The metrics carry no `_created` series. Those per model and per worker start at 
 
 - *Labels:* `stream` (`server`, `events`), `run` (`<experiment>/<run>`, or `serve`; `schedocr_run_info` has the run alone), `level` (server log), `ev` (event log).
 - *Server log:* `<ISO 8601 time> <level> <logger> <message>`, uvicorn's own messages too. Lines without a time (a traceback, output of a library) join the line before. Job failures, worker deaths and restarts are logged (`server/log.py`).
-- *Access log* (logger `schedocr.access`): one line per request, path with its query string; a 5xx at WARNING. What is only polled (`/metrics`, `/ready`, `/info`, `GET /jobs`) is left out unless it fails.
+- *Access log* (logger `schedocr.access`): one line per request, path with its query string; a 5xx at WARNING. What is only polled (`/metrics`, `/ready`, `/info`, `GET /jobs`) is left out unless the server fails (5xx).
 - *Event log:* a line keeps the time Alloy read it, since its own times count from the run's start. While Alloy runs that is when it happened; what is shipped later carries the later time. `--events` starts the file afresh each time the server starts; what was shipped before stays in Loki.
 - *Runs moved aside* (a folder whose name starts with a dot) are not shipped again; lines read while such a run went on stay under its `run` label, which a second try shares.
 - *Searching:* the dashboard shows the server log and the failure events of the chosen run. Anything else goes in Grafana's Explore, e.g. `{stream="events", ev="job_failed"}`, `{stream="server"} |= "j42"`, or `{stream="events"} | json | job="j42"` for every event of one job.

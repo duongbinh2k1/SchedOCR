@@ -18,12 +18,13 @@ from schedocr_bench.client import (
 )
 from schedocr_bench.memory_check import SAMPLE_EVERY_S, MemoryCheck
 from schedocr_bench.tracking import params_of
-from schedocr_bench.verdict import DISTURBED, Outcome, outcome, problems, write_verdict
+from schedocr_bench.verdict import Outcome, outcome, problems, write_verdict
 
 MS = 1_000_000
 
 
 def ended_run(tmp_path: Path) -> Path:
+    """It passes every check, and has no verdict yet."""
     (tmp_path / "events.jsonl").write_text('{"ev": "run_end", "ts_ns": 1, "run_id": "r"}\n')
     (tmp_path / "config.json").write_text('{"watch_memory": false}')
     (tmp_path / "client.json").write_text('{"ok": true}')
@@ -32,7 +33,8 @@ def ended_run(tmp_path: Path) -> Path:
 
 def test_a_problem_known_only_during_the_run_stays_with_it(tmp_path: Path) -> None:
     run = ended_run(tmp_path)
-    assert problems(run) == []
+    assert problems(run) == ["it broke off: it left no verdict"]
+    assert write_verdict(run) == problems(run) == []
     assert write_verdict(run, ["the server exited with 1"]) == ["the server exited with 1"]
     assert problems(run) == ["the server exited with 1"]  # as report and MLflow see it
     assert json.loads((run / "verdict.json").read_text())["ok"] is False
@@ -48,13 +50,14 @@ def test_a_run_turns_out_reported_or_not_and_the_first_two_reasons_ask_for_anoth
     write_verdict(run, ["the server exited with 1"])
     assert outcome(run) == Outcome.UNREPORTED
     (run / "cpu.json").write_text('{"ok": false}')
-    assert write_verdict(run) == [DISTURBED] and outcome(run) == Outcome.DISTURBED
+    assert len(write_verdict(run)) == 1 and outcome(run) == Outcome.DISTURBED
     write_verdict(run, ["the run broke off: x"], broke_off=True)
     assert outcome(run) == Outcome.CRASHED
 
 
 def test_a_run_that_did_not_end_or_was_cut_short_is_not_reported(tmp_path: Path) -> None:
     run = ended_run(tmp_path)
+    write_verdict(run)
     (run / "events.jsonl").unlink()
     assert problems(run) == ["the run did not end"]
     (run / "events.jsonl").write_text('{"ev": "run_end", "ts_ns": 1, "run_id": "r"}\n{"ev": "ba')

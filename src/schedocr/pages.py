@@ -1,17 +1,22 @@
 """Documents (PDF or image files) to BGR page images: sizes from the header alone
 (``describe``), so a job can be planned before any page is decoded, and decoding (``render``).
-Used by the server's intake, the node's page images and the profiling tool alike, so every
-one of them sees the same pixels."""
+Used by the server's intake, the node's page images (both by way of ``PageReader``) and the
+profiling tool alike, so every one of them sees the same pixels."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypeVar
 
 import cv2
 import numpy as np
 
+from schedocr import timeouts
 from schedocr.core.contracts import Image
+from schedocr.processes import ProcessDiedError, Processes
 
 IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"})
 PDF_DPI = 144  # PaddleX renders PDF pages at 144 DPI
@@ -22,6 +27,9 @@ TIFF_OLD_REDUCED = 2
 TIFF_MAX_DIRECTORIES = 100
 VIEW_PX = 1800  # the longest side of a page shown to a person
 VIEW_QUALITY = 85
+PDF_PROCESSES = 2  # that draw the pages of a PageReader
+
+T = TypeVar("T")
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,8 +49,7 @@ class PageInfo:
 
 def describe(path: Path, dpi: int = PDF_DPI) -> list[PageInfo]:
     """The pages of a document and their pixel sizes, read from the header only."""
-    suffix = path.suffix.lower()
-    if suffix == ".pdf":
+    if _is_pdf(path):
         import pymupdf
 
         with pymupdf.open(path) as doc:
@@ -50,7 +57,7 @@ def describe(path: Path, dpi: int = PDF_DPI) -> list[PageInfo]:
             # the integer rectangle a pixmap at this zoom covers, exactly as rendering rounds
             rects = [(p.rect * zoom).irect for p in doc]
             return [PageInfo(PageRef(path, i), r.width, r.height) for i, r in enumerate(rects)]
-    if suffix in IMAGE_SUFFIXES:
+    if path.suffix.lower() in IMAGE_SUFFIXES:
         from PIL import Image as PILImage
 
         # only the header is read here; the size limit is the caller's (the server's
@@ -66,6 +73,10 @@ def describe(path: Path, dpi: int = PDF_DPI) -> list[PageInfo]:
                 raise ValueError("a TIFF of several pages: send it as a PDF, or page by page")
         return [PageInfo(PageRef(path), width, height)]
     raise ValueError(f"{path}: not a PDF or an image")
+
+
+def _is_pdf(path: Path) -> bool:
+    return path.suffix.lower() == ".pdf"
 
 
 def _more_pages(path: Path) -> bool:
@@ -96,7 +107,7 @@ def _more_pages(path: Path) -> bool:
 
 def render(ref: PageRef, dpi: int = PDF_DPI) -> Image:
     """The page as a BGR uint8 image."""
-    if ref.path.suffix.lower() == ".pdf":
+    if _is_pdf(ref.path):
         import pymupdf
 
         with pymupdf.open(ref.path) as doc:
@@ -123,3 +134,47 @@ def view(ref: PageRef, max_px: int = VIEW_PX) -> bytes:
     if not ok:
         raise ValueError(f"cannot encode {ref.path}")
     return data.tobytes()
+
+
+class PageReader:
+    """``describe`` and ``render`` for a process that has more to do than that. PDFs are read
+    in processes of their own: MuPDF holds Python's global lock while it works, about 0.1 s for
+    a scanned page and up to a minute for one with tens of thousands of lines, and all else in
+    the process would stand still; a damaged file may crash it, or keep it forever. An image is
+    read in the caller's thread: OpenCV lets go of the lock."""
+
+    def __init__(self) -> None:
+        # each started when first needed; no call is tried again: others may be waiting. Sizes
+        # apart, so that uploads and the pages of accepted jobs do not wait for each other
+        self._sizes = Processes("PDF size", 1, timeout_s=timeouts.DRAW_S)
+        self._pages = Processes("PDF page", PDF_PROCESSES, timeout_s=timeouts.DRAW_S)
+
+    def describe(self, path: Path) -> list[PageInfo]:
+        if not _is_pdf(path):
+            return describe(path)
+        return _in(self._sizes, path, describe, path)
+
+    def render(self, ref: PageRef) -> Image:
+        if not _is_pdf(ref.path):
+            return render(ref)
+        return _in(self._pages, ref.path, render, ref)
+
+    def close(self) -> None:
+        self._sizes.close()
+        self._pages.close()
+
+
+def _in(processes: Processes, path: Path, read: Callable[..., T], *args: object) -> T:
+    future: Future[T] = processes.submit(_plain_errors, read, *args)
+    try:
+        return future.result()
+    except ProcessDiedError as e:
+        raise ProcessDiedError(f"{path.name}: {e}") from None
+
+
+def _plain_errors(read: Callable[..., T], *args: object) -> T:
+    """MuPDF's own exceptions may not survive the way from one process to another."""
+    try:
+        return read(*args)
+    except Exception as e:
+        raise ValueError(str(e) or repr(e)) from None

@@ -24,6 +24,7 @@ import zmq
 from schedocr import timeouts
 from schedocr.core.commands import Result, WorkerDied
 from schedocr.core.ids import WorkerId
+from schedocr.lifecycle import end
 from schedocr.worker.process import WorkerConfig, serve
 from schedocr.worker.protocol import Ping, Ready, Request, Stop, decode_reply, encode
 from schedocr.worker.worker import Worker
@@ -31,7 +32,7 @@ from schedocr.worker.worker import Worker
 log = logging.getLogger(__name__)
 
 READY_POLL_MS = 200
-EXIT_S = 5  # for a process that said it is exiting, or was told to
+LAST_WORDS_MS = 50  # for what an ended process sent to arrive
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,6 +240,10 @@ class ProcessPool:
         """Notice a process that ended without a word (killed, a crash, its time limit),
         busy or not, and a start that takes too long."""
         if not p.process.is_alive():
+            if p.sock.poll(LAST_WORDS_MS):  # it replied since the poll, and then ended
+                self._answered(p, p.sock.recv())
+                if p.state is _State.GONE:
+                    return
             code = p.process.exitcode
             if p.starting:
                 self._start_failed(p, f"exited with {code}")
@@ -258,8 +263,8 @@ class ProcessPool:
         p.state = _State.GONE
         p.sock.close()
         if exiting:
-            p.process.join(EXIT_S)
-        _stop(p.process)
+            p.process.join(timeouts.EXIT_S)
+        end(p.process)
 
     def close(self) -> None:
         """Idle workers are told to stop and have ``WORKER_STOP_S`` to do it; one that is
@@ -278,22 +283,7 @@ class ProcessPool:
             if p.process.is_alive():
                 log.warning("%s did not stop; terminating it", p.worker)
         for p in self._processes.values():
-            _stop(p.process)
+            end(p.process)
         # every socket, also one of a worker that was never set up: term() alone would wait
         self._ctx.destroy(linger=0)
         shutil.rmtree(self._dir, ignore_errors=True)
-
-
-def _stop(process: BaseProcess) -> None:
-    """Stop a process for good: terminated, killed if it does not exit (stuck in a driver
-    call, say)."""
-    if process.is_alive():
-        process.terminate()
-        process.join(EXIT_S)
-    if process.is_alive():
-        process.kill()
-        process.join(EXIT_S)
-    if process.is_alive():  # in an uninterruptible call: it goes when the call returns
-        # it may keep device memory (the next run then finds the GPU busy) and hold up
-        # this process's exit
-        log.error("%s did not exit after SIGKILL; it may hold device memory", process.name)

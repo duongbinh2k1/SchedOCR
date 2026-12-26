@@ -45,7 +45,8 @@ def tree_ticks(root: int) -> int:
         if not d.name.isdigit():
             continue
         try:
-            stat = (d / "stat").read_text()
+            # a program's name may be cut in the middle of a character
+            stat = (d / "stat").read_text(errors="replace")
         except OSError:
             continue  # it ended meanwhile
         fields = stat.rpartition(")")[2].split()
@@ -102,6 +103,7 @@ class CpuCheck:
     sampled_s: float
     above_s: float  # others used more than LIMIT_CORES for this long
     most_cores: float  # their highest use over one sample
+    sampler_error: str | None = None  # the sampler stopped on this error
 
     @property
     def ok(self) -> bool:
@@ -120,6 +122,7 @@ class CpuWatch:
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._sample, name="cpu-watch", daemon=True)
         self._seen: list[Sample] = []
+        self._error: str | None = None
         self._started = 0.0
 
     def __enter__(self) -> CpuWatch:
@@ -141,11 +144,15 @@ class CpuWatch:
             above_s=sum(s for s, cores in self._seen if cores > LIMIT_CORES),
             # the last sample may be too short to tell
             most_cores=max((cores for s, cores in self._seen if s >= 1), default=0.0),
+            sampler_error=self._error,
         )
         rundir.write(self._out, rundir.CPU, check.as_dict())
 
     def _sample(self) -> None:
-        for sample in samples(self._stop.wait):
-            self._seen.append(sample)
-            if self._stop.is_set():
-                return
+        try:
+            for sample in samples(self._stop.wait):
+                self._seen.append(sample)
+                if self._stop.is_set():
+                    return
+        except Exception as e:  # the run goes on, and counts as not watched
+            self._error = repr(e)

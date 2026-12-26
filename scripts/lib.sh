@@ -19,7 +19,8 @@ export PYTHONPATH=$PWD/src${PYTHONPATH:+:$PYTHONPATH}
 export LD_LIBRARY_PATH=/usr/lib/wsl/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 BENCH=(.venv/bin/python -m schedocr_bench.cli)
 REPEATS=${REPEATS:-1}
-DRY=${DRY:-}
+case ${DRY:-} in "" | 0 | no | false) DRY= ;; *) DRY=1 ;; esac
+export DRY  # one meaning here and in `attempt`
 RAN=()  # the runs this script asked for: what report() reports
 
 say() { echo "[$(date +%H:%M:%S)] $*"; }

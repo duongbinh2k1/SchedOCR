@@ -19,6 +19,7 @@ from schedocr import timeouts
 from schedocr.core.commands import Load, Loaded, WorkerDied
 from schedocr.core.events import Ev
 from schedocr.core.ids import WorkerId
+from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.eventlog import read_events
 from schedocr.node.assembly import ProcessAssembly
 from schedocr.node.pool import News, ProcessPool, StartFailed, WorkerStarted
@@ -101,6 +102,21 @@ def test_the_other_workers_go_on_while_one_restarts(tmp_path: Path) -> None:
         assert next_news(pool) == [WorkerStarted(W0)] and not pool.starting
         pool.send(W0, Request(Load(W0, a_model(catalog))))
         assert isinstance(next_news(pool)[0], Loaded)
+    finally:
+        pool.close()
+
+
+def test_the_last_words_of_a_worker_that_ended_while_another_was_stopped_are_heard(
+    tmp_path: Path,
+) -> None:
+    pool = process_pool(fakes.fake_catalog(tmp_path / "models.yaml"))
+    try:
+        pool.send(W0, Request(Load(W0, ModelKey(TaskKind.TABLE, "no-such"))))
+        dying = pool._processes[W0]
+        dying.process.join(20)
+        pool._check(dying)  # receive() polled before it replied, and then was held up
+        [died] = pool.receive(0)
+        assert isinstance(died, WorkerDied) and "no-such" in died.reason
     finally:
         pool.close()
 

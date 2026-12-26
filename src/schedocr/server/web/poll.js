@@ -37,19 +37,17 @@ export class Poller {
     clearTimeout(this.#timer);
     if (!this.#on || document.hidden) return;
     const turn = ++this.#turn;
-    let answer = null;
+    const wanted = () => this.#on && turn === this.#turn; // else asked again: that answer is newer
     try {
-      answer = await this.#ask();
+      const answer = await this.#ask();
       this.#onAnswer(true);
+      if (wanted()) this.#take(answer);
     } catch (e) {
       if (!(e instanceof ApiError)) throw e;
       this.#onAnswer(e.status !== 0);
-    }
-    if (!this.#on || turn !== this.#turn) return; // asked again meanwhile: that answer is newer
-    try {
-      if (answer !== null) this.#take(answer);
     } finally {
-      this.#timer = setTimeout(() => this.now(), this.#wait());
+      // whatever happened: it must not stop asking
+      if (wanted()) this.#timer = setTimeout(() => this.now(), this.#wait());
     }
   }
 }

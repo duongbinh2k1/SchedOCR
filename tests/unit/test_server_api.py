@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import time
 import zipfile
@@ -9,6 +10,7 @@ from pathlib import Path
 
 from PIL import Image as PILImage
 from starlette.testclient import TestClient
+from starlette.types import Message
 
 from schedocr.core.events import Ev
 from schedocr.core.units import NS_PER_S
@@ -110,6 +112,27 @@ def test_every_answered_request_is_reported_with_its_route_template(tmp_path: Pa
         ("unmatched", "GET", "/no/such/path", 404),
     ]
     assert all(a.seconds >= 0 for a in seen)
+
+
+def test_an_upload_that_breaks_off_is_the_client_s_doing(tmp_path: Path) -> None:
+    server = Server(tmp_path)
+    seen: list[Answered] = []
+
+    async def gone() -> Message:
+        return {"type": "http.disconnect"}
+
+    async def nobody_reads(message: Message) -> None: ...
+
+    headers = [(b"content-length", b"9"), (b"content-type", b"multipart/form-data; boundary=b")]
+    scope = {"type": "http", "method": "POST", "path": "/jobs", "headers": headers,
+             "query_string": b"id=j1"}  # fmt: skip
+
+    async def upload() -> None:
+        await server.app(on_request=seen.append)(scope, gone, nobody_reads)
+
+    asyncio.run(upload())
+    assert [a.status for a in seen] == [400]
+    assert server.post("a.png", job="j1").status_code == 202  # and there was no such job
 
 
 def test_a_page_and_its_figures_can_be_looked_at_until_the_job_is_forgotten(tmp_path: Path) -> None:

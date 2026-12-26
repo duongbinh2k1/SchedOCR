@@ -247,7 +247,7 @@ class Node:
     def _assembled(self, item: _Assembling) -> None:
         page = item.page.page
         now = self._now()
-        self._progress_ns = now
+        self._progress_ns = now  # also for a failed job's: others waited for its process
         if not self._live(page):
             return  # its job failed meanwhile
         try:
@@ -285,6 +285,10 @@ class Node:
         return page.page_id in self._pages
 
     def _forget_job_pages(self, job_id: JobId) -> None:
+        # those that wait for a process would keep others from it
+        self._assembling = [
+            a for a in self._assembling if a.page.page.job_id != job_id or not a.future.cancel()
+        ]
         for page_id in [p for p, page in self._pages.items() if page.job_id == job_id]:
             self._release(page_id)
 

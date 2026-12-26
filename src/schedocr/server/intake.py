@@ -13,14 +13,14 @@ import itertools
 import re
 import shutil
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
 from schedocr.core.ids import JobId, PageId
 from schedocr.core.jobs import DEFAULT_SLO, Job, Page, Slo
-from schedocr.pages import IMAGE_SUFFIXES, PageRef, describe
+from schedocr.pages import IMAGE_SUFFIXES, PageInfo, PageRef, describe
 from schedocr.server.jobs import JobStore, QueuedJobs
 from schedocr.server.spool import Spool
 
@@ -64,11 +64,13 @@ class Intake:
         queue: QueuedJobs,
         store: JobStore,
         slo: Slo = DEFAULT_SLO,
+        describe: Callable[[Path], list[PageInfo]] = describe,
     ) -> None:
         self._spool = spool
         self._queue = queue
         self._store = store
         self._slo = slo
+        self._describe = describe
         self._lock = threading.Lock()  # of the ids
         self._ids: set[str] = set()  # of every job there was, and those being accepted
         self._numbers = itertools.count(1)
@@ -135,9 +137,10 @@ class Intake:
             with path.open("wb") as out:
                 shutil.copyfileobj(upload.file, out)
             try:
-                infos = describe(path)
+                infos = self._describe(path)
             except Exception as e:
-                reason = str(e).replace(str(path), name)  # not where the server keeps it
+                # not where the server keeps it, nor its name twice
+                reason = str(e).replace(str(path), name).removeprefix(f"{name}: ")
                 raise RejectedError(400, f"{name}: unreadable ({reason})") from e
             for info in infos:
                 if info.width * info.height > MAX_PAGE_PIXELS:

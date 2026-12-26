@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
 from schedocr_bench import cpu_check
 from schedocr_bench.cpu_check import CpuCheck, CpuWatch, Sample, wait_until_quiet
-from schedocr_bench.verdict import DISTURBED, problems
+from schedocr_bench.verdict import Outcome, outcome, problems, write_verdict
 
 
 @pytest.mark.parametrize(
@@ -37,9 +39,41 @@ def test_a_run_s_check_is_written_when_it_ends_and_decides_whether_it_is_reporte
             time.sleep(0.2)
         check = json.loads((tmp_path / "cpu.json").read_text())
         assert check["sampled_s"] == pytest.approx(check["watched_s"], abs=0.05)
-        assert (DISTURBED in problems(tmp_path)) is disturbed is not check["ok"]
+        found = write_verdict(tmp_path)
+        assert any("cpu.json" in p for p in found) is disturbed is not check["ok"]
+        assert (outcome(tmp_path) == Outcome.DISTURBED) is disturbed
+    (tmp_path / "cpu.json").write_text('{"ok": tr')  # cut short: not known to be undisturbed
+    assert any("cpu.json" in p for p in problems(tmp_path))
     (tmp_path / "cpu.json").unlink()  # the runs of E0-E3 have none
-    assert DISTURBED not in problems(tmp_path)
+    assert not any("cpu.json" in p for p in problems(tmp_path))
+
+
+def test_a_watch_that_fails_says_why_and_the_run_goes_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(wait: object) -> Iterator[Sample]:
+        yield 1.0, 0.5
+        raise OSError("no /proc")
+
+    monkeypatch.setattr(cpu_check, "samples", broken)
+    with CpuWatch(tmp_path):
+        time.sleep(0.05)
+    check = json.loads((tmp_path / "cpu.json").read_text())
+    assert check["sampler_error"] == "OSError('no /proc')"
+
+
+def test_a_program_whose_name_is_cut_inside_a_character_is_counted(tmp_path: Path) -> None:
+    program = tmp_path / "đọc-tài-liệu"  # the kernel keeps 15 bytes of it
+    shutil.copy2("/bin/sleep", program)
+    other = subprocess.Popen([str(program), "30"])
+    try:
+        time.sleep(0.1)
+        with pytest.raises(UnicodeDecodeError):
+            Path(f"/proc/{other.pid}/stat").read_text()
+        assert cpu_check.tree_ticks(os.getpid()) > 0
+    finally:
+        other.kill()
+        other.wait()
 
 
 def test_idle_time_is_not_use(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
