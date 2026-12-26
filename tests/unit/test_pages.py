@@ -65,11 +65,11 @@ def test_a_node_reads_pdfs_in_other_processes_and_images_in_its_own(
         [info] = reader.describe(tmp_path / "i.png")
         assert reader.render(info.ref).shape == (20, 30, 3)
         assert reader._sizes.children() == reader._pages.children() == []  # none without a PDF
-        assert reader.describe(pdf) == describe(pdf)  # read here, so in any case
+        assert reader.describe(pdf) == describe(pdf)
         assert np.array_equal(reader.render(PageRef(pdf, 1)), render(PageRef(pdf, 1)))
         with pytest.raises(ValueError, match="broken"):
             reader.describe(tmp_path / "broken.pdf")
-        # from here on this process can read no PDF
+        # this process can read no PDF from here on
         monkeypatch.setitem(sys.modules, "pymupdf", None)
         with pytest.raises(ImportError):
             describe(pdf)
@@ -90,7 +90,7 @@ def test_a_page_that_takes_too_long_to_draw_fails_and_nothing_stands_still_meanw
         assert len(reader.describe(tmp_path / "crowded.pdf")) == 1
         ref = PageRef(tmp_path / "crowded.pdf")
         drawn, _ = [others.submit(reader.render, ref) for _ in range(PDF_PROCESSES)]
-        # nor does an upload wait for pages that hang
+        # an upload does not wait for pages that hang
         assert len(reader.describe(a_pdf(tmp_path / "d.pdf"))) == 1 and not drawn.done()
         still_s, last = 0.0, time.monotonic()
         while not drawn.done():
@@ -99,7 +99,7 @@ def test_a_page_that_takes_too_long_to_draw_fails_and_nothing_stands_still_meanw
         assert still_s < 1
         with pytest.raises(ProcessDiedError, match=r"crowded\.pdf: its PDF page process died"):
             drawn.result()
-        assert reader.render(PageRef(tmp_path / "d.pdf")).shape == (100, 200, 3)  # the next one
+        assert reader.render(PageRef(tmp_path / "d.pdf")).shape == (100, 200, 3)
 
 
 def test_page_images_are_read_once_and_checked_against_the_page() -> None:
@@ -140,14 +140,14 @@ def test_pages_are_read_ahead_only_up_to_the_limit_and_a_needed_page_does_not_wa
     pages = [Page(PageId(f"p{i}"), JobId("j"), i, 20, 10) for i in range(5)]
     for page in pages:
         images.prefetch(page)
-    images.get(pages[4])  # needed now: decoded while the read-ahead waits
-    images.get(pages[1])  # read ahead, not started: moved to the threads for pages needed now
-    assert reads == ["p4", "p1"]  # the read-ahead itself is still stuck on p0
+    images.get(pages[4])  # read while the read-ahead waits
+    images.get(pages[1])  # its read-ahead has not started
+    assert reads == ["p4", "p1"]
     slow.set()
     for page in pages[:4]:
         images.get(page)
     images.close()
-    assert sorted(reads) == ["p0", "p1", "p2", "p3", "p4"]  # each read once
+    assert sorted(reads) == ["p0", "p1", "p2", "p3", "p4"]
 
 
 def test_a_page_whose_decoding_hangs_fails_instead_of_holding_up_the_node(
@@ -167,7 +167,7 @@ def test_a_page_whose_decoding_hangs_fails_instead_of_holding_up_the_node(
     started = time.monotonic()
     with pytest.raises(TimeoutError):
         images.get(page)
-    images.close()  # not waiting for the decode either
+    images.close()
     assert time.monotonic() - started < 2
     stuck.set()
 
@@ -217,7 +217,7 @@ def test_a_page_that_cannot_be_read_is_named_without_its_folder(tmp_path: Path) 
 
 def tiff(path: Path, *more: dict[int, int], end: int = 0) -> Path:
     """A 50 x 30 page, then a directory with each of ``more`` (tag -> value), whose images
-    nobody could decode; the last one points to ``end`` as the next."""
+    cannot be decoded. The last one points to ``end`` as the next."""
     PILImage.new("RGB", (50, 30)).save(path)
     data = bytearray(path.read_bytes())
     [at] = struct.unpack_from("<I", data, 4)
@@ -259,12 +259,12 @@ def test_a_tiff_of_several_pages_is_refused_not_cut_to_its_first(
     ("more", "end"),
     [
         ([], 0),
-        ([{**SIZE, 254: 1, 259: 34712}], 0),  # a smaller copy, however it is packed
+        ([{**SIZE, 254: 1, 259: 34712}], 0),  # a smaller copy
         ([{**SIZE, 254: 4}, {**SIZE, 254: 5}], 0),  # masks
-        ([{**SIZE, 255: 2}], 0),  # a smaller copy, by the tag of old
-        ([], 10**6),  # the next page would be past the end of the file
-        ([], 9),  # or in the middle of something else
-        ([], FIRST),  # or the first again
+        ([{**SIZE, 255: 2}], 0),  # a smaller copy, by the old tag
+        ([], 10**6),  # past the end of the file
+        ([], 9),  # in the middle of something else
+        ([], FIRST),  # the first again
         ([{**SIZE, 254: 1}], FIRST),
     ],
 )

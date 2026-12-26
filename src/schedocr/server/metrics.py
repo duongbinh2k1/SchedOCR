@@ -1,9 +1,5 @@
-"""Prometheus metrics of a serving node: a node sink that counts what its events say, the
-HTTP requests the server answered, and device memory and utilisation read from NVML when
-Prometheus scrapes (``GET /metrics``).
-
-Device memory is device-wide: WSL2 gives no per-process figure (07-environment §7.2).
-"""
+"""Prometheus metrics of a serving node: counts from its events and HTTP requests, and GPU memory
+and utilisation read from NVML at each scrape."""
 
 from __future__ import annotations
 
@@ -28,19 +24,17 @@ from schedocr.core.units import NS_PER_S
 from schedocr.server.app import Answered
 from schedocr.workflow.base import PageDocument, PageOutputs
 
-# a `_created` series beside every counter and histogram: nothing here reads them
+# nothing reads the extra `_created` series
 disable_created_metrics()  # type: ignore[no-untyped-call]
 
 LATENCY_BUCKETS_S = (1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600)
 BATCH_BUCKETS_S = (0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60)
 ASSEMBLY_BUCKETS_S = (0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5)
-# how long before its deadline a job ended (below 0: late by that much)
 SLACK_BUCKETS_S = (-300, -120, -60, -30, -10, 0, 10, 30, 60, 120, 300)
 HTTP_BUCKETS_S = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10)
 
 
-# HTTP methods kept as a label; any other is "other" (a label value per method sent would
-# let a client add series at will)
+# any other method is labelled "other", or a client could add series at will
 HTTP_METHODS = frozenset({"GET", "POST", "DELETE", "HEAD", "PUT", "PATCH", "OPTIONS"})
 
 
@@ -56,10 +50,9 @@ class PrometheusSink:
         assembly_processes: int = 0,
         run: Mapping[str, str] | None = None,
     ) -> None:
-        """``models`` and ``worker_ids``: the labels known up front, made at 0 (a series that
-        appears with its first increment hides that increment from rate() and increase()).
-        ``run``: what this server runs (run id, switches, budget), as ``schedocr_run_info``,
-        so stored history tells runs apart."""
+        """The series of ``models`` and ``worker_ids`` start at 0, because rate() and increase()
+        miss the increment that creates a series. ``run`` becomes the labels of
+        ``schedocr_run_info``, which tells runs apart in stored history."""
         self.registry = CollectorRegistry()
         r = self.registry
         if run:
@@ -168,8 +161,6 @@ class PrometheusSink:
     def scrape(self) -> tuple[bytes, str]:
         return generate_latest(self.registry), CONTENT_TYPE_LATEST
 
-    # --- node sink -----------------------------------------------------------------------
-
     def on_event(self, event: Event) -> None:
         f = event.fields
         match event.ev:
@@ -228,8 +219,6 @@ class PrometheusSink:
     def on_page(self, page: PageOutputs, doc: PageDocument) -> None:
         pass
 
-    # --- HTTP -----------------------------------------------------------------------------
-
     def on_request(self, answered: Answered) -> None:
         a = answered
         method = a.method if a.method in HTTP_METHODS else "other"
@@ -238,8 +227,8 @@ class PrometheusSink:
 
 
 class _DeviceMemory(Collector):
-    """Device-wide used and total memory and utilisation, read when scraped; nothing if NVML
-    is missing."""
+    """Memory and utilisation of the whole GPU, as WSL2 has no per-process figure
+    (07-environment §7.2); nothing if NVML is missing."""
 
     def __init__(self, device_index: int) -> None:
         self._handle = None
@@ -260,7 +249,7 @@ class _DeviceMemory(Collector):
             "schedocr_gpu_memory_used_bytes", "Device memory in use (whole GPU)", info.used
         )
         yield GaugeMetricFamily("schedocr_gpu_memory_total_bytes", "Device memory", info.total)
-        try:  # not every driver reports it: then the scrape goes on without it
+        try:  # not every driver reports utilisation
             rates = self._nvml.nvmlDeviceGetUtilizationRates(self._handle)
         except Exception:
             return

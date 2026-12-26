@@ -1,12 +1,7 @@
 """The worker process: one runtime, one :class:`Worker`, a request/reply loop.
 
-Started by the node (``node/pool.py``) in a fresh process, so the runtime can enforce the
-worker's budget before the framework is imported. The worker answers the node's first
-``Ping`` only once its runtime is configured and, optionally, warmed up, so start-up is not
-charged to the first jobs of a run. Any error other than the runtime's
-``OutOfMemory`` (which the worker turns into ``RunOom`` or ``LoadOom``) is fatal: the worker
-replies ``WorkerDied`` with the reason and exits. A command that hangs ends the process
-without a reply (``timeouts.BATCH_S``, ``LOAD_S``), which the node sees as a crash.
+Any error but the runtime's ``OutOfMemory`` is fatal: the worker replies ``WorkerDied`` and exits.
+A command that hangs ends the process without a reply, which the node sees as a crash.
 """
 
 from __future__ import annotations
@@ -34,15 +29,14 @@ class WorkerConfig:
     budget: BudgetSplit | None
     device_index: int = 0
     model_dir: Path = defaults.MODEL_DIR
-    plugins: Sequence[str] = ()  # extra plugin modules to import (e.g. another runtime)
+    plugins: Sequence[str] = ()
     warm_up: ModelKey | None = None  # loaded and unloaded once before the worker is ready
     batch_timeout_s: float = timeouts.BATCH_S
     load_timeout_s: float = timeouts.LOAD_S
 
 
 def serve(cfg: WorkerConfig, endpoint: str) -> None:
-    """Answer the node at ``endpoint`` (an ipc:// socket in a private directory) until
-    told to stop."""
+    """Answer the node at ``endpoint`` (an ipc:// socket) until told to stop."""
     import zmq
 
     from schedocr.config.loader import load_catalog
@@ -83,7 +77,7 @@ def serve(cfg: WorkerConfig, endpoint: str) -> None:
                 loads = isinstance(message.command, Load)
                 with time_limit(cfg.load_timeout_s if loads else cfg.batch_timeout_s):
                     reply = worker.handle(message.command)
-            except Exception as e:  # fatal: report, then exit
+            except Exception as e:
                 log.exception("%s failed", cfg.worker_id)
                 sock.send(encode(WorkerDied(cfg.worker_id, f"{type(e).__name__}: {e}")))
                 raise

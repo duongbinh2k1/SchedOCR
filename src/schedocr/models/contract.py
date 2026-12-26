@@ -1,8 +1,6 @@
-"""The contract every adapter must pass before a model may be used (03-design §3.12).
-
-Run against a configured runtime, in a process of its own (the runtime's budget is set once
-per process). Each check returns the problems found; an empty list means it passed.
-"""
+"""The contract every adapter must pass before a model may be used (03-design §3.12). The checks
+return the problems found. Run them in a process of their own: a runtime's budget is set once
+per process."""
 
 from __future__ import annotations
 
@@ -21,12 +19,9 @@ LEAK_TOLERANCE_BYTES = 64 * MIB
 def check_adapter(
     adapter: ModelAdapter, runtime: Runtime, inputs: Sequence[TaskInput]
 ) -> list[str]:
-    """Load, run ``inputs`` (one batch, within ``max_batch``), check outputs, unload; then
-    load and unload again: the second cycle must not leave more memory behind than the first.
-
-    The first load also creates what the engine keeps for the process (CUDA context, library
-    handles), so memory after the first unload is the new baseline, not memory before it.
-    """
+    """Load, run ``inputs`` as one batch, check the outputs, unload; then load and unload again.
+    Leaks are measured from the first unload, as the first load also creates what stays for the
+    process (CUDA context, library handles)."""
     problems: list[str] = []
     adapter.load(runtime)
     spec = adapter.spec
@@ -48,7 +43,7 @@ def check_adapter(
                 f"autoregressive={spec.autoregressive}"
             )
     stats = runtime.memory_stats()
-    # the allocator's own peak, against its limit: the device reading also holds the context
+    # the allocator's own peak: the device reading includes the context
     if stats.limit_bytes is not None and stats.reserved_peak_bytes > stats.limit_bytes:
         problems.append(
             f"allocator peak {stats.reserved_peak_bytes} B exceeds the limit {stats.limit_bytes} B"
@@ -79,8 +74,7 @@ def check_oom_recovery(
         problems.append("the oversized batch ran: no OutOfMemory under this budget")
     except OutOfMemory:
         pass
-    # released only after the except block, as the worker does: until it ends, the
-    # exception's traceback holds the frames, and with them the half-built batch
+    # after the except block: until it ends, the traceback keeps the half-built batch alive
     runtime.release()
     try:
         if len(adapter.run(small)) != len(small):

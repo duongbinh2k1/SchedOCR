@@ -1,6 +1,4 @@
-"""The planner's book of jobs in flight (03-design §3.2): each job's pages, each page's task
-DAG and outputs, the ready queues, and the pages ready for assembly. Job and page events are
-emitted here; the planner decides what runs."""
+"""Jobs in flight (03-design §3.2): their pages, tasks, outputs and ready queues."""
 
 from __future__ import annotations
 
@@ -38,10 +36,8 @@ class JobBook:
         self._ids = itertools.count(1)
         self._queues = ReadyQueues(self.order_key)
 
-    # --- jobs ----------------------------------------------------------------------------
-
     def submit(self, job: Job, now_ns: int) -> None:
-        """A job arrives: all its pages are registered first, then their root tasks queued."""
+        """Registers every page before queueing any task, so a job failing midway orphans none."""
         if job.job_id in self._jobs:
             raise DuplicateJobError(f"{job.job_id} submitted twice")
         self._emit(
@@ -59,8 +55,7 @@ class JobBook:
             self._enqueue(self._workflow.start(job, page, self._new_id))
 
     def fail(self, job_id: JobId, reason: str, now_ns: int) -> None:
-        """Give up on a job: its queued tasks, ready pages and running results are dropped.
-        A job already gone is ignored."""
+        """Drop the job's queued tasks, ready pages and running results. Ignored if already gone."""
         state = self._jobs.pop(job_id, None)
         if state is None:
             return
@@ -80,10 +75,7 @@ class JobBook:
     def empty(self) -> bool:
         return not self._jobs
 
-    # --- tasks ---------------------------------------------------------------------------
-
     def _enqueue(self, tasks: Iterable[Task]) -> None:
-        """Queue new tasks of live pages."""
         for task in tasks:
             page = self._pages[task.page_id]
             page.tasks[task.task_id] = task
@@ -92,18 +84,16 @@ class JobBook:
             self._queues.push(task)
 
     def requeue(self, tasks: Iterable[Task]) -> None:
-        """Queue again tasks that did not finish; those of failed jobs are dropped."""
         for task in tasks:
             if self.live(task.task_id):
                 self._queues.push(task)
 
     def live(self, task_id: TaskId) -> bool:
-        """The task belongs to a page still in flight (its job has not failed)."""
+        """Its page is still in flight: the job has not failed."""
         return task_id in self._page_of_task
 
     def task_done(self, task_id: TaskId, output: TaskOutput) -> tuple[Task, list[Task]] | None:
-        """Record a task's output and queue the children it creates; the page becomes ready
-        when it has nothing outstanding. None: its job failed while it ran."""
+        """Record an output and queue the children it creates. None: the job failed while it ran."""
         page_id = self._page_of_task.get(task_id)
         if page_id is None:
             return None
@@ -117,10 +107,7 @@ class JobBook:
             self._ready.append(PageOutputs(page.page, dict(page.tasks), dict(page.outputs)))
         return task, children
 
-    # --- ready queues (the planner reads them and takes what it runs) -----------------------
-
     def kinds_ready(self) -> list[TaskKind]:
-        """Kinds with queued tasks."""
         return list(self._queues.kinds())
 
     def head(self, kind: TaskKind) -> Task | None:
@@ -133,7 +120,6 @@ class JobBook:
         return self._queues.peek(kind, n)
 
     def take(self, kind: TaskKind, tasks: Sequence[Task]) -> None:
-        """Tasks leave their queue to run."""
         self._queues.take(kind, tasks)
 
     def queued(self, kind: TaskKind) -> int:
@@ -145,15 +131,11 @@ class JobBook:
     def _new_id(self) -> TaskId:
         return TaskId(next(self._ids))
 
-    # --- assembly ------------------------------------------------------------------------
-
     def take_ready(self) -> list[PageOutputs]:
-        """Pages whose tasks have all finished, to assemble (each once per time ready)."""
         pages, self._ready = self._ready, []
         return pages
 
     def extend_page(self, page_id: PageId, requests: Sequence[TaskRequest]) -> None:
-        """Assembly of a ready page needs more tasks: queue them on the page."""
         page = self._ready_page(page_id)
         if not requests:
             raise ValueError(f"{page_id}: no tasks requested")
@@ -179,7 +161,6 @@ class JobBook:
         self._enqueue(tasks)
 
     def complete_page(self, page_id: PageId, now_ns: int) -> None:
-        """The ready page is assembled: it is done, and its job when it was the last."""
         page = self._ready_page(page_id)
         state = self._jobs[page.page.job_id]
         job = state.job
@@ -210,8 +191,6 @@ class JobBook:
             for task_id in page.tasks:
                 self._page_of_task.pop(task_id, None)
             self._forget(page.tasks)
-
-    # --- state dump ----------------------------------------------------------------------
 
     def describe(self) -> dict[str, object]:
         return {

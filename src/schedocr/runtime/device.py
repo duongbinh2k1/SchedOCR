@@ -1,9 +1,5 @@
-"""The GPU as NVML reports it: its name, and its memory in use, for runtimes whose own
-statistics are not usable.
-
-On WSL2 NVML has no per-process numbers, only device totals: a reading relative to a
-baseline is a worker's footprint only while it is the sole GPU process.
-"""
+"""The GPU's name and memory in use, from NVML. On WSL2 it has only device totals: a reading is a
+worker's footprint only while it is the sole GPU process."""
 
 from __future__ import annotations
 
@@ -15,8 +11,7 @@ ReadUsed = Callable[[], int]
 
 
 def gpu_label(device_index: int = 0) -> str | None:
-    """The GPU's name as profiles record it, such as "RTX 5060 Ti 16GB"; None if NVML cannot
-    tell (no NVIDIA driver)."""
+    """The GPU's name as in profiles ("RTX 5060 Ti 16GB"); None if NVML cannot tell."""
     import pynvml
 
     try:
@@ -30,7 +25,6 @@ def gpu_label(device_index: int = 0) -> str | None:
 
 
 def nvml_used(device_index: int = 0) -> ReadUsed:
-    """A function returning the bytes in use on the device."""
     import pynvml
 
     pynvml.nvmlInit()

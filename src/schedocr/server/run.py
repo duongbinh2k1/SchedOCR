@@ -1,10 +1,7 @@
 """``schedocr serve``: a node behind the HTTP API until SIGINT or SIGTERM.
 
-The port is bound and the node started and warmed up first; then the node loop runs in its
-own thread and the HTTP server in the main thread. On a signal the server stops taking jobs,
-the node finishes those it has, and everything shuts down (without ``out``, once every
-ended job's result was asked for, or after ``result_wait_s``). If the node loop fails (a stall,
-no live worker) the server stops and the error is raised.
+The node loop runs in its own thread, the HTTP server in the main thread. If the node loop fails,
+the server stops and the error is raised.
 """
 
 from __future__ import annotations
@@ -46,14 +43,14 @@ class ServeConfig:
     host: str = "127.0.0.1"
     port: int = 8000
     slo: Slo = DEFAULT_SLO
-    spool: Path | None = None  # where to keep the files of jobs (default: the temp dir)
-    keep_files_bytes: int = KEEP_BYTES  # of done jobs, to look at their pages
+    spool: Path | None = None  # for the files of jobs; default: the temp dir
+    keep_files_bytes: int = KEEP_BYTES  # limit for the files of done jobs
     out: Path | None = None  # also write pages/<job>/*.md and documents.jsonl here
     events: Path | None = None  # also write the event log here
     run_id: str = "serve"
-    keep_ended: int = 10_000  # ended jobs kept for their clients (oldest dropped first)
-    # without ``out``, results exist only here: after the node drains, HTTP stays up until
-    # every ended job's result was asked for, a second signal, or this many seconds
+    keep_ended: int = 10_000  # ended jobs kept, oldest dropped first
+    # Without ``out`` results exist only here, so after the node drains HTTP waits this long for
+    # them to be fetched. A second signal ends the wait.
     result_wait_s: float = 60.0
 
 
@@ -68,11 +65,10 @@ def serve(cfg: ServeConfig) -> None:
 
 def _serve(cfg: ServeConfig) -> None:
     with ExitStack() as stack:
-        # bound first: a port in use fails at once, not after the workers have warmed up
+        # bind first, so that a port in use fails before the workers warm up
         sock = stack.enter_context(socket.create_server((cfg.host, cfg.port)))
         if cfg.spool is not None:
             cfg.spool.mkdir(parents=True, exist_ok=True)
-        # a folder of this run's own, gone with it: the jobs it is for do not outlive it either
         folder = tempfile.TemporaryDirectory(prefix="schedocr-spool-", dir=cfg.spool)
         spool = Spool(Path(stack.enter_context(folder)), cfg.keep_files_bytes)
         views = stack.enter_context(closing(PageViews()))
@@ -102,7 +98,7 @@ def _serve(cfg: ServeConfig) -> None:
                 "workers": str(cfg.node.workers),
             },
         )
-        # the store last: once a client knows that a job has ended, it is written and counted
+        # the store last: a job a client sees as ended is already written and counted
         sinks += [metrics, NotableEvents(), spool, store]
 
         epoch = time.monotonic_ns()  # the node's time 0: arrivals are stamped against it
@@ -131,11 +127,10 @@ def _serve(cfg: ServeConfig) -> None:
             except BaseException as e:
                 failure.append(e)
             finally:
-                queue.close()  # if it failed: nobody would do what is accepted from now on
+                queue.close()  # after a failure, nobody would run a new job
                 if not failure and cfg.out is None:
                     _wait_for_claims(store, server, cfg.result_wait_s)
-                # HTTP stays up until the node has drained; if it failed, no request still
-                # open (an upload that stalls, say) keeps the error from whoever runs us
+                # after a failure, a stalled upload must not hold back the error
                 server.stop(timeouts.LAST_ANSWERS_S if failure else None)
 
         thread = threading.Thread(target=loop, name="schedocr-node", daemon=True)
@@ -144,8 +139,8 @@ def _serve(cfg: ServeConfig) -> None:
         try:
             server.run(sockets=[sock])
         finally:
-            queue.close()  # the node finishes the jobs it has, then its loop returns
-            thread.join()  # a signal meanwhile aborts (capture_signals)
+            queue.close()  # the node finishes its jobs, then its loop returns
+            thread.join()  # a signal meanwhile aborts
         if failure:
             raise failure[0]
 

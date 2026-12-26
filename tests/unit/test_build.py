@@ -1,5 +1,3 @@
-"""What is wrong with a node's configuration is found before any process starts."""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping

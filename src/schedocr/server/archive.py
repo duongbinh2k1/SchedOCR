@@ -1,4 +1,4 @@
-"""A done job as one ZIP file: its pages in one Markdown file, and the figures it links to."""
+"""A done job as a ZIP file: one Markdown file and the figures it links to."""
 
 from __future__ import annotations
 
@@ -19,9 +19,8 @@ def write_archive(
     pages: Iterable[tuple[int, str]],
     figures: Callable[[int], Mapping[str, Path]],
 ) -> IO[bytes]:
-    """``name``.md and ``imgs/``, zipped, ready to be read. ``pages``: the index and Markdown
-    of each; ``figures``: the files of a page's figures, by name (one that is gone is left
-    out)."""
+    """Zip ``name``.md and ``imgs/``. ``pages`` are (index, Markdown) pairs; ``figures`` gives a
+    page's figure files by name, and a missing one is left out."""
     out: IO[bytes] = tempfile.SpooledTemporaryFile(IN_MEMORY_BYTES)  # noqa: SIM115
     texts = []
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:

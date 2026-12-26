@@ -1,9 +1,4 @@
-"""Worker pools: how the node reaches its workers.
-
-``ProcessPool`` runs each worker in its own process behind a ZeroMQ socket (production).
-``InProcessPool`` calls :class:`~schedocr.worker.worker.Worker` objects directly (tests,
-debugging). The node loop sees only :class:`WorkerPool`.
-"""
+"""Worker pools: workers in processes behind ZeroMQ sockets, or called directly for tests."""
 
 from __future__ import annotations
 
@@ -32,7 +27,7 @@ from schedocr.worker.worker import Worker
 log = logging.getLogger(__name__)
 
 READY_POLL_MS = 200
-LAST_WORDS_MS = 50  # for what an ended process sent to arrive
+LAST_WORDS_MS = 50  # for the last reply of an ended process to arrive
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,13 +54,11 @@ class WorkerPool(Protocol):
         ...
 
     def receive(self, timeout_ms: int) -> list[News]:
-        """What the workers replied and what became of them, in that order, as soon as there
-        is anything; nothing after ``timeout_ms``."""
+        """Replies, then workers that ended, as soon as there are any; [] after ``timeout_ms``."""
         ...
 
     def restart(self, worker: WorkerId) -> None:
-        """Replace a worker that died, or did not start, by a fresh one, without waiting for
-        it: ``receive`` says when it is ready or could not start."""
+        """Replace a worker that is down, without waiting: ``receive`` tells how the start went."""
         ...
 
     @property
@@ -96,7 +89,6 @@ class InProcessPool:
         return news
 
     def restart(self, worker: WorkerId) -> None:
-        # an in-process worker that died took the process with it
         self._news.append(StartFailed(worker, "an in-process worker cannot be restarted"))
 
     @property
@@ -108,16 +100,16 @@ class InProcessPool:
 
 
 class _State(Enum):
-    STARTING = auto()  # its process runs, its socket is not connected yet
-    WARMING_UP = auto()  # connected, and asked to answer when it is ready
+    STARTING = auto()  # its socket is not connected yet
+    WARMING_UP = auto()  # connected, and sent a Ping
     IDLE = auto()
-    BUSY = auto()  # has a request to answer
-    GONE = auto()  # its process has ended and its socket is closed
+    BUSY = auto()
+    GONE = auto()  # process ended, socket closed
 
 
 @dataclass(slots=True, eq=False)
 class _WorkerProcess:
-    """One worker's process, from its start to its end; a restart makes another."""
+    """One worker's process; a restart makes another."""
 
     worker: WorkerId
     process: BaseProcess
@@ -131,9 +123,8 @@ class _WorkerProcess:
 
 
 class ProcessPool:
-    """One process per worker, each with a REQ socket on the node side. A worker is ready
-    when it answers a ``Ping`` (its runtime configured): at start the pool waits for all of
-    them; a restarted one is watched by ``receive`` while the others go on working."""
+    """One process per worker, each with a REQ socket on the node side. A worker is ready when it
+    answers a ``Ping``: the constructor waits for all, ``receive`` watches a restarted one."""
 
     def __init__(self, configs: Sequence[WorkerConfig]) -> None:
         self._configs = {cfg.worker_id: cfg for cfg in configs}
@@ -141,14 +132,13 @@ class ProcessPool:
         self._news: list[News] = []  # not yet returned by receive()
         self._serial = itertools.count()
         self._ctx = zmq.Context()
-        # sockets in a directory only this user can enter: replies are unpickled, so no
-        # other local user may connect (a TCP port on 127.0.0.1 is open to every one)
+        # a directory only this user can enter: replies are unpickled, so nobody else may connect
         self._dir = tempfile.mkdtemp(prefix="schedocr-")
         try:
             for worker in self._configs:
                 self._spawn(worker)
             self._wait_until_ready()
-        except BaseException:  # nobody holds the pool yet, so nobody else can close it
+        except BaseException:  # no caller holds the pool yet to close it
             self.close()
             raise
 
@@ -192,7 +182,7 @@ class ProcessPool:
         if p.state is not _State.IDLE:
             raise RuntimeError(f"{worker} is {p.state.name.lower()}, not idle")
         try:
-            # never block: with the worker's process gone there is no peer to take it
+            # with the worker's process gone there is no peer, and a send would block
             p.sock.send(encode(request), zmq.NOBLOCK, copy=False)
         except zmq.Again:
             self._end(p)
@@ -210,15 +200,14 @@ class ProcessPool:
                 self._ping(p)
         for sock, _ in poller.poll(0 if self._news else timeout_ms):
             self._answered(watched[sock], sock.recv())
-        for p in watched.values():  # after their replies: those are what happened first
+        for p in watched.values():  # after the replies, which came first
             if p.state is not _State.GONE:
                 self._check(p)
         news, self._news = self._news, []
         return news
 
     def _ping(self, p: _WorkerProcess) -> None:
-        """Ask a new worker to answer when it is ready, once it is connected (until then a
-        REQ socket's send would block)."""
+        """Ping a new worker once it is connected; until then a REQ socket's send would block."""
         if p.sock.poll(0, zmq.POLLOUT):
             try:
                 p.sock.send(encode(Ping()), zmq.NOBLOCK)
@@ -237,8 +226,7 @@ class ProcessPool:
         self._news.append(reply)
 
     def _check(self, p: _WorkerProcess) -> None:
-        """Notice a process that ended without a word (killed, a crash, its time limit),
-        busy or not, and a start that takes too long."""
+        """Notice a process that ended without a word, and a start that takes too long."""
         if not p.process.is_alive():
             if p.sock.poll(LAST_WORDS_MS):  # it replied since the poll, and then ended
                 self._answered(p, p.sock.recv())
@@ -259,7 +247,7 @@ class ProcessPool:
         self._news.append(StartFailed(p.worker, reason))
 
     def _end(self, p: _WorkerProcess, *, exiting: bool = False) -> None:
-        """The process is over before anything replaces it: it may hold device memory."""
+        """End the process before anything replaces it: it may hold device memory."""
         p.state = _State.GONE
         p.sock.close()
         if exiting:
@@ -267,8 +255,7 @@ class ProcessPool:
         end(p.process)
 
     def close(self) -> None:
-        """Idle workers are told to stop and have ``WORKER_STOP_S`` to do it; one that is
-        starting, or has a request to answer, is terminated."""
+        """Give idle workers ``WORKER_STOP_S`` to stop; terminate those starting or busy."""
         stopping = []
         for p in self._processes.values():
             if p.state is _State.IDLE:
@@ -284,6 +271,6 @@ class ProcessPool:
                 log.warning("%s did not stop; terminating it", p.worker)
         for p in self._processes.values():
             end(p.process)
-        # every socket, also one of a worker that was never set up: term() alone would wait
+        # also closes the socket of a worker never set up, for which term() would wait
         self._ctx.destroy(linger=0)
         shutil.rmtree(self._dir, ignore_errors=True)

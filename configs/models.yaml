@@ -1,12 +1,9 @@
-# Model catalog (03-design §3.12, §3.14): per model, the adapter, its runtime and options.
-# The PP-StructureV3 model set of PaddleX 3.7.2, with these changes:
-# - text detection caps the longer side at 1280 px: the pipeline's default (limit_type min,
-#   736) keeps large scans near 4000 px and needs more than 12 GiB of activations on some
-#   pages, with no quality gain;
-# - text recognition runs in FP16 (same quality, faster); formula stays FP32 (FP16 crashes
-#   on long formulas, D-06).
-# Layout options are those of paddlex/configs/pipelines/PP-StructureV3.yaml (3.7.2); class
-# ids are the model's.
+# Model catalog (03-design §3.12, §3.14): the models of PP-StructureV3 in PaddleX 3.7.2, with the
+# layout options of paddlex/configs/pipelines/PP-StructureV3.yaml, except that
+# - text detection caps the longer side at 1280 px: the default (limit_type min, 736) needs more
+#   than 12 GiB of activations on some pages, with no quality gain;
+# - text recognition runs in FP16 (same quality, faster). Formula stays FP32: FP16 crashes on long
+#   formulas (D-06).
 workflow: ppstructure-v3
 
 models:

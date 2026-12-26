@@ -12,12 +12,12 @@ const THUMBNAIL_PX = 200;
 export class Viewer {
   #root;
   #jobs;
-  #open = null; // { id, page }, as the address asks
-  #older = null; // the job that is open, when the list does not go back that far
-  #frame = null; // the parts of the document shown, and what they show
-  #results = new Map(); // by key, the last ones asked for
-  #asking = new Set(); // keys of the results on their way
-  #trouble = null; // why the last question was not answered
+  #open = null; // { id, page }, from the address
+  #older = null; // the open job, if too old for the list
+  #frame = null; // the shown document: its elements and state
+  #results = new Map(); // by key, the last RESULTS_KEPT
+  #asking = new Set(); // keys of the results being fetched
+  #trouble = null; // why the last result was not fetched
   #view = "text";
   #onJobs = () => this.#refresh();
 
@@ -25,7 +25,7 @@ export class Viewer {
     this.#root = root;
     this.#jobs = jobs;
     document.addEventListener("keydown", (e) => {
-      // with Alt, Ctrl or Meta the arrows are the browser's; in a wide table they scroll it
+      // the browser uses arrows with Alt, Ctrl or Meta, and to scroll a wide table
       if (!this.#open || e.altKey || e.ctrlKey || e.metaKey || scrollsSideways(e.target)) return;
       if (e.key === "ArrowLeft") this.#turn(-1);
       else if (e.key === "ArrowRight") this.#turn(1);
@@ -37,7 +37,7 @@ export class Viewer {
     if (this.#open?.id !== id) {
       this.#older = null;
       this.#trouble = null;
-      if (!this.#frame) this.#root.replaceChildren(); // what was said of another document
+      if (!this.#frame) this.#root.replaceChildren(); // a message about another document
     }
     this.#open = { id, page };
     this.#jobs.watch(this.#onJobs);
@@ -56,7 +56,7 @@ export class Viewer {
     }
   }
 
-  // --- what is asked of the server: at every answer about the jobs, never while drawing ------
+  // --- requests: at every answer about the jobs, never while drawing -------------------------
 
   #refresh() {
     if (!this.#open || !this.#jobs.known) return;
@@ -70,7 +70,7 @@ export class Viewer {
     return this.#jobs.list.find((j) => j.job === this.#open.id);
   }
 
-  // The job that is open; null while nothing is known of it.
+  // The open job; null while it is not known.
   #job() {
     return this.#listed() ?? this.#older;
   }
@@ -91,7 +91,6 @@ export class Viewer {
     }
   }
 
-  // The result of the job that is open, once it is done, unless it is here or on its way.
   async #fetchResult() {
     const job = this.#job();
     if (job?.state !== "done" || this.#results.has(key(job)) || this.#asking.has(key(job))) return;
@@ -113,7 +112,7 @@ export class Viewer {
     if (!this.#open) return;
     const job = this.#job();
     if (!job) {
-      if (this.#frame) this.#root.replaceChildren(); // of another document
+      if (this.#frame) this.#root.replaceChildren();
       this.#frame = null;
       return;
     }
@@ -121,7 +120,7 @@ export class Viewer {
     this.#update(job, Math.min(Math.max(this.#open.page, 0), job.pages - 1));
   }
 
-  // In place of a document.
+  // A message in place of a document.
   #say(what, why) {
     this.#frame = null;
     if (this.#root.querySelector(".gone p")?.textContent === why) return; // keeps the focus
@@ -130,7 +129,7 @@ export class Viewer {
         el("a", { href: "#/", class: "button primary" }, "All documents")));
   }
 
-  // The frame of a document: made once, then kept up to date, so that it keeps the focus.
+  // Built once per document and then updated, so that the focus stays.
   #build(job) {
     const views = Object.entries(VIEWS).map(([view, name]) => [view, el("button", {
       type: "button",
@@ -141,7 +140,7 @@ export class Viewer {
     }, name)]);
     const frame = {
       key: key(job), job, page: 0,
-      shown: null, // what the page was last drawn from, to draw it again only on a change
+      shown: null, // what was last drawn, to redraw only on a change
       state: el("span", { class: "status" }),
       views: new Map(views),
       copy: copyButton(() => this.#parsed()?.markdown ?? ""),
@@ -173,7 +172,7 @@ export class Viewer {
         frame.film, el("section", { class: "scan" }, frame.sheet), frame.reading));
   }
 
-  // The page shown as it was read; undefined until it is known.
+  // The result of the shown page; undefined until it is fetched.
   #parsed() {
     return this.#results.get(this.#frame.key)?.pages[this.#frame.page];
   }
@@ -284,7 +283,7 @@ export class Viewer {
       article.append(el("p", { class: "muted" }, "Nothing was found on this page."));
     }
     reading.replaceChildren(article);
-    // what scrolls sideways can have the focus, and then the arrow keys
+    // what scrolls sideways can take the focus, and with it the arrow keys
     for (const node of article.querySelectorAll(".wide, div.math")) {
       if (node.scrollWidth > node.clientWidth) node.tabIndex = 0;
     }
@@ -329,7 +328,7 @@ export class Viewer {
   }
 }
 
-// In place of a page image that did not come.
+// The text in place of a missing page image.
 function lost(job) {
   if (job.state === "failed") return "The pages of a document that failed are not kept.";
   if (job.state === "done") return "This page image cannot be shown: it may no longer be kept. Its text still is.";

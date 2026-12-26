@@ -9,12 +9,6 @@ T = TypeVar("T")
 
 
 class Registry(Generic[T]):
-    """Factories registered under unique names.
-
-    Discovery is explicit registration; loading plugins from installed packages, if ever
-    needed, belongs in ``plugins.load_plugins()`` alone.
-    """
-
     __slots__ = ("_factories", "_what")
 
     def __init__(self, what: str) -> None:
@@ -22,7 +16,7 @@ class Registry(Generic[T]):
         self._factories: dict[str, Callable[..., T]] = {}
 
     def register(self, name: str) -> Callable[[Callable[..., T]], Callable[..., T]]:
-        """Decorator: register ``factory`` (usually a class) under ``name``."""
+        """Decorator that registers a factory, usually a class."""
 
         def deco(factory: Callable[..., T]) -> Callable[..., T]:
             if name in self._factories:

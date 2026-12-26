@@ -21,7 +21,7 @@ BATCH_SIZES = (1, 2, 4, 8, 16, 32)
 
 @dataclass(frozen=True, slots=True)
 class ModelReport:
-    """What a profile was fitted from, kept so it can be inspected or refitted offline."""
+    """What a profile was fitted from, kept for inspection or a refit."""
 
     model: ModelKey
     loads: tuple[LoadSample, ...]
@@ -44,8 +44,7 @@ def profile_model(
     run_repeats: int = 3,
     batches_total: int = 18,
 ) -> tuple[ModelProfile, ModelReport]:
-    """Load/evict cycles, then a sweep of batch sizes up to the adapter's ``max_batch`` over
-    ``tasks``; the profile's ``max_batch`` is the largest size that still pays off."""
+    """Measure and fit a model. The profile's ``max_batch`` is the largest size that pays off."""
     loads = profiler.load_cycles(model, load_repeats)
     load_model(worker, model)
     spec = worker.spec(model)

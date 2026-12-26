@@ -9,14 +9,10 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True, slots=True)
 class InputResize:
-    """How a model resizes its inputs; decides the padded size of a batch.
-
-    - ``max_side``: scale down so the longer side is at most this (page-level models);
-    - ``height``: scale to this height, keeping the aspect ratio, width clamped to
-      [``min_width``, ``max_width``] (text lines);
-    - neither: inputs are used as they are.
-    A batch is padded to its largest resized input.
-    """
+    """How a model resizes its inputs, which decides the padded size of a batch. ``max_side``
+    scales the longer side down to at most this. ``height`` scales to this height, keeping the
+    aspect ratio, with the width clamped to [``min_width``, ``max_width``]. With neither, inputs
+    are used as they are."""
 
     max_side: int | None = None
     height: int | None = None
@@ -39,8 +35,7 @@ class InputResize:
         return width, height
 
     def batch_px(self, sizes: Sequence[tuple[int, int]]) -> int:
-        """Pixels a batch of inputs of ``sizes`` (width, height) occupies once every input is
-        resized and padded to the batch's largest: n x max width x max height."""
+        """Pixels of a batch once every input is resized and padded to the largest."""
         if not sizes:
             return 0
         resized = [self.resized(w, h) for w, h in sizes]
@@ -49,13 +44,11 @@ class InputResize:
 
 @dataclass(frozen=True, slots=True)
 class AdapterSpec:
-    """Declared by every adapter and copied into the model's profile by the profiling tool,
-    so the planner gets it without importing adapters."""
+    """Declared by each adapter; profiling copies it into the profile for the planner."""
 
     max_batch: int
     resize: InputResize = InputResize()
-    # run time grows with the generated output (formula, table decoders): its cost model
-    # has an output-length term, and the fixed placement gives it its own worker
+    # run time grows with the output (formula, table); the fixed placement sets these apart
     autoregressive: bool = False
 
     def __post_init__(self) -> None:

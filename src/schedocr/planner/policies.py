@@ -1,6 +1,5 @@
-"""Policy switches (03-design §3.14). Each switch is a small strategy; the planner composes
-one of each. Baselines and the full planner are named combinations of switches
-(04-experiments §4.3)."""
+"""Policy switches (03-design §3.14): the planner composes one strategy per switch. The
+baselines are named combinations (04-experiments §4.3)."""
 
 from __future__ import annotations
 
@@ -31,16 +30,13 @@ class Ordering(Protocol):
         ...
 
     def choose(self, heads: Heads, switch_ns: Mapping[TaskKind, int]) -> TaskKind:
-        """The kind an idle worker runs next, from the head keys of the kinds it may run and
-        what switching to each costs (0 when its model is resident, else its load time)."""
+        """The kind an idle worker runs next. ``switch_ns``: a model's load time, 0 if resident."""
         ...
 
 
 class Fifo:
-    """Jobs in arrival order, page by page within a job, tasks in creation order within a
-    page (so a page's crops come before the next page's layout); jobs arriving at the same
-    nanosecond interleave page by page. Between kinds, the earliest head, whatever loading
-    its model costs."""
+    """By job arrival, then page, then task creation, so a page's crops come before the next
+    page's layout. Between kinds, the earliest head, whatever its model costs to load."""
 
     def key(self, task: Task, job: Job, page: Page) -> OrderKey:
         return (job.arrival_ns, page.index, task.task_id)
@@ -50,9 +46,7 @@ class Fifo:
 
 
 class Edf:
-    """Two mechanisms (§3.4), so ``order=fifo`` takes away both: earliest deadline first
-    within a kind and between kinds, and a preference for a resident model, which wins over
-    a model to load when its head's deadline is within that load time of the earliest."""
+    """Earliest deadline first, with a preference for resident models between kinds (§3.4)."""
 
     def key(self, task: Task, job: Job, page: Page) -> OrderKey:
         return (job.deadline_ns, job.arrival_ns, page.index, task.task_id)
@@ -65,8 +59,7 @@ class Edf:
     def _prefer_resident(
         heads: Heads, switch_ns: Mapping[TaskKind, int], best: TaskKind
     ) -> TaskKind:
-        """``best``'s model must load: a kind whose model is resident and whose head is due
-        within that load time of ``best``'s goes first."""
+        """``best`` must load: a resident kind due within that load time of it goes first."""
         horizon = heads[best][0] + switch_ns[best]
         resident = [k for k in heads if switch_ns[k] == 0 and heads[k][0] <= horizon]
         return min(resident, key=lambda k: heads[k]) if resident else best
@@ -93,24 +86,21 @@ class OomHandling(Protocol):
     def batch_failed(
         self, model: ModelKey, tasks: Sequence[Task], room: int, most_room: int
     ) -> None:
-        """A batch of several inputs ran out of memory with ``room`` free (it is requeued;
-        ``most_room``: the most the worker can ever free for the model)."""
+        """A batch failed with ``room`` free, of the ``most_room`` the worker can ever free."""
         ...
 
     def input_failed(self, task: TaskId, room: int, most_room: int) -> bool:
-        """One input alone ran out of memory with ``room`` bytes free (``most_room``: the
-        most the worker can ever free for it). True: give up on its job."""
+        """One input alone ran out of memory. True: give up on its job."""
         ...
 
     def forget(self, tasks: Iterable[TaskId]) -> None:
-        """These tasks are gone (their page is done or their job failed)."""
+        """The tasks' pages are done or their jobs failed."""
         ...
 
 
 @dataclass(slots=True)
 class BasicOom:
-    """The skeleton's handling (B0, B1): halve the batch for the rest of the run; an input
-    that fails alone fails its job."""
+    """Halve the batch for the rest of the run; an input that fails alone fails its job (B0, B1)."""
 
     caps: dict[ModelKey, int] = field(default_factory=dict)
 
@@ -129,8 +119,7 @@ class BasicOom:
     def batch_failed(
         self, model: ModelKey, tasks: Sequence[Task], room: int, most_room: int
     ) -> None:
-        # with several workers, a large batch sent earlier may fail after a smaller one: the
-        # cap only ever goes down
+        # never up: on another worker, a larger batch sent earlier may fail after a smaller one
         n = len(tasks)
         self.caps[model] = min(self.caps.get(model, n), max(1, n // 2))
 
@@ -142,29 +131,25 @@ class BasicOom:
 
 
 FLOOR_GROWTH = 1.25
-MAX_INPUT_OOMS = 8  # an input that ran out of memory alone this often fails its job anyway
+MAX_INPUT_OOMS = 8  # an input that failed alone this often fails its job anyway
 SCALE_MARGIN = 1.1  # a batch that failed with room r is next estimated at 1.1 x r
-SCALE_STEP = 2.0  # ... but one failure at most doubles the model's activation scale
+SCALE_STEP = 2.0  # one failure at most doubles the model's activation scale
 
 
 @dataclass(slots=True)
 class RecoverOom:
-    """§3.7: the batch cap halves on OOM and grows back by one per success at the cap,
-    never again to a size that failed with all the room the worker can give. A failed batch
-    also scales up the model's activation estimate so that it would not have been chosen
-    (activations of decoders grow with their outputs, which the profile does not see). An
-    input that fails alone gets a memory floor (the room it failed with, grown x1.25 on
-    repeat, capped below the most room the worker can give it) and is retried. An OOM with
-    all the room the worker can give may be transient (the worker frees its cache after an
-    OOM): the input is retried once more at that room, and its job fails on a second such
-    OOM, or after MAX_INPUT_OOMS failures alone in any case."""
+    """§3.7: the batch cap halves on an OOM and grows back by one per success at the cap. The
+    activation estimate is scaled up too, as decoders' activations grow with their outputs, which
+    the profile does not see. An input that fails alone gets a memory floor and is retried. With
+    all the room the worker can give, the OOM may be transient (the worker frees its cache after
+    one), so the input is retried once there, and a second such OOM fails its job."""
 
     profiles: ProfileSet
     caps: dict[ModelKey, int] = field(default_factory=dict)
     # below the smallest batch that failed with all the room
     ceilings: dict[ModelKey, int] = field(default_factory=dict)
     scales: dict[ModelKey, float] = field(default_factory=dict)
-    # per input, whichever worker it failed on: a node's workers have one budget (Planner)
+    # per input, for every worker: they have one budget
     floors: dict[TaskId, int] = field(default_factory=dict)
     failed_full: set[TaskId] = field(default_factory=set)
     failures: dict[TaskId, int] = field(default_factory=dict)
@@ -188,19 +173,16 @@ class RecoverOom:
         self, model: ModelKey, tasks: Sequence[Task], room: int, most_room: int
     ) -> None:
         n = len(tasks)
-        # a ceiling only from a failure with all the room the worker can give: with less, the
-        # batch may fit once other models leave (the scale below keeps it from that room)
+        # no ceiling with less than all the room: the batch may fit once other models leave
         if room >= most_room:
             self.ceilings[model] = min(self.ceilings.get(model, n), n - 1)
-        # a large batch sent earlier (another worker) may fail after a smaller one: the cap
-        # never rises on a failure; it stays at or below the ceiling, which is n - 1 or more
+        # never up, as in BasicOom
         self.caps[model] = max(1, min(self.caps.get(model, n), n // 2))
         profile = self.profiles[model]
         px = profile.spec.resize.batch_px([(t.width, t.height) for t in tasks])
         estimate = profile.activation_bytes(n, px)
         if estimate > 0:
-            # at most SCALE_STEP times per failure: a small batch that failed with much room
-            # (a transient OOM, say) must not make every later batch of the model look huge
+            # bounded, or a transient OOM of a small batch would make later ones look huge
             old = self.scale(model)
             self.scales[model] = max(old, min(SCALE_MARGIN * room / estimate, SCALE_STEP * old))
 
@@ -235,9 +217,8 @@ class Batching(Protocol):
     def select(
         self, model: ModelKey, candidates: Sequence[Task], room: int, oom: OomHandling
     ) -> list[Task]:
-        """The batch to run, always led by ``candidates[0]`` (the head); empty when the head
-        alone is not expected to fit in ``room`` free bytes. A task that must run alone is
-        never offered with others (the planner sees to it)."""
+        """The batch to run, led by ``candidates[0]``; empty if that task alone should not fit in
+        ``room`` bytes. A task that must run alone is never offered with others."""
         ...
 
 
@@ -260,13 +241,13 @@ class FixedBatch:
         return list(candidates[: self.window(model, oom.cap(model))])
 
 
-WINDOW_BATCHES = 4  # memory-aware batching chooses mates among this many batches' worth
+WINDOW_BATCHES = 4  # MemoryAwareBatch picks among this many batches' worth
 
 
 @dataclass(frozen=True, slots=True)
 class MemoryAwareBatch:
-    """§3.5: mates of similar size to the head, from a window at the front of the queue (so
-    the order is barely bent), as many as fit the free memory by the cost model."""
+    """§3.5: as many tasks as fit the free memory by the cost model, closest to the head in size
+    first. They come from a window at the front of the queue, to keep close to its order."""
 
     profiles: ProfileSet
 
@@ -312,8 +293,7 @@ class Residency(Protocol):
     evicts: bool  # False: every model stays loaded, so every weight must fit at once
 
     def preload(self, worker: WorkerState, models: Iterable[ModelKey]) -> list[ModelKey]:
-        """Models to load before any work (B0 loads everything); ``models``: those of the
-        kinds the worker runs."""
+        """Models to load before any work, from ``models``, those of the worker's kinds."""
         ...
 
     def victim(self, worker: WorkerState, keep: ModelKey, next_use: NextUse) -> ModelKey | None:
@@ -347,9 +327,8 @@ class Lru:
 
 
 class Lookahead:
-    """Load on demand; evict the model needed furthest in the future (§3.6): one with no
-    known need first, then the one whose next task comes last in the ordering; ties go to
-    the larger model."""
+    """Load on demand; evict the model needed furthest in the future, one with no known need
+    first (§3.6). Ties go to the larger model."""
 
     evicts = True
 
@@ -395,7 +374,6 @@ OOMS: dict[str, Callable[[ProfileSet], OomHandling]] = {
     "basic": lambda _: BasicOom(),
     "recover": RecoverOom,
 }
-# each switch with the names it takes
 SWITCHES: dict[str, Collection[str]] = {
     "order": ORDERINGS.keys(),
     "batch": BATCHINGS.keys(),
@@ -403,7 +381,6 @@ SWITCHES: dict[str, Collection[str]] = {
     "oom": OOMS.keys(),
     "placement": PLACEMENTS.keys(),
 }
-# Named combinations (04-experiments §4.3).
 _SIMPLE = {
     "order": "fifo",
     "batch": "fixed",
@@ -421,7 +398,6 @@ _FULL = {
 
 
 def resolve_switches(preset: str, overrides: Sequence[str] = ()) -> dict[str, str]:
-    """A preset's switches with ``switch=value`` overrides; ValueError if either is unknown."""
     if preset not in BASELINES:
         raise ValueError(f"unknown policy {preset} (known: {', '.join(BASELINES)})")
     switches = dict(BASELINES[preset])
@@ -452,7 +428,7 @@ def make_policies(
     oom: str,
     placement: str,
 ) -> Policies:
-    """Fresh policies for one run (some learn while it runs)."""
+    """Fresh policies for one run, as some learn while it runs."""
     return Policies(
         _pick(ORDERINGS, order, "order")(profiles),
         _pick(BATCHINGS, batch, "batch")(profiles),

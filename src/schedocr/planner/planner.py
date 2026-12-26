@@ -1,13 +1,8 @@
 """The planner: events in, commands out (03-design §3.1). Pure: no clock, no I/O.
 
-The node feeds it jobs and worker results with their timestamps and sends the commands
-``step`` returns. A page whose tasks have all finished is *ready*: the node collects it with
-``take_ready`` and has it assembled, then either ``complete_page`` (done) or ``extend_page``
-(assembly needs more tasks; the page becomes ready again once they finish). Events for the
-log are collected with ``take_events``.
-
-Jobs, pages and queues are kept by the :class:`JobBook`, worker kinds by the
-:class:`Coverage`; the planner itself decides what each idle worker does next.
+The node submits jobs, reports results and sends the commands ``step`` returns. It assembles the
+pages from ``take_ready``, whose tasks have all finished, and calls ``complete_page``. If assembly
+needs more tasks it calls ``extend_page``, and the page is ready again once they finish.
 """
 
 from __future__ import annotations
@@ -75,14 +70,13 @@ class Planner:
         self._policies = policies
         self._events: list[Event] = []
         if len({(w.budget_bytes, w.overhead_bytes) for w in workers}) > 1:
-            # what the OOM handling learns about an input (its floor, below the most room a
-            # worker can give it) then holds on every worker
+            # an input's memory floor, learned on one worker, must hold on all of them
             raise ConfigError("the workers of a node have one budget and one overhead")
         self._workers = {
             w.worker_id: WorkerState(w.worker_id, w.budget_bytes, w.overhead_bytes, frozenset())
             for w in workers
         }
-        for w in self._workers.values():  # every worker can run every kind (03-design §3.10)
+        for w in self._workers.values():  # any worker may have to run any kind (03-design §3.10)
             too_big = sorted(
                 k for k in workflow.kinds if profiles[self._use[k]].weights_bytes > w.free_bytes()
             )
@@ -90,7 +84,7 @@ class Planner:
                 raise ConfigError(f"{w.worker_id}: a budget that fits no model of {too_big}")
             weights = sum(profiles[self._use[k]].weights_bytes for k in workflow.kinds)
             if not policies.residency.evicts and weights > w.free_bytes():
-                # all-resident (B0) is defined only for budgets that hold every model
+                # all-resident (B0) needs a budget that holds every model
                 raise ConfigError(
                     f"{w.worker_id}: residency 'all' needs {weights} bytes for the weights, "
                     f"the budget leaves {w.free_bytes()}"
@@ -98,15 +92,13 @@ class Planner:
         self._book = JobBook(workflow, policies.ordering, self._emit, self._forget)
         self._coverage = Coverage(workflow.kinds)
         self._stats = KindStats()
-        # tasks that were running when a worker died: run alone after that; a second death
-        # fails their job (02-architecture §2.5)
+        # tasks running when a worker died: a second death fails their job (02-architecture §2.5)
         self._crashed: set[TaskId] = set()
         self._place(policies.placement.initial(self._placement_view()), 0)
 
     # --- inputs -------------------------------------------------------------------------
 
     def submit(self, job: Job, now_ns: int) -> None:
-        """A job arrives: all its pages are registered first, then their root tasks queued."""
         self._book.submit(job, now_ns)
 
     def on_result(self, result: Result, now_ns: int) -> None:
@@ -114,11 +106,10 @@ class Planner:
         command, worker.running = worker.running, None
         match result:
             case Loaded():
-                # accounting uses the profiled weights: a reading taken right after a load
-                # is unreliable (NVML lags on WSL2); the reported bytes go to the log only
+                # profiled weights: a reading right after a load is unreliable (NVML lags on WSL2)
                 worker.resident[result.model] = self._profiles[result.model].weights_bytes
                 worker.last_used_ns[result.model] = now_ns
-                # it loaded: an earlier load OOM here says nothing about the next load
+                # an earlier load OOM says nothing about the next load
                 worker.load_floor.pop(result.model, None)
                 worker.load_tried_at.pop(result.model, None)
                 self._emit(
@@ -149,21 +140,19 @@ class Planner:
                 self._worker_died(worker, command, result, now_ns)
 
     def command_dropped(self, worker_id: WorkerId) -> None:
-        """The node did not send the worker's command (every task in it belonged to a job
-        that failed meanwhile): the worker is idle again."""
+        """The node did not send the command, as the jobs of all its tasks had failed meanwhile."""
         worker = self._workers[worker_id]
         if worker.running is None:
             raise ValueError(f"{worker_id} runs nothing")
         worker.running = None
 
     def worker_restarted(self, worker_id: WorkerId, now_ns: int) -> None:
-        """The node replaced a dead worker's process: it runs its former kinds again, empty."""
+        """A new process replaced a dead worker's: it has its former kinds and no model loaded."""
         worker = self._workers[worker_id]
         if worker.alive:
             raise ValueError(f"{worker_id} is alive")
         worker.alive = True
         worker.running = None
-        # a new process: what failed to load in the old one says nothing about it
         worker.load_floor.clear()
         worker.load_tried_at.clear()
         self._emit(Ev.WORKER_RESTARTED, now_ns, worker=worker_id)
@@ -172,19 +161,15 @@ class Planner:
     # --- assembly -----------------------------------------------------------------------
 
     def take_ready(self) -> list[PageOutputs]:
-        """Pages whose tasks have all finished, to assemble (each once per time ready)."""
         return self._book.take_ready()
 
     def extend_page(self, page_id: PageId, requests: Sequence[TaskRequest]) -> None:
-        """Assembly of a ready page needs more tasks: queue them on the page."""
         self._book.extend_page(page_id, requests)
 
     def complete_page(self, page_id: PageId, now_ns: int) -> None:
-        """The ready page is assembled: it is done."""
         self._book.complete_page(page_id, now_ns)
 
     def fail_job(self, job_id: JobId, reason: str, now_ns: int) -> None:
-        """Give up on a job (e.g. its assembly failed); a job already gone is ignored."""
         self._book.fail(job_id, reason, now_ns)
 
     # --- decisions ----------------------------------------------------------------------
@@ -204,22 +189,21 @@ class Planner:
 
     def _next_command(self, worker: WorkerState, now_ns: int) -> Command | None:
         command = self._tidy(worker)
-        # a loop, not recursion: a backlog may fail many jobs in one step
+        # a loop, as a backlog may fail many jobs in one step
         while command is None and (kind := self._next_kind(worker)) is not None:
             model = self._use[kind]
             if model in worker.resident:
                 return self._run(worker, kind, model, now_ns)
             command = self._make_way(worker, model)
             if command is None:
-                # nothing may be evicted, or it cannot load even then: it can never run here
+                # no eviction can make it fit: it can never run here
                 head = self._book.head(kind)
                 assert head is not None
                 self._book.fail(head.job_id, f"{model} does not fit {worker.worker_id}", now_ns)
         return command
 
     def _tidy(self, worker: WorkerState) -> Command | None:
-        """Evict a model whose kind moved to other workers; load what the residency loads
-        before any work."""
+        """Evict a model whose kind moved away; load what the residency wants before any work."""
         for model in sorted(worker.resident):
             if model.kind not in worker.kinds:
                 return Evict(worker.worker_id, model)
@@ -232,23 +216,21 @@ class Planner:
         """Load ``model``, or evict to make room for it; None: it cannot load here."""
         if self._fits(worker, model):
             return Load(worker.worker_id, model)
-        if self._cannot_load(worker, model):  # evicting would not help
+        if self._cannot_load(worker, model):
             return None
         victim = self._policies.residency.victim(worker, model, self._next_use)
         return None if victim is None else Evict(worker.worker_id, victim)
 
     def _run(self, worker: WorkerState, kind: TaskKind, model: ModelKey, now_ns: int) -> Command:
-        """A batch of the kind's queue for the resident ``model``, or an eviction to make room
-        for its head."""
+        """A batch for the resident ``model``, or an eviction to make room for the queue's head."""
         oom = self._policies.oom
         room = worker.free_bytes()
         window = self._book.peek(kind, self._policies.batching.window(model, oom.cap(model)))
         window = window[:1] if self._alone(window[0]) else [t for t in window if not self._alone(t)]
         tasks = self._policies.batching.select(model, window, room, oom)
         if not tasks or oom.floor(window[0].task_id) >= room:
-            # the head alone is expected not to fit (by the batching's estimate, or because
-            # it already ran out of memory with this much room, whatever the batching): make
-            # room, else try it alone anyway (OOM handling decides what a failure means)
+            # the head alone should not fit, by the estimate or an earlier OOM: evict for it, or
+            # run it anyway and leave a failure to the OOM handling
             victim = self._policies.residency.victim(worker, model, self._next_use)
             if victim is not None:
                 return Evict(worker.worker_id, victim)
@@ -266,13 +248,11 @@ class Planner:
         return Run(worker.worker_id, model, tuple(tasks))
 
     def _alone(self, task: Task) -> bool:
-        """A task that failed before runs in no batch with others: one that was running when
-        a worker died, to find out which it was; one that ran out of memory alone (it has a
-        floor), as it would again with company."""
+        """The task must have a batch of its own: it was running when a worker died and may be the
+        cause, or it already ran out of memory alone."""
         return task.task_id in self._crashed or self._policies.oom.floor(task.task_id) > 0
 
     def _next_kind(self, worker: WorkerState) -> TaskKind | None:
-        """The ordering's choice among the kinds with work that the worker may run."""
         heads = {
             k: key
             for k in self._book.kinds_ready()
@@ -289,8 +269,8 @@ class Planner:
         return self._policies.ordering.choose(heads, switch)
 
     def _next_use(self, model: ModelKey) -> OrderKey | None:
-        """When ``model`` is next needed: its kind's queue head, else the earliest queued or
-        running task of a kind seen to create its kind (that work comes after it)."""
+        """When ``model`` is next needed: its kind's queue head, else the earliest queued or running
+        task of a kind seen to create its kind."""
         kind = model.kind
         if (key := self._book.head_key(kind)) is not None:
             return key
@@ -303,20 +283,18 @@ class Planner:
         return min(keys, default=None)
 
     def _most_room(self, worker: WorkerState, weights_bytes: int = 0) -> int:
-        """The most free memory the worker can ever give a load (or, with the resident model's
-        ``weights_bytes``, a batch of it): all of it once every other model is evicted, or, if
-        nothing is ever evicted (residency ``all``), what is free now."""
+        """The most free memory the worker can ever have for a load, or for a batch of the resident
+        model of ``weights_bytes``. Residency ``all`` never evicts: only what is free now counts."""
         if self._policies.residency.evicts:
             return worker.room_with_only(weights_bytes)
         return worker.free_bytes()
 
     def _cannot_load(self, worker: WorkerState, model: ModelKey) -> bool:
-        """Loading ``model`` ran out of memory twice with the most room the worker can get."""
+        """Loading ran out of memory twice with the most room the worker can get."""
         return worker.load_floor.get(model, -1) >= self._most_room(worker)
 
     def _left_to_others(self, worker: WorkerState, kind: TaskKind) -> bool:
-        """The kind's model cannot load here, but another live worker of the kind may load
-        it: the work waits for that worker instead of failing here."""
+        """This worker cannot load the model but another live one may: the work waits for it."""
         model = self._use[kind]
         if not self._cannot_load(worker, model):
             return False
@@ -333,7 +311,6 @@ class Planner:
         return [self._use[k] for k in sorted(worker.kinds)]
 
     def _place(self, kinds: Mapping[WorkerId, frozenset[TaskKind]], now_ns: int) -> None:
-        """Set these workers' kinds; a change is a ``placement`` event."""
         changed = {w: k for w, k in kinds.items() if self._workers[w].kinds != k}
         if not changed:
             return
@@ -375,13 +352,12 @@ class Planner:
         self._policies.oom.batch_done(result.model, len(result.outputs))
         for task_id, output in result.outputs.items():
             done = self._book.task_done(task_id, output)
-            if done is not None:  # else its job failed while the batch ran
+            if done is not None:
                 task, children = done
                 self._stats.record_children(task.kind, (c.kind for c in children))
 
     def _run_oom(self, worker: WorkerState, result: RunOom, now_ns: int) -> None:
-        """A batch is requeued with a smaller cap; an input alone is retried or fails its job,
-        as the OOM handling decides (§3.7)."""
+        """Requeue a batch, under a smaller cap. A lone input is retried or fails its job (§3.7)."""
         room = worker.free_bytes()  # as when its Run was sent: a busy worker loads nothing
         self._emit(
             Ev.OOM,
@@ -399,21 +375,19 @@ class Planner:
             return
         task = result.tasks[0]
         if not self._book.live(task.task_id):
-            return  # its job failed meanwhile: nothing to retry, no floor to learn
+            return
         if oom.input_failed(task.task_id, room, most_room):
             self._book.fail(task.job_id, f"{task.task_id} does not fit {worker.worker_id}", now_ns)
         else:
             self._book.requeue(result.tasks)
 
     def _load_oom(self, worker: WorkerState, result: LoadOom, now_ns: int) -> None:
-        """Loading needs more room than the worker had: the model is loaded there again only
-        with more free memory. At the most room the worker can ever have for it the OOM may
-        be transient: it is tried once more; a second such OOM means the model cannot load
-        on this worker (§3.7)."""
+        """The model loads here again only with more free memory. At the most room the worker can
+        get, the OOM may be transient: one more try, and a second OOM is final (§3.7)."""
         room = worker.free_bytes()
         model = result.model
         if room < self._most_room(worker) or worker.load_tried_at.get(model, -1) >= room:
-            worker.load_floor[model] = room  # a load is sent only above its floor: never lower
+            worker.load_floor[model] = room  # never lower: a load is sent only above its floor
         else:
             worker.load_tried_at[model] = room  # once more; again if the most room grows later
         self._emit(
@@ -432,7 +406,7 @@ class Planner:
             again = []
             for task in command.tasks:
                 if not self._book.live(task.task_id):
-                    continue  # its job already failed
+                    continue
                 if not died.sent:
                     again.append(task)  # it never reached the worker: not a suspect
                 elif task.task_id in self._crashed:
@@ -446,7 +420,6 @@ class Planner:
         self._place(self._coverage.cover(self._workers), now_ns)
 
     def _forget(self, tasks: Iterable[TaskId]) -> None:
-        """Tasks of a page that left the book: drop what the planner kept about them."""
         tasks = list(tasks)
         self._crashed.difference_update(tasks)
         self._policies.oom.forget(tasks)
@@ -462,25 +435,20 @@ class Planner:
 
     @property
     def idle(self) -> bool:
-        """No job in flight and no command running."""
         return self._book.empty and not self.running
 
     @property
     def running(self) -> bool:
-        """Some worker is running a command."""
         return any(w.running is not None for w in self._workers.values())
 
     @property
     def can_progress(self) -> bool:
-        """Some worker is alive (work left with none alive can never finish)."""
         return any(w.alive for w in self._workers.values())
 
     def queued(self) -> dict[TaskKind, int]:
-        """Tasks waiting to run, per kind."""
         return {k: self._book.queued(k) for k in sorted(self._workflow.kinds)}
 
     def describe(self) -> dict[str, object]:
-        """A summary of the state, for a stalled run's error report."""
         return {
             "queued": {str(k): n for k, n in self.queued().items()},
             "workers": {

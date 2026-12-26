@@ -1,5 +1,4 @@
-// The web interface: which view the address asks for, light or dark, and whether the server
-// answers.
+// The web interface: its views, the theme, and the notice that the server does not answer.
 //   #/                 the documents
 //   #/doc/<job>/<page> one of them, at a page (from 1)
 //   #/engine           what the engine is doing
@@ -46,8 +45,6 @@ function route() {
   views[view].show(decoded(job ?? ""), (parseInt(page, 10) || 1) - 1);
 }
 
-// --- light, dark, or as the system is ---------------------------------------------------------
-
 const THEMES = { auto: "As the system", light: "Light", dark: "Dark" };
 
 function theme(name) {
@@ -62,7 +59,7 @@ function theme(name) {
     try {
       localStorage.setItem("theme", next);
     } catch {
-      // not allowed to remember: it holds until the page is closed
+      // no storage: the choice holds until the page is closed
     }
     theme(next);
   };
@@ -72,7 +69,7 @@ let remembered = null;
 try {
   remembered = localStorage.getItem("theme");
 } catch {
-  // not allowed to
+  // no storage
 }
 theme(remembered in THEMES ? remembered : "auto");
 for (const node of document.querySelectorAll("[data-icon]")) node.append(icon(node.dataset.icon));

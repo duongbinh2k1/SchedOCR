@@ -45,13 +45,13 @@ def test_a_poisson_trace_offers_the_requested_load() -> None:
     t = poisson(POOL, jobs=2000, pages_per_s=0.5, seed=1)
     span_s = t.jobs[-1].at_ns / NS_PER_S
     assert t.pages / span_s == pytest.approx(0.5, rel=1e-6)
-    for seed in range(5):  # a short trace too, whatever sizes it happens to draw
+    for seed in range(5):
         short = poisson(POOL, jobs=15, pages_per_s=0.4, seed=seed)
         assert short.pages / (short.jobs[-1].at_ns / NS_PER_S) == pytest.approx(0.4, rel=1e-6)
     sizes = [len(j.pages) for j in t.jobs]
     assert sum(s <= 2 for s in sizes) / len(sizes) == pytest.approx(0.7, abs=0.03)
     assert max(sizes) <= 46 and statistics.mean(sizes) == pytest.approx(JobShape().mean_pages, 0.1)
-    assert poisson(POOL, 2000, 0.5, seed=1) == t  # seeded
+    assert poisson(POOL, 2000, 0.5, seed=1) == t
 
 
 def test_each_page_once_has_every_page_in_a_one_page_job() -> None:
@@ -73,7 +73,7 @@ def test_a_trace_survives_a_round_trip(tmp_path: Path) -> None:
 def test_a_trace_is_never_replaced_by_another(tmp_path: Path) -> None:
     t = poisson(POOL, jobs=5, pages_per_s=1.0, seed=3)
     write_trace(t, tmp_path / "t.jsonl")
-    write_trace(t, tmp_path / "t.jsonl")  # made again, the same
+    write_trace(t, tmp_path / "t.jsonl")
     before = (tmp_path / "t.jsonl").read_text()
     with pytest.raises(FileExistsError, match="another trace"):
         write_trace(poisson(POOL, jobs=5, pages_per_s=1.0, seed=4), tmp_path / "t.jsonl")

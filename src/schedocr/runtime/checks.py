@@ -1,12 +1,4 @@
-"""Checks run before experiments (07-environment §7.2).
-
-- ``env_check``: the GPU is free of other work.
-- ``check_budget``: in a fresh process, fill the runtime's allocator until it refuses. It
-  must refuse at its limit (not earlier), the worker's device memory must stay within its
-  budget and the whole GPU below capacity.
-
-NVML on WSL2 lags behind allocations, so device memory is read once more after it settles.
-"""
+"""Checks run before experiments (07-environment §7.2)."""
 
 from __future__ import annotations
 
@@ -20,17 +12,17 @@ from schedocr.processes import in_new_process
 HEADROOM_BYTES = 512 * MIB
 # Device memory a worker may exceed its budget by (allocator rounding, NVML granularity).
 BUDGET_TOLERANCE_BYTES = 64 * MIB
-# Device memory in use before a check above which the GPU is not considered free.
+# With more device memory than this in use, the GPU is not considered free.
 BUSY_BYTES = 1024 * MIB
 FILL_CHUNK_BYTES = 64 * MIB
-SETTLE_S = 1.0  # NVML readings lag allocations by up to this long
+SETTLE_S = 1.0  # NVML on WSL2 lags allocations by up to this long
 
 
 @dataclass(frozen=True, slots=True)
 class GpuState:
     total_bytes: int
     used_bytes: int  # by processes, as nvidia-smi shows it
-    reserved_bytes: int  # held by the driver; usable by no process
+    reserved_bytes: int
 
     @property
     def free_for_experiments(self) -> bool:
@@ -42,8 +34,7 @@ def gpu_state(device_index: int = 0) -> GpuState:
 
     pynvml.nvmlInit()
     handle = pynvml.nvmlDeviceGetHandleByIndex(device_index)
-    # version 2 counts the driver's reservation apart; version 1's "used" includes it, and
-    # recent drivers reserve a few hundred MiB, which is not another process at work
+    # version 1's "used" includes what the driver reserves, a few hundred MiB in recent ones
     info = pynvml.nvmlDeviceGetMemoryInfo(handle, version=pynvml.nvmlMemory_v2)
     return GpuState(int(info.total), int(info.used), int(info.reserved))
 
@@ -51,15 +42,14 @@ def gpu_state(device_index: int = 0) -> GpuState:
 @dataclass(frozen=True, slots=True)
 class BudgetCheck:
     budget_bytes: int
-    limit_bytes: int  # the allocator limit the budget leaves
-    refused_at_bytes: int | None  # what the allocator held when it refused; None: never did
+    limit_bytes: int  # of the allocator
+    refused_at_bytes: int | None  # held by the allocator then; None: it never refused
     worker_peak_bytes: int  # device memory above the baseline, once settled
     device_peak_bytes: int
     device_total_bytes: int
 
     @property
     def refused_at_limit(self) -> bool:
-        """Refused within one fill chunk of the limit, not earlier."""
         held = self.refused_at_bytes
         return held is not None and self.limit_bytes - FILL_CHUNK_BYTES <= held <= self.limit_bytes
 
@@ -77,7 +67,7 @@ class BudgetCheck:
 
 
 def check_budget(budget_bytes: int, outside_bytes: int, device_index: int = 0) -> BudgetCheck:
-    """Run the fill in a fresh process: the budget must be set before Paddle is imported."""
+    """Fill the allocator until it refuses, in a process that has not imported Paddle yet."""
     return in_new_process(_fill, budget_bytes, outside_bytes, device_index)
 
 
@@ -95,11 +85,11 @@ def _fill(budget_bytes: int, outside_bytes: int, device_index: int) -> BudgetChe
 
     held = []
     refused_at = None
-    # ask for up to twice the budget: a working limit refuses well before that
+    # up to twice the budget: a working limit refuses well before that
     for _ in range(2 * budget_bytes // FILL_CHUNK_BYTES):
         try:
             chunk = paddle.empty([FILL_CHUNK_BYTES // 4], dtype="float32")
-            chunk.fill_(1.0)  # touch it, so lazy allocation cannot hide it
+            chunk.fill_(1.0)  # touch it, in case allocation is lazy
             held.append(chunk)
         except MemoryError:
             refused_at = int(paddle.device.cuda.memory_reserved())

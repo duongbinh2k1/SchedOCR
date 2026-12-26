@@ -1,5 +1,3 @@
-"""How the server starts, stops and logs."""
-
 from __future__ import annotations
 
 import asyncio
@@ -38,7 +36,7 @@ from server_support import png
 def test_a_port_in_use_fails_before_the_node_starts(tmp_path: Path) -> None:
     with socket.create_server(("127.0.0.1", 0)) as taken:
         port = taken.getsockname()[1]
-        # the catalog does not even exist: the bind must fail first
+        # the catalog does not exist, so the bind must fail first
         cfg = run.ServeConfig(
             NodeConfig(tmp_path / "none.yaml", tmp_path / "none.yaml", 1), port=port
         )
@@ -47,8 +45,6 @@ def test_a_port_in_use_fails_before_the_node_starts(tmp_path: Path) -> None:
 
 
 class FakeNode:
-    """In place of a node: ``serve`` notes its sinks, and may fail."""
-
     catalog = SimpleNamespace(use={})
     workers = ("w0",)
 
@@ -75,7 +71,7 @@ def serve_with(
 def test_a_job_has_ended_for_clients_only_once_every_other_sink_is_done_with_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Whoever is told that it is done finds its documents written, and it counted."""
+    """A client told that a job is done finds its documents written."""
     node = FakeNode()
     serve_with(node, tmp_path, monkeypatch)
     assert node.sinks[-1] == "JobStore" and len(node.sinks) == 6
@@ -92,7 +88,7 @@ def test_once_the_node_has_failed_no_job_is_accepted(
             queues.append(self)
 
     class Http:
-        """In place of the HTTP server: until it is told to stop, it takes jobs."""
+        """Tries to queue a job after it is told to stop."""
 
         stopped = False
 
@@ -125,10 +121,10 @@ def test_a_request_that_never_ends_does_not_hide_that_the_node_failed(
     class Fails(FakeNode):
         def serve(self, queue: QueuedJobs, sinks: list[object], start_ns: int) -> None:
             assert uploading.wait(20)
-            time.sleep(0.3)  # the request is in the server's hands
+            time.sleep(0.3)  # the server has the request by then
             raise RuntimeError("no live worker left")
 
-    def upload() -> None:  # and stall
+    def upload() -> None:  # and never finish
         client.connect(("127.0.0.1", port))
         client.sendall(
             b"POST /jobs HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n"
@@ -145,8 +141,7 @@ def test_a_request_that_never_ends_does_not_hide_that_the_node_failed(
 
 
 def test_a_stop_signal_is_only_noted_in_the_handler_and_acted_on_at_the_next_tick() -> None:
-    # the handler runs wherever the main thread was: inside a write to stderr, or holding
-    # the job queue's lock; logging or closing the queue there can fail or deadlock
+    # logging or closing the queue inside the handler can fail or deadlock
     closed: list[bool] = []
     server = Server(Starlette(), lambda: closed.append(True))
     server.handle_exit(signal.SIGINT, None)
@@ -154,7 +149,7 @@ def test_a_stop_signal_is_only_noted_in_the_handler_and_acted_on_at_the_next_tic
     asyncio.run(server.on_tick(0))
     assert closed == [True] and not server.should_exit  # draining: HTTP stays up
     asyncio.run(server.on_tick(1))
-    assert closed == [True]  # once
+    assert closed == [True]
     server.handle_exit(signal.SIGINT, None)
     assert server.should_exit and not server.force_exit  # a second stops the HTTP side
     server.handle_exit(signal.SIGINT, None)
@@ -187,7 +182,7 @@ def test_the_server_log_has_an_iso_time_level_and_logger() -> None:
     lines = out.getvalue().splitlines()
     assert [line.split(" ", 1)[1] for line in lines] == [
         "INFO schedocr.access GET /jobs 200 1.0 ms",
-        "WARNING uvicorn.error Exception in ASGI application",  # uvicorn's too, same format
+        "WARNING uvicorn.error Exception in ASGI application",
     ]
     when = lines[0].split(" ", 1)[0]
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}[+-]\d\d:\d\d", when)
@@ -196,7 +191,7 @@ def test_the_server_log_has_an_iso_time_level_and_logger() -> None:
 
 def test_uvicorn_logs_through_the_server_s_logging() -> None:
     config = Server(Starlette(), lambda: None).config
-    assert config.log_config is None  # no handlers of its own, in another format
+    assert config.log_config is None
     config.configure_logging()
     assert logging.getLogger("uvicorn.error").level == logging.WARNING
 
@@ -218,7 +213,7 @@ def test_the_server_log_tells_failures_and_server_errors(caplog: pytest.LogCaptu
     with caplog.at_level("INFO"):
         notable.on_event(Event(Ev.JOB_FAILED, 0, {"job": "j1", "reason": "out of memory"}))
         notable.on_event(Event(Ev.WORKER_DIED, 0, {"worker": "w0", "reason": "exit 1"}))
-        notable.on_event(Event(Ev.PAGE_DONE, 0, {"page": "j2-p0", "job": "j2"}))  # not told
+        notable.on_event(Event(Ev.PAGE_DONE, 0, {"page": "j2-p0", "job": "j2"}))  # not logged
         log_access(Answered("/jobs", "POST", "/jobs", 500, 0.1))
     assert [(r.levelname, r.getMessage()) for r in caplog.records] == [
         ("WARNING", "job j1 failed: out of memory"),
@@ -233,18 +228,18 @@ def test_page_views_are_drawn_in_another_process(tmp_path: Path) -> None:
 
     async def look() -> None:
         views = PageViews()
-        assert views._processes.children() == []  # a server nobody looks at has none
+        assert views._processes.children() == []
         try:
             data = await views.draw(page, 15)
             assert PILImage.open(io.BytesIO(data)).size == (15, 10)
             assert os.getpid() not in {p.pid for p in views._processes.children()}
-            with pytest.raises(ValueError, match="cannot read"):  # the page's own fault
+            with pytest.raises(ValueError, match="cannot read"):
                 await views.draw(PageRef(tmp_path / "none.png"), 15)
         finally:
             views.close()
 
     async def look_at_one_that_takes_forever() -> None:
-        os.mkfifo(tmp_path / "b.png")  # nobody writes to it: reading it never ends
+        os.mkfifo(tmp_path / "b.png")  # without a writer, reading it never ends
         page = PageRef(tmp_path / "b.png")
         views = PageViews(timeout_s=0.5)
         try:

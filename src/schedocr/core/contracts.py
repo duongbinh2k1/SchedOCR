@@ -1,9 +1,5 @@
 """Task contracts: the typed input and output of each task kind, independent of any model.
-
-An adapter for kind K takes :class:`TaskInput` items and returns K's output type. Outputs
-carry ``output_tokens``: the decoding steps an autoregressive model spent on the output
-(0 for other models), from which run time is fitted.
-"""
+``output_tokens`` counts the decoding steps an autoregressive model spent (0 for others)."""
 
 from __future__ import annotations
 
@@ -85,7 +81,7 @@ OUTPUT_TYPES: dict[TaskKind, type[TaskOutput]] = {
 
 
 def check_output(kind: TaskKind, output: object) -> TaskOutput:
-    """``output`` if it is ``kind``'s output type, else TypeError (used by the contract suite)."""
+    """``output`` if it is ``kind``'s output type, else TypeError."""
     expected = OUTPUT_TYPES[kind]
     if not isinstance(output, expected):
         raise TypeError(f"{kind} output must be {expected.__name__}, got {type(output).__name__}")

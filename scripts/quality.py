@@ -3,12 +3,10 @@
     OMNIDOCBENCH=<checkout> OMNIDOCBENCH_PYTHON=<python of its venv> \\
         .venv/bin/python scripts/quality.py results/runs/e1/B0_12g_r1 results/runs/e1/P_12g_r1 ...
 
-The runs must be reported ones that replayed the same pages. A page the trace asks for more
-than once is scored once, as the first job that has it got it. No CDM (it needs TeX and
-Docker): formulas are scored by edit distance only. The evaluation's own output goes to
-results/quality/<run>/, with score.json: the scores, the run, and the command, commit and
-OmniDocBench commit that made them. results/quality.txt has one line for every run scored so
-far. CPU only, several minutes a run.
+The runs must be reported ones that replayed the same pages. A repeated page is scored once, from
+the first job that has it. Formulas are scored by edit distance only, as CDM needs TeX and Docker.
+Writes results/quality/<run>/ and a line per run scored so far in results/quality.txt. CPU only,
+several minutes a run.
 """
 
 from __future__ import annotations
@@ -33,7 +31,7 @@ WORKERS = 3
 
 
 def pages_of(run: Path) -> dict[str, Path]:
-    """The Markdown file of each distinct image of the run, by the image's file name."""
+    """The Markdown file of each distinct image of the run, by image file name."""
     trace = Path(str(rundir.trace_of(rundir.read(run, rundir.CONFIG))))
     pages: dict[str, Path] = {}
     for line in trace.read_text(encoding="utf-8").splitlines():
@@ -45,10 +43,9 @@ def pages_of(run: Path) -> dict[str, Path]:
 
 
 def evaluation() -> tuple[Path, str]:
-    """OmniDocBench's checkout and the python of its environment."""
     try:
         checkout = Path(os.environ["OMNIDOCBENCH"]).resolve()
-        # not resolved: a venv's python is a link, and is the venv's only by that name
+        # not resolved: a venv's python is a link, and its target is not the venv's
         python = os.path.abspath(os.environ["OMNIDOCBENCH_PYTHON"])
     except KeyError as e:
         sys.exit(f"{e.args[0]} is not set (see the top of this file)")
@@ -60,7 +57,7 @@ def evaluation() -> tuple[Path, str]:
 
 
 def commit_of(checkout: Path) -> str | None:
-    """None if it is not a repository of its own (a copy inside another one, say)."""
+    """None if ``checkout`` is not the root of a repository."""
     git = ["git", "-C", str(checkout), "rev-parse", "--show-toplevel", "HEAD"]
     done = subprocess.run(git, capture_output=True, text=True, check=False)
     top, _, commit = done.stdout.strip().partition("\n")
@@ -68,7 +65,7 @@ def commit_of(checkout: Path) -> str | None:
 
 
 def score(run: Path, pages: dict[str, Path], checkout: Path, python: str) -> dict[str, Any]:
-    out = OUT / f".{run.name}.new"  # takes the place of an earlier score once it is complete
+    out = OUT / f".{run.name}.new"  # replaces an earlier score once complete
     shutil.rmtree(out, ignore_errors=True)
     (out / "pred").mkdir(parents=True)
     for markdown in pages.values():
@@ -138,7 +135,7 @@ def line(name: str, s: dict[str, Any]) -> str:
 
 
 def main(runs: list[Path]) -> None:
-    # everything that can be wrong is checked before any earlier result is replaced
+    # check everything before an earlier result is replaced
     if not runs:
         sys.exit("usage: scripts/quality.py RUN... (see the top of this file)")
     checkout, python = evaluation()

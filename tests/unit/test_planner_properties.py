@@ -1,15 +1,8 @@
-"""Properties of the planner over random runs on the real profile (03-design §3.4-3.10).
+"""Properties of the planner over random runs on the real profile.
 
-Each run: random jobs and model outputs, each model's true activations 0.8-1.6x the profile
-(which the planner cannot see), 1 % transient run OOMs, 2 % load OOMs, a few worker deaths
-in any command (some found when the command was sent, so nothing of it ran) or while idle,
-each restarted only some time later (work goes on, or waits, meanwhile), commands dropped
-and jobs failed by the node, and assembly asking for more tasks. Whatever happens, by what
-the workers hold (from their results, not the planner's accounting): no load goes over a
-budget, nothing is loaded twice or run or evicted unloaded, and with memory-aware batching
-no batch is sent that its estimate says does not fit; every job ends (done or failed), the
-planner never stalls with work it could run, and with OOM recovery no job fails for an
-input that alone fits the most room its worker can give.
+Runs mix OOMs, worker deaths, dropped commands, failed jobs and extra assembly tasks. No
+command breaks a budget, every job ends, and the planner never stalls. With OOM recovery, no
+job fails for an input that fits the most room its worker can give.
 """
 
 from __future__ import annotations
@@ -100,7 +93,8 @@ def simulate(
     try:
         p = Planner(PPStructureV3(), PROFILES, USE, specs, policies)
     except ConfigError:
-        return None  # B0 at a budget that cannot hold every model: not run
+        return None  # B0 at a budget that cannot hold every model
+    # true activations against the profile's, unknown to the planner
     true_scale = {m.model: rng.uniform(0.8, 1.6) for m in PROFILES}
     arrivals = sorted(rng.randint(0, 5 * 10**9) for _ in range(rng.randint(3, 10)))
     pending = []
@@ -113,7 +107,7 @@ def simulate(
         pending.append(Job.arrive(job, pages, at))
     jobs = {job.job_id for job in pending}
     now, deaths = 0, 0
-    restart_at: dict[WorkerId, int] = {}  # dead workers and when the node restarts them
+    restart_at: dict[WorkerId, int] = {}
     running: dict[WorkerId, tuple[int, Command]] = {}  # finish, command
     # what each worker holds by the results it sent, apart from the planner's accounting
     held: dict[WorkerId, set[ModelKey]] = {s.worker_id: set() for s in specs}
@@ -138,7 +132,7 @@ def simulate(
             del restart_at[worker_id]
             p.worker_restarted(worker_id, now)
         idle = [w for w in held if w not in running and w not in restart_at]
-        if idle and deaths < 4 and rng.random() < 0.001:  # a worker dies while idle
+        if idle and deaths < 4 and rng.random() < 0.001:
             deaths += 1
             victim = rng.choice(idle)
             kill(victim, WorkerDied(victim, "killed idle"))
@@ -174,11 +168,11 @@ def simulate(
             page_id = page.page.page_id
             acted = True
             if page.page.job_id in gave_up:
-                continue  # another page of its job failed it in this pass (as the node does)
-            if rng.random() < 0.01:  # its assembly failed
+                continue
+            if rng.random() < 0.01:
                 p.fail_job(page.page.job_id, "assembly", now)
                 gave_up.add(page.page.job_id)
-            elif page_id not in extended and rng.random() < 0.05:  # assembly needs more
+            elif page_id not in extended and rng.random() < 0.05:
                 extended.add(page_id)
                 box = (0, 0, min(300, page.page.width), min(40, page.page.height))
                 p.extend_page(page_id, [TaskRequest(TaskKind.TEXT_REC, box)])
@@ -203,7 +197,7 @@ def simulate(
         result: Result
         if deaths < 4 and rng.random() < 0.004:
             deaths += 1
-            # one in three: the process was found gone when the command was sent
+            # one in three is found dead before the command is sent
             kill(worker_id, WorkerDied(worker_id, "killed", sent=rng.random() >= 1 / 3))
             continue
         if isinstance(c, Load):
@@ -231,8 +225,7 @@ def simulate(
     else:
         pytest.fail(f"no end after {MAX_STEPS} steps: {p.describe()}")
     assert ended == jobs, f"jobs that never ended: {jobs - ended}"
-    # "<task id> does not fit <worker>": an input that failed alone; "<model> does not
-    # fit": a model that cannot load (not an input's failure)
+    # a reason about an input starts with its task id, one about a model with the model's name
     needless = []
     for reason in failed.values():
         first = reason.split()[0]

@@ -1,6 +1,3 @@
-"""The node with a Paddle worker process and assembly processes turns real pages into
-Markdown end to end (GPU, weights, data)."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -38,7 +35,7 @@ def test_the_node_turns_real_pages_into_markdown_on_a_4_gib_worker(tmp_path: Pat
         for i, info in enumerate(infos)
     ]
     refs = {p.page_id: info.ref for p, info in zip(pages, infos, strict=True)}
-    # the product's path: budget split, planner and processes as `serve` builds them
+    # as `serve` builds it
     cfg = NodeConfig(
         catalog=CATALOG,
         profile=PROFILE,

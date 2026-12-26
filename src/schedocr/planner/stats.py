@@ -1,4 +1,4 @@
-"""What the planner learns while it runs (03-design §3.2): which kinds create which."""
+"""What the planner learns while it runs: which kinds create which (03-design §3.2)."""
 
 from __future__ import annotations
 
@@ -18,5 +18,4 @@ class KindStats:
             self._parents.setdefault(child, set()).add(parent)
 
     def parents_of(self, child: TaskKind) -> frozenset[TaskKind]:
-        """The kinds seen so far to create ``child``."""
         return frozenset(self._parents.get(child, ()))

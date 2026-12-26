@@ -1,5 +1,4 @@
-"""A profiling session: one worker on a fresh runtime measures every model the catalog
-uses, on inputs taken from real pages, and the result is saved as a profile."""
+"""A profiling session: one worker measures the catalog's models on inputs from real pages."""
 
 from __future__ import annotations
 
@@ -29,10 +28,9 @@ from schedocr.workflow.base import Workflow, workflows
 
 log = logging.getLogger(__name__)
 
-# Measured under an allocator limit, so an input too large fails with OOM instead of spilling
-# into system memory; the context estimate only has to be generous.
+# Under an allocator limit an input too large fails with OOM instead of spilling to system memory.
 PROFILE_BUDGET_BYTES = 12 * GIB
-CONTEXT_ESTIMATE_BYTES = 300 * MIB
+CONTEXT_ESTIMATE_BYTES = 300 * MIB  # only has to be generous
 # Per kind: enough inputs for the largest batch sizes without sweeping every crop.
 MAX_TASKS_PER_KIND = 400
 
@@ -53,10 +51,8 @@ class SessionConfig:
 
 
 def run_session(cfg: SessionConfig) -> list[ModelReport]:
-    """Must run in a fresh process: the runtime is configured before Paddle is imported.
-
-    With ``kinds``, only those kinds are measured again and replace theirs in the existing
-    profile ``out``; its context, measured after every model ran, is kept."""
+    """Must run in a fresh process: the runtime is configured before Paddle is imported. With
+    ``kinds``, only those are measured again; ``out`` keeps its other models and its context."""
     if cfg.kinds:
         if not cfg.out.exists():
             raise FileNotFoundError(f"{cfg.out}: profiling some kinds updates an existing profile")
@@ -90,8 +86,7 @@ def run_session(cfg: SessionConfig) -> list[ModelReport]:
     if cfg.kinds:
         _update(cfg.out, profiles, reports, source)
         return reports
-    # Only now has every model run: library handles and workspaces they create stay with
-    # the worker after eviction and belong to its fixed cost.
+    # after every model has run: their library handles and workspaces outlive eviction
     context = profiler.context_bytes()
     _save(ProfileSet(cfg.gpu, context, profiles), cfg.out, source, reports)
     return reports
@@ -111,8 +106,7 @@ def _save(
     reports: Sequence[ModelReport],
     other: Sequence[str] = (),
 ) -> None:
-    """The profile and its raw samples (plus ``other`` sample lines kept from before): both
-    written whole first, then put in place one right after the other."""
+    """Write the profile and its raw samples, plus ``other`` lines; neither is left half written."""
     out.parent.mkdir(parents=True, exist_ok=True)
     samples = samples_path(out)
     partial = samples.with_name(samples.name + ".partial")
@@ -130,7 +124,7 @@ def _save(
 def _update(
     out: Path, profiles: Sequence[ModelProfile], reports: Sequence[ModelReport], source: str
 ) -> None:
-    """Replace the profiles (and raw samples) of the re-measured kinds in an existing profile."""
+    """Replace the re-measured kinds in an existing profile and its samples."""
     import yaml
 
     kinds = {p.model.kind for p in profiles}
@@ -152,7 +146,6 @@ def _update(
 
 
 def _start(cfg: SessionConfig) -> tuple[Catalog, Workflow, Runtime]:
-    """The catalog, its workflow and a configured runtime, as a worker process has them."""
     load_plugins(cfg.plugins)
     catalog = load_catalog(cfg.catalog)
     workflow = workflows.get(catalog.workflow)()
@@ -168,7 +161,7 @@ def samples_path(profile: Path) -> Path:
 
 
 def save_samples(reports: Sequence[ModelReport], path: Path) -> None:
-    """The raw measurements behind a profile, one JSON line per load cycle or batch."""
+    """One JSON line per load cycle or batch."""
     with path.open("w", encoding="utf-8") as f:
         for r in reports:
             for load in r.loads:
@@ -178,8 +171,7 @@ def save_samples(reports: Sequence[ModelReport], path: Path) -> None:
 
 
 def measure_context(cfg: SessionConfig) -> int:
-    """The worker's fixed cost alone: every model of the catalog loaded, run on one input and
-    evicted, then the memory the worker still holds. Must run in a fresh process."""
+    """The worker's fixed cost, after every model ran on one input. Needs a fresh process."""
     catalog, workflow, runtime = _start(cfg)
     worker = Worker(WorkerId("profiler"), runtime, catalog.models, workflow)
     tasks, pages = collect_tasks(
@@ -194,14 +186,13 @@ def measure_context(cfg: SessionConfig) -> int:
 
 
 def check_context_target(profile: Path) -> None:
-    """Fail before measuring if the profile whose context is to be replaced cannot be read."""
+    """Fail before measuring if the profile to update cannot be read."""
     if not profile.exists():
         raise FileNotFoundError(f"{profile}: --context-only updates an existing profile")
     load_profiles(profile)
 
 
 def set_context(profile: Path, context: int) -> None:
-    """Replace a profile's ``context_bytes``, keeping everything else."""
     import yaml
 
     profiles = load_profiles(profile)

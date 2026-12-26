@@ -1,5 +1,3 @@
-"""Builders for tests."""
-
 from __future__ import annotations
 
 from schedocr.config.loader import NO_RESIZE
@@ -46,8 +44,6 @@ def profile(
 
 
 class PagesSink:
-    """A node sink keeping finished pages."""
-
     def __init__(self) -> None:
         self.pages: list[tuple[PageOutputs, PageDocument]] = []
 

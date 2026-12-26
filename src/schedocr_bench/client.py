@@ -1,13 +1,8 @@
-"""An open-loop load generator: each trace job is sent when the trace says, whatever the
-server is doing, then the client waits until every job has ended.
+"""An open-loop load generator: each job is sent when the trace says, whatever the server is doing;
+then the client waits until every job has ended.
 
-Every send is logged with when it was due, sent and accepted. What counts is when the
-server stamped each job's arrival, against when it was due: that delay is added to every
-latency the run measures (and pushes the deadline later). A run where it is large did not
-offer the trace's load as the trace says and is not reported: most jobs late (p95 over
-``MAX_ARRIVAL_LAG_P95_MS``), or any job very late (over ``MAX_ARRIVAL_LAG_MS``). With some
-twenty jobs a run, a p99 is the slowest job: one hiccup of a few tens of ms (a GIL pause)
-would throw a run away while its latencies, tens of seconds, barely change.
+A run is not reported if the server stamped the arrivals too far from when they were due: over
+``MAX_ARRIVAL_LAG_P95_MS`` at p95, or over ``MAX_ARRIVAL_LAG_MS`` for any job.
 """
 
 from __future__ import annotations
@@ -30,8 +25,7 @@ MAX_ARRIVAL_LAG_MS = 500.0  # any one job
 POLL_S = 0.5
 SLEEP_STEP_S = 0.05
 TIMEOUT_S = 600.0
-# no job ending for this long means the server is stuck (its own stall check allows 30 min
-# without progress, and a long job may hold the last ones back for a while)
+# With no job ending for this long the server is stuck; its own stall check allows 30 min.
 SILENT_S = 7200.0
 
 
@@ -64,8 +58,7 @@ class ClientReport:
     jobs: int
     accepted: int
     send_lag_p95_ms: float  # the client's own lateness in sending
-    # server stamp - due, early or late: how far the load offered was from the trace's
-    arrival_lag_p95_ms: float
+    arrival_lag_p95_ms: float  # the server's stamp against due, early or late
     arrival_lag_max_ms: float
     ok: bool
 
@@ -88,16 +81,14 @@ def files_of(job: TraceJob, root: Path) -> list[tuple[str, tuple[str, bytes, str
 async def play(
     trace: Trace, root: Path, base_url: str, alive: Callable[[], bool] = lambda: True
 ) -> Played:
-    """Send every job on time; return once all have ended on the server. Raises
-    ``ServerGoneError`` if ``alive`` says the server is gone meanwhile, ``ServerStuckError``
-    if no job ends for SILENT_S."""
-    import httpx  # the bench extra; reports and MLflow logging do without it
+    """Send every job on time and return once all have ended. Raises ``ServerGoneError`` if
+    ``alive`` turns false, ``ServerStuckError`` if no job ends for SILENT_S."""
+    import httpx  # of the bench extra, which reports do without
 
     bodies = {j.job: files_of(j, root) for j in trace.jobs}  # read before the clock starts
     limits = httpx.Limits(max_connections=None, max_keepalive_connections=None)
     async with httpx.AsyncClient(base_url=base_url, timeout=TIMEOUT_S, limits=limits) as http:
-        # a first request opens a connection and warms the server's request path; made
-        # here, it is not charged to the first job (about 40 ms otherwise)
+        # opens a connection and warms the server, or the first job would pay about 40 ms
         (await http.get("/jobs")).raise_for_status()
         start = time.monotonic_ns()
 
@@ -121,7 +112,7 @@ async def play(
             try:
                 counts = (await http.get("/jobs")).json()
             except httpx.HTTPError:
-                counts = None  # checked again against alive() next round
+                counts = None  # alive() is asked again next round
             if counts is not None:
                 if counts["done"] + counts["failed"] >= accepted:
                     return Played(start, sends)
@@ -133,16 +124,14 @@ async def play(
 
 
 async def _until(due_ns: int) -> None:
-    """Sleep until ``due_ns`` (time.monotonic_ns) in short steps: one long asyncio sleep
-    oversleeps in proportion to its length (about 1 ms per second measured under WSL2,
-    100 ms on a 15-minute gap); short steps keep the lateness near 1 ms."""
+    """Sleep in short steps, about 1 ms late at the end. One long asyncio sleep is late by about
+    1 ms per second of its length under WSL2."""
     while (left := due_ns - time.monotonic_ns()) > 0:
         await asyncio.sleep(min(left / 1e9, SLEEP_STEP_S))
 
 
 def report(played: Played, arrivals: Mapping[str, int]) -> ClientReport:
-    """``arrivals``: each accepted job's arrival as the server stamped it, on
-    ``time.monotonic_ns``."""
+    """``arrivals``: the server's stamp of each accepted job, on ``time.monotonic_ns``."""
     sends = played.sends
     send_lags = [(s.sent_ns - s.due_ns) / 1e6 for s in sends]
     lags = [
@@ -164,7 +153,6 @@ def report(played: Played, arrivals: Mapping[str, int]) -> ClientReport:
 
 
 def write(played: Played, arrivals: Mapping[str, int], out: Path) -> ClientReport:
-    """One line per send, and the summary."""
     with (out / rundir.CLIENT_LOG).open("w", encoding="utf-8") as f:
         for s in played.sends:
             f.write(json.dumps(asdict(s)) + "\n")

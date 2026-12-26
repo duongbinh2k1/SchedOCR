@@ -1,12 +1,7 @@
-"""Page images for the node: decoded and read ahead off the loop.
+"""Page images for the node, decoded in threads off the loop and released when their page is done.
 
-``read`` (``pages.PageReader.render``) is called in a few threads: pages are read ahead in
-arrival order, at most ``READ_AHEAD`` of them not yet asked for, and a page a worker needs that
-is not decoding yet is decoded in threads of its own, not queued behind the read-ahead; the loop
-waits only if it is not decoded yet, and at most ``timeouts.PAGE_READ_S``. Images are released
-when their page is done, so memory follows the pages in flight, not the backlog; but under
-earliest deadline first those can be all the pages of a job, or of several with close deadlines
-(03-design §3.4), which is why the server's intake limits a job's pixels.
+The images held can be all the pages of several jobs (03-design §3.4), so the server limits a job's
+pixels.
 """
 
 from __future__ import annotations
@@ -21,12 +16,10 @@ from schedocr.core.jobs import Page
 from schedocr.threads import DaemonThreads
 
 READ_THREADS = 4
-READ_AHEAD = 16  # pages decoded before a worker needs them
+READ_AHEAD = 16  # pages read before a worker needs them
 
 
 class PageImages:
-    """Page images of the pages in flight, decoded ahead in threads."""
-
     def __init__(
         self,
         read: Callable[[Page], Image],
@@ -35,11 +28,11 @@ class PageImages:
     ) -> None:
         self._read = read
         self._threads = DaemonThreads("schedocr-read-ahead", threads)
-        # pages needed now: not behind the read-ahead
+        # pages needed now do not queue behind the read-ahead
         self._now = DaemonThreads("schedocr-read-now", threads)
         self._read_ahead = read_ahead
         self._images: dict[PageId, Future[Image]] = {}
-        self._ahead: set[PageId] = set()  # decoded (or decoding) but not asked for yet
+        self._ahead: set[PageId] = set()  # read ahead but not asked for yet
         self._waiting: dict[PageId, Page] = {}  # to read ahead, in arrival order
 
     def prefetch(self, page: Page) -> None:
@@ -65,7 +58,7 @@ class PageImages:
         self._fill()
 
     def close(self) -> None:
-        # no waiting for a decode under way (it may hang): its result is not needed
+        # neither waits for a decode under way, which may hang
         self._threads.close()
         self._now.close()
 

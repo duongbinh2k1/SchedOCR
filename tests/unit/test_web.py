@@ -1,5 +1,3 @@
-"""The web interface's files."""
-
 from __future__ import annotations
 
 import json
@@ -26,7 +24,7 @@ def test_the_web_interface_is_served_with_everything_it_links_to(tmp_path: Path)
     http = Server(tmp_path).http
     index = http.get("/")
     assert index.status_code == 200 and index.headers["content-type"].startswith("text/html")
-    for page in (index, http.get("/ui/index.html")):  # the same page, so the same policy
+    for page in (index, http.get("/ui/index.html")):
         policy = page.headers["content-security-policy"]
         assert "script-src 'self';" in policy and "frame-ancestors 'none'" in policy
     linked = set(re.findall(r'(?:src|href)="(/[^"]*)"', index.text))
@@ -45,7 +43,7 @@ def test_the_web_interface_is_served_with_everything_it_links_to(tmp_path: Path)
             linked |= {f"{folder}/{f}" for f in re.findall(r"url\(([^)]+\.woff2)\)", r.text)}
     assert {"/ui/render.js", "/ui/metrics.js"} <= seen
     assert sum("woff2" in p for p in seen) == 20 + 12  # KaTeX's, and the page's own
-    # and nothing is there that it does not use
+    # no file is unused
     files = {f"/ui/{path}" for path in load_assets()}
     assert {f for f in files - seen if not f.endswith("LICENSE")} == {"/ui/index.html"}
     for outside in ("/ui/../app.py", "/ui/%2e%2e/app.py", "/ui/none.js", "/ui/"):
@@ -53,7 +51,7 @@ def test_the_web_interface_is_served_with_everything_it_links_to(tmp_path: Path)
 
 
 def _in_node(tmp_path: Path, script: str) -> Any:
-    """What ``script``, next to the page's own modules, prints as JSON."""
+    """Runs ``script`` next to the page's modules and returns the JSON it prints."""
     for path in WEB.glob("*.js"):
         shutil.copy(path, tmp_path)
     (tmp_path / "package.json").write_text('{"type": "module"}')
@@ -65,8 +63,7 @@ def _in_node(tmp_path: Path, script: str) -> Any:
     return json.loads(done.stdout)
 
 
-# The page asks every 10 ms; the server's answers, one after another: good, broken off, not JSON,
-# none, an error of its own, one the page cannot take, good.
+# answers in turn: good, broken off, not JSON, none, an error, one the page cannot take, good
 POLLING = """
 import { Poller } from "./poll.js";
 import { listJobs } from "./api.js";
@@ -106,8 +103,7 @@ def test_the_page_goes_on_asking_whatever_the_server_answers(tmp_path: Path) -> 
     ]  # fmt: skip
 
 
-# A counter read every 2 s, from 4 at the start; then the page is hidden for 5 minutes, and two
-# answers come close together.
+# a counter read every 2 s, then after 5 minutes hidden, then twice close together
 RATES = """
 import { parse, Recent } from "./metrics.js";
 import { lately } from "./engine.js";
@@ -136,7 +132,7 @@ def test_pages_per_minute_says_over_how_long(tmp_path: Path) -> None:
         None,
         [30, "last 2 s"],
         [120, "last minute"],
-        None,  # the answer before is too old to say anything about now
+        None,  # the answer before is too old
         [240, "last 1 s"],
     ]
     assert kept == 2 and none == []

@@ -1,10 +1,5 @@
-"""Paddle Inference runtime.
-
-The budget is enforced by Paddle's allocator limit, which must be in the environment
-before Paddle is imported; ``configure`` therefore does the import. Paddle Inference's own
-memory counters do not cover predictor memory, so memory comes from NVML, relative to the
-device use before Paddle initialised.
-"""
+"""Paddle Inference runtime. Paddle reads its allocator limit at import, so ``configure`` does the
+import. Memory in use comes from NVML, which also counts what is outside Paddle's allocator."""
 
 from __future__ import annotations
 
@@ -21,8 +16,8 @@ from schedocr.runtime.budget import BudgetSplit
 from schedocr.runtime.device import ReadUsed, nvml_used
 
 LIMIT_FLAG = "FLAGS_gpu_memory_limit_mb"
-# After a failed allocation Paddle waits (10 s by default) for other threads to free memory.
-# A worker runs one command at a time, so nothing is freed meanwhile: fail at once instead.
+# After a failed allocation Paddle waits, 10 s by default, for other threads to free memory. A
+# worker has none that would.
 RETRY_FLAG = "FLAGS_gpu_allocator_retry_time"
 CACHE_ENV = "PADDLE_PDX_CACHE_HOME"
 SOURCE_CHECK_ENV = "PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK"
@@ -32,7 +27,7 @@ def paddle_env(budget: BudgetSplit | None, model_dir: Path) -> dict[str, str]:
     """Environment Paddle must see at import time."""
     env = {CACHE_ENV: str(model_dir), SOURCE_CHECK_ENV: "True"}
     if budget is not None:
-        env[LIMIT_FLAG] = str(budget.allocator_limit_bytes // MIB)  # round down
+        env[LIMIT_FLAG] = str(budget.allocator_limit_bytes // MIB)
         env[RETRY_FLAG] = "1"  # ms; Paddle rejects 0
     return env
 
@@ -74,8 +69,7 @@ class PaddleRuntime:
         paddle.device.set_device(self._device)
         self._paddle = paddle
         self._limit = None if budget is None else budget.allocator_limit_bytes
-        # Create the CUDA context now: otherwise the first model load pays for it (about
-        # 10 s on first use) and its memory is counted as that model's weights.
+        # create the CUDA context now, or the first load pays its time (about 10 s) and memory
         paddle.zeros([1]).numpy()
         self.release()
 

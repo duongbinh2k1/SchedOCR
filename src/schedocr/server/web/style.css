@@ -18,7 +18,7 @@
   --bad: light-dark(#c02626, #ff9a92);
   --bad-soft: light-dark(#fde6e4, #42201f);
   --shadow: 0 1px 2px light-dark(#0f141a14, #00000066), 0 8px 24px light-dark(#0f141a12, #00000052);
-  /* what is on a page, as marker colours (below, by role) */
+  /* marker colours of a page's blocks */
   --text: #2b59ff;
   --title: #a13be0;
   --table: #009a8a;
@@ -43,7 +43,7 @@ a { color: var(--accent); }
 strong { font-weight: 600; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .muted { color: var(--muted); }
-/* a block of a page, wherever it is shown: the colour of its role (workflow/base.py) */
+/* a block's colour, by its role (workflow/base.py) */
 [data-role] { --c: var(--text); }
 :is([data-role="title"], [data-role="heading"]) { --c: var(--title); }
 [data-role="table"] { --c: var(--table); }
@@ -76,7 +76,7 @@ button:disabled { color: color-mix(in srgb, var(--muted) 60%, transparent); curs
 .chip.busy::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: pulse 1.4s infinite; }
 @keyframes pulse { 50% { opacity: 0.25; } }
 
-/* --- rail --- */
+/* rail */
 .rail { grid-row: 1 / -1; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 18px 8px; }
 .rail .logo { margin-bottom: 18px; padding: 0; width: auto; height: auto; }
 .rail .logo img { display: block; }
@@ -88,7 +88,7 @@ button:disabled { color: color-mix(in srgb, var(--muted) 60%, transparent); curs
 .offline { grid-column: 2; margin: 10px 14px 0 0; padding: 9px 16px; border-radius: 12px; background: var(--bad-soft); color: var(--bad); font-size: 0.9rem; font-weight: 500; }
 main { grid-column: 2; grid-row: 2; min-width: 0; min-height: 0; overflow: auto; }
 
-/* --- library --- */
+/* library */
 .library { padding: 28px 40px 48px 20px; }
 .library > * { max-width: 1320px; margin-inline: auto; }
 .drop { position: relative; display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 22px; padding: 16px 22px 16px 18px; border-radius: 20px; background: var(--panel); box-shadow: var(--shadow); transition: background 0.2s, box-shadow 0.2s; }
@@ -96,7 +96,7 @@ main { grid-column: 2; grid-row: 2; min-width: 0; min-height: 0; overflow: auto;
 .drop p { color: var(--muted); font-size: 0.92rem; }
 .drop.over { background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent), var(--shadow); }
 .unseen:focus-visible ~ .primary { outline: 2px solid var(--accent); outline-offset: 3px; }
-/* nothing sent yet: the same, as the whole page */
+/* nothing sent yet: it fills the page */
 .drop.alone { grid-template-columns: auto; justify-content: center; align-content: center; justify-items: center; gap: 0; min-height: calc(100dvh - 76px); padding: 40px 24px; background: none; box-shadow: none; text-align: center; }
 .drop.alone.over { background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent); }
 .drop.alone h1 { font-size: clamp(1.7rem, 3.4vw, 2.5rem); line-height: 1.15; letter-spacing: -0.03em; }
@@ -138,11 +138,11 @@ progress::-webkit-progress-bar { background: #0f141a40; }
 progress::-webkit-progress-value { background: var(--text); border-radius: 3px; transition: width 0.4s var(--ease); }
 progress::-moz-progress-bar { background: var(--text); }
 
-/* a page being read: light passes over it, as in a scanner */
+/* a page being read: a scan line passes over it */
 .scanning::before { content: ""; position: absolute; z-index: 1; inset: 0; pointer-events: none; background: linear-gradient(#2b59ff00 0, #2b59ff33 97%, #2b59ff 97%, #2b59ff 100%) no-repeat 0 0 / 100% 34%; animation: scan 2.4s ease-in-out infinite; }
 @keyframes scan { from { background-position: 0 -55%; } to { background-position: 0 155%; } }
 
-/* --- viewer --- */
+/* viewer */
 .viewer { display: flex; flex-direction: column; overflow: hidden; }
 .viewer > header { display: flex; align-items: center; gap: 14px; padding: 14px 18px 14px 6px; flex: none; }
 .what { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
@@ -201,7 +201,7 @@ span.math { overflow: visible; }
 .viewer .gone h1 { font-size: 1.5rem; color: var(--ink); }
 .viewer .gone .button { margin-top: 12px; }
 
-/* --- engine --- */
+/* engine */
 .engine { padding: 24px 40px 48px 20px; }
 .engine:not([hidden]) { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 18px; align-content: start; max-width: 1380px; }
 .engine > header { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; }

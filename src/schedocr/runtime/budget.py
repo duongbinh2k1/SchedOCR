@@ -1,5 +1,5 @@
-"""How a worker's VRAM budget splits between what the runtime's allocator may hold and what
-lies outside it (CUDA context, library handles), measured once per GPU (02-architecture §2.4)."""
+"""How a worker's VRAM budget splits between the runtime's allocator and what lies outside it
+(CUDA context, library handles; 02-architecture §2.4)."""
 
 from __future__ import annotations
 
@@ -7,15 +7,13 @@ from dataclasses import dataclass
 
 from schedocr.core.units import MIB
 
-# Device memory outside the allocator grows while a worker runs (kernels loaded lazily on
-# first use of each shape, library workspaces): measured up to 39 MiB over the idle context
-# on long runs. Kept free of the allocator so the device total stays within the budget.
+# Memory outside the allocator grows while a worker runs, as kernels load lazily: measured up to
+# 39 MiB over the idle context on long runs.
 RUN_GROWTH_BYTES = 64 * MIB
 
 
 def outside_allocator(context_bytes: int) -> int:
-    """What a worker holds outside its allocator while running: the idle context measured in
-    the profile plus the growth while running."""
+    """The idle context measured in the profile, plus its growth while a worker runs."""
     return context_bytes + RUN_GROWTH_BYTES
 
 

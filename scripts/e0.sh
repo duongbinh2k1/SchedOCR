@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
-# E0, before any experiment (04-experiments §4.1): the budget check, a smoke run, then the
-# capacity of P, from which every other script's load is chosen.
+# E0, before any experiment (04-experiments §4.1): budget check, smoke run, capacity of P.
 # Usage: scripts/e0.sh [budget-gib]   (default 4)
-# Capacity = pages/s of P with every job queued at once (a burst trace), on the mixed mix;
-# every experiment's load is a multiple of it.
+# Capacity = pages/s with every job queued at once, mixed mix; each load is a multiple of it.
 source "$(dirname "$0")/lib.sh"
 budget=${1:-4}
 check_budgets "$budget"

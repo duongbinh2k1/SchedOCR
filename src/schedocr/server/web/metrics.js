@@ -1,5 +1,4 @@
-// The text format Prometheus scrapes, as far as the Engine page needs it, and what was read
-// lately.
+// Reads the Prometheus text format, as far as the engine page needs it, and keeps recent samples.
 
 const LINE = /^([A-Za-z_:][\w:]*)(?:\{(.*)\})? (\S+)$/;
 const LABEL = /(\w+)="((?:[^"\\]|\\.)*)"/g;
@@ -30,14 +29,14 @@ export class Metrics {
     );
   }
 
-  // the sum over the series that match; null if there is none
+  // null if no series matches
   sum(name, where) {
     const found = this.all(name, where);
     return found.length ? found.reduce((total, { value }) => total + value, 0) : null;
   }
 }
 
-// The metrics read over the last keptMs.
+// The samples of the last keptMs.
 export class Recent {
   #keptMs;
   #samples = []; // { at, metrics }, oldest first
@@ -50,7 +49,6 @@ export class Recent {
     this.#samples = [...this.#samples.filter((s) => at - s.at <= this.#keptMs), { at, metrics }];
   }
 
-  // a value at each time it was there
   values(name) {
     return this.#samples.flatMap(({ at, metrics }) => {
       const value = metrics.sum(name);
@@ -58,8 +56,8 @@ export class Recent {
     });
   }
 
-  // The growth of a counter per second over the last ms, or since the first sample if that is
-  // less, and over how many seconds; null before a second sample.
+  // A counter's growth per second over the last ms, or since the first sample, and the seconds
+  // that covers; null before a second sample.
   rate(name, where, ms) {
     const now = this.#samples.at(-1);
     const before = this.#samples.find((s) => now.at - s.at <= ms);

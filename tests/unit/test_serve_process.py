@@ -1,4 +1,4 @@
-"""``schedocr serve`` as a process (fake runtime, no GPU): signals and the drain."""
+"""``schedocr serve`` as a process, on the fake runtime."""
 
 from __future__ import annotations
 
@@ -68,7 +68,7 @@ def test_after_draining_the_server_waits_until_results_are_fetched(
         with image.open("rb") as f:
             r = httpx.post(f"{url}/jobs?id=j0", files={"file": ("a.png", f, "image/png")})
         assert r.status_code == 202
-        proc.send_signal(signal.SIGTERM)  # drain: finish j0, take no more
+        proc.send_signal(signal.SIGTERM)
         give_up = time.monotonic() + 30
         while httpx.get(f"{url}/jobs/j0").json()["state"] != "done":
             assert time.monotonic() < give_up
@@ -88,7 +88,7 @@ def test_ctrl_c_drains_without_killing_the_workers(
     image = tmp_path / "a.png"
     cv2.imwrite(str(image), np.full((200, 300, 3), 255, np.uint8))
     events = tmp_path / "events.jsonl"
-    # its page takes 2 s to assemble: the job is still in flight when the signal comes
+    # assembly takes 2 s, so the job is still in flight when the signal comes
     args = ("--events", str(events), "--out", str(tmp_path / "o"), "--plugin", "failing_assembly")
     proc, url = _start(tmp_path, monkeypatch, *args, workflow="ppstructure-slow")
     try:
@@ -97,14 +97,14 @@ def test_ctrl_c_drains_without_killing_the_workers(
             r = httpx.post(f"{url}/jobs?id=j0", files={"file": ("a.png", f, "image/png")})
         assert r.status_code == 202
         signalled_ns = time.monotonic_ns() - origin
-        os.killpg(proc.pid, signal.SIGINT)  # a terminal's Ctrl-C: the whole process group
+        os.killpg(proc.pid, signal.SIGINT)  # as a terminal's Ctrl-C does
         assert proc.wait(30) == 0
     finally:
         if proc.poll() is None:
             proc.kill()
     lines = [json.loads(line) for line in events.read_text().splitlines()]
     [done] = [e for e in lines if e["ev"] == "job_done"]
-    assert done["ts_ns"] > signalled_ns  # it was finished after the signal
+    assert done["ts_ns"] > signalled_ns
     assert not any(e["ev"] == "worker_died" for e in lines)
 
 
@@ -132,7 +132,6 @@ def test_a_spool_folder_can_be_given_again_and_is_left_empty(
     pdf = pymupdf.open()
     pdf.new_page(width=150, height=100)
     spool = tmp_path / "spool"
-    # a server, and another one after it
     for name, data in (("a.png", image.tobytes()), ("a.pdf", pdf.tobytes())):
         proc, url = _start(
             tmp_path, monkeypatch, "--spool", str(spool), "--out", str(tmp_path / f"out-{name}")
@@ -144,7 +143,7 @@ def test_a_spool_folder_can_be_given_again_and_is_left_empty(
             while httpx.get(f"{url}/jobs/j0").json()["state"] != "done":
                 assert time.monotonic() < give_up
                 time.sleep(0.1)
-            page = httpx.get(f"{url}/jobs/j0/pages/0/image", timeout=30)  # drawn from its files
+            page = httpx.get(f"{url}/jobs/j0/pages/0/image", timeout=30)
             assert page.status_code == 200 and page.content[:2] == b"\xff\xd8"
             assert len(list(spool.iterdir())) == 1
             proc.send_signal(signal.SIGTERM)

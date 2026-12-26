@@ -61,16 +61,14 @@ class RunDone:
     model: ModelKey
     outputs: dict[TaskId, TaskOutput]
     timing: Timing
-    # device memory above the worker's baseline, read once after the run (device-wide on
-    # WSL2: with several workers it includes theirs)
+    # device memory above the worker's baseline after the run; on WSL2 other workers' too
     peak_bytes: int
     reserved_peak_bytes: int = 0  # the allocator's high-water mark during the run
 
 
 @dataclass(frozen=True, slots=True)
 class RunOom:
-    """The batch did not fit the worker's budget; the model is still loaded and usable. The
-    planner knows what memory it expected to be free, from its own accounting."""
+    """The batch did not fit the worker's budget; the model is still loaded and usable."""
 
     worker: WorkerId
     model: ModelKey
@@ -79,8 +77,7 @@ class RunOom:
 
 @dataclass(frozen=True, slots=True)
 class LoadOom:
-    """Loading ran out of memory (the weights, or the warm-up input run after them); the
-    worker holds nothing of the model."""
+    """The weights or the warm-up input did not fit; the worker holds nothing of the model."""
 
     worker: WorkerId
     model: ModelKey
@@ -90,7 +87,7 @@ class LoadOom:
 class WorkerDied:
     worker: WorkerId
     reason: str
-    sent: bool = True  # False: found dead when its command was sent, so nothing of it ran
+    sent: bool = True  # False: found dead when its command was sent; it never ran
 
 
 Result: TypeAlias = Loaded | LoadOom | Evicted | RunDone | RunOom | WorkerDied

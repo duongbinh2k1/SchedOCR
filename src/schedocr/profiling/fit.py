@@ -34,10 +34,8 @@ def fit_cost(
     *,
     use_out: bool,
 ) -> CostFit:
-    """Non-negative least squares on *relative* error: costs span orders of magnitude, and
-    plain squared error would let the largest batch decide the fit. Every subset of the terms
-    is solved and the best one with no negative coefficient wins (at most four unknowns, so
-    exhaustive search is cheap and exact). The weighted mean alone is always a fallback."""
+    """Non-negative least squares on relative error, as costs span orders of magnitude. Solves
+    every subset of the terms and keeps the best with no negative coefficient, or the mean."""
     y = np.asarray(cost, dtype=np.float64)
     if len(y) == 0:
         raise ValueError("no samples")
@@ -80,10 +78,8 @@ def _rel_sse(y: np.ndarray, pred: np.ndarray) -> float:
 
 def pick_max_batch(run_time: CostFit, sizes: Sequence[int], item_px: float, item_out: float) -> int:
     """The largest batch size that still raises throughput by ``MIN_BATCH_GAIN`` over the
-    previous size, for a typical input (``item_px`` pixels, ``item_out`` output steps).
-
-    Taken from the fitted cost, not from raw samples: the sampled batches differ in inputs,
-    and the longest output of a batch grows with its size, which would hide the gain."""
+    previous one, for an input of ``item_px`` pixels and ``item_out`` output steps. Uses the fit,
+    as the longest output of a sampled batch grows with its size, which would hide the gain."""
     if not sizes:
         raise ValueError("no batch sizes")
     best, prev_rate = min(sizes), 0.0

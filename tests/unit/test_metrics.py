@@ -1,5 +1,3 @@
-"""Run metrics from the event log (04-experiments §4.5)."""
-
 from __future__ import annotations
 
 import math
@@ -29,7 +27,7 @@ def test_on_time_rates_count_every_arrived_job() -> None:
 
 def test_a_run_lasts_until_its_last_job_ends_done_or_failed() -> None:
     page = {"ev": "page_done", "ts_ns": 0, "latency_ns": S}
-    # a page of the failed job was finished: work done, so it counts for throughput alone
+    # a finished page of a failed job counts for throughput alone
     events = [arrived("a", 1, 0), arrived("b", 3, 0), page, done("a", 10, 10, True), page,
               {"ev": "job_failed", "ts_ns": 20 * S, "job": "b"}]  # fmt: skip
     m = compute(events)

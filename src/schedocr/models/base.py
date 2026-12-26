@@ -15,30 +15,23 @@ from schedocr.runtime.base import Runtime, runtimes
 
 
 class ModelAdapter(Protocol):
-    """Built by the registry as ``factory(options)`` from the catalog entry's options.
-
-    - ``load`` puts the model on the runtime's device and warms it up, so the first real
-      batch pays no one-off setup; ``spec`` is known from then on (it may depend on the
-      model's own files). When it runs out of memory, it lets go of whatever it loaded and
-      raises :class:`schedocr.core.errors.OutOfMemory`.
-    - ``run`` returns one output per input, in order; it raises
-      :class:`schedocr.core.errors.OutOfMemory` when the batch does not fit, and the model
-      must still work afterwards.
-    - ``unload`` drops every reference to device memory; the runtime's ``release`` then
-      returns it to the device.
-    """
+    """Built by the registry as ``factory(options)`` from the catalog entry's options."""
 
     kind: TaskKind
     runtime: str  # the registered name of the runtime this adapter needs
 
     @property
-    def spec(self) -> AdapterSpec: ...
+    def spec(self) -> AdapterSpec:
+        """Known once the model is loaded, as it may depend on the model's files."""
 
-    def load(self, runtime: Runtime) -> None: ...
+    def load(self, runtime: Runtime) -> None:
+        """Load and warm up; when out of memory, let go of everything and raise OutOfMemory."""
 
-    def unload(self) -> None: ...
+    def unload(self) -> None:
+        """Drop every reference to device memory, which the runtime's ``release`` then frees."""
 
-    def run(self, inputs: Sequence[TaskInput]) -> list[TaskOutput]: ...
+    def run(self, inputs: Sequence[TaskInput]) -> list[TaskOutput]:
+        """One output per input, in order. After an OutOfMemory the model must still work."""
 
 
 adapters: Registry[ModelAdapter] = Registry("model adapter")
@@ -49,10 +42,8 @@ def build_adapter(name: str, options: Mapping[str, Any]) -> ModelAdapter:
 
 
 def runtime_of(catalog: Catalog) -> str:
-    """The runtime of a worker that runs this catalog's models: one for all of them. Raises
-    ConfigError if there is no such runtime, or if an entry's adapter cannot be built or is
-    for another kind or runtime than the entry says: a worker would otherwise find out only
-    when it loads the model, and die."""
+    """The one runtime that every model in use needs. Adapters are built and checked here, as a
+    worker would find a bad entry only when it loads the model, and die."""
     for key in catalog.use.values():
         entry = catalog.models[key]
         try:

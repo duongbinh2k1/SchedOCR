@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # E1 on two more traces (H1, D-27): does P's gain over B1 depend on the documents drawn?
 # Usage: scripts/e1_traces.sh capacity   (the one given to scripts/e1.sh)
-# P and B1 at 8 and 4 GiB, once each (D-27 fixes one run, so REPEATS is not used); B1 first on
-# one trace, P first on the other. Seeds 14 and 15 are the next after those of E1-E3 (11, 12,
-# 13), fixed before any run. Load, jobs and page mix as in e1.sh.
+# One run each (D-27), so REPEATS is not used. Seeds 14 and 15 follow those of E1-E3 and were
+# fixed before any run. Load, jobs and page mix as in e1.sh.
 source "$(dirname "$0")/lib.sh"
 load=$(scale_load "${1:?usage: scripts/e1_traces.sh capacity}" 0.8)
 declare -A order=([14]="B1 P" [15]="P B1")

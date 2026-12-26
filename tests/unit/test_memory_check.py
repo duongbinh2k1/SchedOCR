@@ -1,5 +1,3 @@
-"""The after-the-fact memory check of a run (04-experiments §4.1), without a GPU."""
-
 from __future__ import annotations
 
 import itertools
@@ -16,7 +14,7 @@ FAILED = "failed the memory check (memory.json)"
 
 
 def watch(tmp_path: Path, readings: list[int]) -> DeviceWatch:
-    """A watch whose device reads ``readings`` in turn, then stays at the last."""
+    """Its device reads ``readings`` in turn, then stays at the last."""
     values = itertools.chain(readings, itertools.repeat(readings[-1]))
     return DeviceWatch(tmp_path, lambda: next(values), 16 * GIB, read_busy=lambda: 0, every_s=0.001)
 
@@ -62,7 +60,7 @@ def test_a_run_breaks_off_on_a_gpu_that_stays_busy(
     from schedocr_bench import memory_check
 
     monkeypatch.setattr(memory_check, "FREE_POLL_S", 0.001)
-    # NVML's total (1.1 GiB, with the driver's reservation) does not count; processes do
+    # NVML's total includes the driver's reservation, so only processes count
     w = DeviceWatch(tmp_path, lambda: 1126 * MIB, 16 * GIB, read_busy=lambda: 2 * GIB,
                     every_s=0.001, free_wait_s=0.05)  # fmt: skip
     with pytest.raises(memory_check.GpuBusyError, match="2048 MiB"), w:
@@ -75,7 +73,7 @@ def test_a_run_waits_for_the_previous_one_to_free_the_gpu(
     from schedocr_bench import memory_check
 
     monkeypatch.setattr(memory_check, "FREE_POLL_S", 0.001)
-    # the last run's workers going away; one low reading alone is not trusted
+    # one low reading alone is not trusted
     busy = iter([3 * GIB, 900 * MIB, 2 * GIB, 900 * MIB, 800 * MIB])
     w = DeviceWatch(tmp_path, lambda: GIB, 16 * GIB, read_busy=lambda: next(busy),
                     every_s=0.001)  # fmt: skip

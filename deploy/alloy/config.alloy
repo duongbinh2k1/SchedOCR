@@ -14,8 +14,7 @@ local.file_match "schedocr" {
 
 discovery.relabel "schedocr" {
   targets = local.file_match.schedocr.targets
-  // runs moved aside, into a folder whose name starts with a dot (run again, or left out of
-  // the report), are not shipped again under a new name
+  // runs moved aside into a dot folder are not shipped again
   rule {
     source_labels = ["__path__"]
     regex         = ".*/[.][^/]+/.*"
@@ -34,8 +33,7 @@ loki.source.file "schedocr" {
 }
 
 loki.process "schedocr" {
-  // server log: a line starts with its ISO 8601 time; lines that do not (a traceback,
-  // output of a library) belong to the line before
+  // server log: a line that does not start with a time belongs to the one before
   stage.match {
     selector = "{stream=\"server\"}"
     stage.multiline {
@@ -53,7 +51,7 @@ loki.process "schedocr" {
       values = {level = ""}
     }
   }
-  // event log: its times count from the run's start, so a line keeps the time it was read
+  // event log: its times count from the run's start, so a line has the time it was read
   stage.match {
     selector = "{stream=\"events\"}"
     stage.json {

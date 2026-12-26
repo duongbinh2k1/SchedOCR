@@ -1,34 +1,30 @@
-"""The HTTP API (02-architecture §2.2) and the web interface on top of it.
+"""The HTTP API (02-architecture §2.2) and the web interface.
 
-    GET    /                  the web interface (its files under /ui/)
-    POST   /jobs[?id=...]     multipart, one or more ``file`` parts (PDFs, images): a job of
-                              their pages in order -> 202 {"job", "pages", "deadline_in_s"}
-                              (400 bad id or files, 409 an id used before, also by a job
-                              forgotten since, 411 no Content-Length,
-                              413 too large: bytes, pages or pixels, 415 not a PDF or
-                              image, 503 not taking jobs)
-    GET    /jobs[?last=N]     how many jobs are queued, running, done, failed; with ``last``,
-                              also "jobs": the states of the N jobs accepted last, newest first
-    GET    /jobs/{id}         a job's state, latency, on time, seconds to its deadline
-    GET    /jobs/{id}/result  its documents once done (409 not yet; 410 it failed)
-    GET    /jobs/{id}/archive the same as one ZIP file: Markdown and its figures (once the
-                              job's files are gone, the Markdown alone)
-    GET    /jobs/{id}/pages/{n}/image        page n (from 0) as the models saw it, to look at;
-                              with ``px``, its longest side at most that
+    GET    /                  the web interface; its files are under /ui/
+    POST   /jobs[?id=...]     a job of the pages of one or more multipart ``file`` parts, PDFs
+                              or images -> 202 {"job", "pages", "deadline_in_s"}
+                              400 bad id or files, 409 id used before, even by a forgotten job,
+                              411 no Content-Length, 413 too many bytes, pages or pixels,
+                              415 not a PDF or image, 503 not taking jobs
+    GET    /jobs[?last=N]     the number of jobs in each state; with ``last``, also "jobs": the
+                              last N accepted, newest first
+    GET    /jobs/{id}         state, latency, on time, seconds to the deadline
+    GET    /jobs/{id}/result  the documents of a done job; 409 not done yet, 410 failed
+    GET    /jobs/{id}/archive the same as a ZIP of Markdown and figures; the Markdown alone once
+                              the job's files are gone
+    GET    /jobs/{id}/pages/{n}/image        page n, from 0, as the models saw it; ``px`` limits
+                              its longest side
     GET    /jobs/{id}/pages/{n}/imgs/{name}  a figure of page n, as its Markdown links it
-                              (both 404 once the job's files are gone: Spool)
-    DELETE /jobs/{id}         forget an ended job, its documents and its files (those under
-                              --out stay; the server keeps only the last 10 000 ended jobs
-                              anyway)
-    GET    /ready             200 while the node takes jobs, else 503 (draining); while the
-                              node warms up, connections wait
-    GET    /info              what the node runs: workflow, models, policies, budget, GPU
-    GET    /metrics           Prometheus metrics (server/metrics.py)
+                              both 404 once the job's files are gone
+    DELETE /jobs/{id}         forget an ended job and delete its files, except those under --out;
+                              only the last 10 000 ended jobs are kept anyway
+    GET    /ready             200 while the node takes jobs, else 503; connections wait while
+                              the node warms up
+    GET    /info              workflow, models, policies, budget, GPU
+    GET    /metrics           Prometheus metrics
 
-A job's arrival time is taken when its request comes in, before its body is read: upload
-time counts against its deadline as it would for any client.
-
-Every request is passed, once answered, to ``on_request`` (``Answered``).
+A job arrives when its request comes in, before the body is read, so upload time counts
+against its deadline.
 """
 
 from __future__ import annotations
@@ -60,19 +56,16 @@ from schedocr.server.views import Draw
 from schedocr.workflow.base import PageDocument, figure_link
 
 FILE_FIELD = "file"
-# Large documents: a few hundred page images.
-MAX_FILES = 1000
+MAX_FILES = 1000  # a large document can be a few hundred page images
 MAX_UPLOAD_BYTES = 1 << 30
 MAX_LISTED = 1000  # jobs in one answer
-# Asked for the result of a job that is not done: try later, or there will be none.
+# the answer to a result request for a job that is not done
 NO_RESULT = {State.QUEUED: 409, State.RUNNING: 409, State.FAILED: 410}
 
 
 @dataclass(frozen=True, slots=True)
 class Answered:
-    """A request the server answered."""
-
-    route: str  # the template, e.g. /jobs/{job}; "unmatched" if no route took it
+    route: str  # the template, e.g. /jobs/{job}, or "unmatched"
     method: str
     path: str  # with its query string, if any
     status: int
@@ -94,7 +87,7 @@ def make_app(
     on_request: OnRequest | None = None,
 ) -> ASGIApp:
     async def submit(request: Request) -> Response:
-        arrival_ns = clock()  # before anything is read
+        arrival_ns = clock()  # before the body is read
         job_id = request.query_params.get("id")
         try:
             if not ready():
@@ -106,7 +99,7 @@ def make_app(
             return _error(e.status, str(e))
         try:
             form = await request.form(max_files=MAX_FILES)  # file parts spill to disk
-        except ClientDisconnect:  # nobody reads the answer: it is for the log and the metrics
+        except ClientDisconnect:  # only the log and the metrics see this answer
             return _error(400, "the upload broke off")
         try:
             uploads = []
@@ -267,9 +260,6 @@ def make_app(
 
 
 class _Observed:
-    """Times each HTTP request to its last byte and reports it with its route template (not
-    the path: a job id in a metric label would make a series per job)."""
-
     def __init__(self, app: ASGIApp, on_request: OnRequest) -> None:
         self._app = app
         self._on_request = on_request
@@ -321,7 +311,6 @@ def _result(job: JobRecord, documents: Mapping[int, PageDocument]) -> dict[str, 
                 "width": job.sizes[index][0],
                 "height": job.sizes[index][1],
                 "markdown": doc.markdown,
-                # a figure as the Markdown links it
                 "blocks": [
                     {**asdict(b), "image": b.image and figure_link(b.image)} for b in doc.blocks
                 ],
@@ -332,22 +321,20 @@ def _result(job: JobRecord, documents: Mapping[int, PageDocument]) -> dict[str, 
 
 
 def _number(text: str, most: int) -> int | None:
-    """What a client wrote, if it is a whole number from 0 to ``most``."""
+    """``text`` as a whole number from 0 to ``most``, else None."""
     if not (text.isascii() and text.isdigit() and len(text) <= len(str(most))):
         return None
     return int(text) if int(text) <= most else None
 
 
 def _has(request: Request, etag: str) -> bool:
-    """The client holds this version already."""
     return f'"{etag}"' in request.headers.get("if-none-match", "")
 
 
 def _file(
     data: bytes, media_type: str, etag: str, headers: Mapping[str, str] | None = None
 ) -> Response:
-    """To be asked for again each time, and sent again only if it changed: the server may have
-    been started again, and the job id be another document's."""
+    """The client revalidates each time: after a restart, a job id may name another document."""
     return Response(
         data,
         media_type=media_type,
@@ -375,8 +362,7 @@ def _error(status: int, message: str) -> JSONResponse:
 
 
 def _length(request: Request) -> int:
-    """The body's declared size: a body of unknown size (chunked) is refused, as the size
-    cap could not be checked before it is spooled."""
+    """Refuses a chunked body, as its size is known only once it is spooled."""
     value = request.headers.get("content-length")
     if value is None:
         raise RejectedError(411, "Content-Length required")

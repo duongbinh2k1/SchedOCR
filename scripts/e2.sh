@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # E2 (Q1): P with one mechanism reverted at a time, one worker, mixed trace.
 # Usage: scripts/e2.sh capacity [budget-gib ...]   (default 4; capacity from e0)
-# Budgets in one call, so results/e2.txt reports them all: scripts/e2.sh capacity 4 3
-# Three repeats by default (D-16): the gaps are a few jobs.
+# Give all budgets in one call: results/e2.txt reports only those.
+# Three repeats by default, as the gaps are a few jobs (D-16).
 REPEATS=${REPEATS:-3}
 source "$(dirname "$0")/lib.sh"
 load=$(scale_load "${1:?usage: scripts/e2.sh capacity [budget-gib ...]}" 0.8)

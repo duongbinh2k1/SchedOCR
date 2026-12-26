@@ -1,7 +1,6 @@
 """Run metrics from an event log (04-experiments §4.5).
 
-Every job that arrived counts in the on-time rate: failed jobs are late.
-Rates are over the run's span: from the first arrival to the last job finishing.
+A failed job counts as late. Rates are over the span from the first arrival to the last job's end.
 """
 
 from __future__ import annotations
@@ -28,25 +27,24 @@ class RunMetrics:
     jobs_failed: int
     on_time_rate: float
     short_on_time_rate: float  # jobs of <= SHORT_JOB_PAGES pages
-    long_on_time_rate: float  # longer jobs
+    long_on_time_rate: float
     goodput_pages_s: float  # pages of on-time jobs per second
-    throughput_pages_s: float  # pages finished per second
+    throughput_pages_s: float
     span_s: float
     page_p50_s: float
     page_p95_s: float
     page_p99_s: float
-    short_job_p95_s: float  # latency of jobs of <= SHORT_JOB_PAGES pages
+    short_job_p95_s: float
     long_job_s_per_page: float  # median latency per page of longer jobs
     batches: int
-    ooms: int  # batches that ran out of memory
-    load_ooms: int  # model loads that ran out of memory (an oom event of size 0)
+    ooms: int  # in batches
+    load_ooms: int  # in model loads (an oom event of size 0)
     loads: int
     evictions: int
-    # per worker: largest device reading after a batch, above the worker's baseline (device-wide
-    # on WSL2: with several workers it includes the others' memory; see reserved_peak_bytes)
+    # per worker: largest device reading after a batch, above its baseline (on WSL2 with the
+    # memory of the other workers)
     peak_bytes: Mapping[str, int]
-    # per worker: the allocator's high-water mark during batches
-    reserved_peak_bytes: Mapping[str, int]
+    reserved_peak_bytes: Mapping[str, int]  # per worker: its allocator's high-water mark
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -135,7 +133,7 @@ def compute(events: Iterable[Mapping[str, Any]]) -> RunMetrics:
 
 
 def run_metrics(run: Path) -> RunMetrics:
-    """Metrics of a result directory; also written into it."""
+    """The metrics of a result directory; also writes them into it."""
     metrics = compute(read_events(run / rundir.EVENTS))
     rundir.write(run, rundir.METRICS, metrics.as_dict())
     return metrics

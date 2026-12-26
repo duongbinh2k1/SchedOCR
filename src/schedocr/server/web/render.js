@@ -1,6 +1,5 @@
-// A page's blocks as elements. What a document says is untrusted: it is only ever inserted as
-// text, tables are rebuilt from the few tags a table needs, and KaTeX draws the formulas
-// (its commands that load or link to things are off by default).
+// A page's blocks as elements. A document is untrusted: its text is inserted as text only, tables
+// are rebuilt from known tags, and KaTeX commands that load or link are off by default.
 
 import { el } from "./dom.js";
 
@@ -8,8 +7,7 @@ const TABLE_TAGS = new Set(["TABLE", "THEAD", "TBODY", "TFOOT", "TR", "TD", "TH"
 const FIGURE_LINK = /^imgs\/[\w.-]+$/; // as the server names them
 // commands the formula model writes and KaTeX does not know
 const MACROS = { "\\boldmath": "", "\\unboldmath": "", "\\upmu": "\\mu" };
-// $...$ as Pandoc reads it (no space inside the dollars, no digit after them), so that prices
-// stay prices; $$...$$ anywhere
+// $$...$$, or $...$ as in Pandoc: no space inside, no digit after, so that prices stay text
 const MATH = /\$\$([^$]+)\$\$|\$(?!\s)([^$\n]*[^$\s])\$(?!\d)/g;
 
 export function math(latex, display) {
@@ -19,7 +17,7 @@ export function math(latex, display) {
       displayMode: display, strict: "ignore", macros: { ...MACROS },
     });
   } catch {
-    // not LaTeX KaTeX knows (or misread by the model): as it is
+    // not LaTeX that KaTeX knows: show the source
     node.replaceChildren(el("code", {}, latex));
   }
   return node;
@@ -58,7 +56,7 @@ function table(html, figureUrl) {
   return el("div", { class: "wide" }, [...body.childNodes].flatMap(copy));
 }
 
-// The element of a block, by its role (workflow/base.py); null if it has nothing to show.
+// The element for a block's role (workflow/base.py); null if there is nothing to show.
 export function block({ role, content, image }, figureUrl) {
   const text = content.trim();
   if (image) {
@@ -74,7 +72,7 @@ export function block({ role, content, image }, figureUrl) {
       return table(text, figureUrl);
     case "formula":
       return math(text, true);
-    case "figure": // what was read inside one that could not be cut out
+    case "figure": // text read inside a figure that could not be cut out
       return null;
     default: // text, lines, caption, formula_number, margin: styled by their role
       return el("p", {}, inline(text));

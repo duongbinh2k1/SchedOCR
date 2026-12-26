@@ -1,10 +1,7 @@
-"""Accepting a job: its files go to a folder of their own (``Spool``), their pages are
-measured from the file headers, and the job is stamped with the arrival time its request came
-in at and the deadline the SLO gives it.
+"""Accepting a job: store its files (``Spool``), read the page sizes, set arrival and deadline.
 
-A job id names one job for as long as the server runs, also after the job is forgotten. So
-whoever still hears of a job that is gone (a client, the node, a cache) never takes another
-for it.
+A job id is never used again while the server runs, even after the job is forgotten, so a late
+reference to it cannot reach another job.
 """
 
 from __future__ import annotations
@@ -24,22 +21,19 @@ from schedocr.pages import IMAGE_SUFFIXES, MAX_NAME_BYTES, PageInfo, PageRef, de
 from schedocr.server.jobs import JobStore, QueuedJobs
 from schedocr.server.spool import Spool
 
-# A letter or digit first: no ".", "..", or hidden names.
+# a letter or digit first: no ".", ".." or hidden names
 JOB_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 SUFFIXES = frozenset({".pdf", *IMAGE_SUFFIXES})
 MAX_PAGES = 1000  # per job
-# A page is decoded whole in memory (3 bytes a pixel). OmniDocBench's largest page is 145 M
-# pixels (a 10142 x 14342 scan); an A4 PDF page at the rendering dpi is about 2 M.
+# at 3 bytes a pixel in memory; OmniDocBench's largest page has 145 M, an A4 PDF page about 2 M
 MAX_PAGE_PIXELS = 200_000_000
-# A job's pages may all be in memory at once, in the node and again in each worker: under
-# earliest deadline first a job's pages all go through one model before the next is loaded
-# (03-design §3.4). So this is about 500 A4 pages, and 3 GB of host memory in the node and in
-# each worker. It is per job: large jobs with close deadlines add up.
+# All pages of a job can be in memory at once (03-design §3.4): 3 GB in the node and in each
+# worker, or about 500 A4 pages. Large jobs with close deadlines add up.
 MAX_JOB_PIXELS = 1_000_000_000
 
 
 class RejectedError(ValueError):
-    """A request that cannot become a job; ``status`` is the HTTP status to answer with."""
+    """A request that cannot become a job; ``status`` is the HTTP status."""
 
     def __init__(self, status: int, message: str) -> None:
         super().__init__(message)
@@ -70,12 +64,12 @@ class Intake:
         self._store = store
         self._slo = slo
         self._describe = describe
-        self._lock = threading.Lock()  # of the ids
-        self._ids: set[str] = set()  # of every job there was, and those being accepted
+        self._lock = threading.Lock()  # guards _ids
+        self._ids: set[str] = set()  # every id used so far, or being accepted
         self._numbers = itertools.count(1)
 
     def check_id(self, wanted: str | None) -> None:
-        """Refuse a bad job id, or a used one (before the request body is read)."""
+        """Refuse a bad or used job id; called before the request body is read."""
         if wanted is None:
             return
         if not JOB_ID.fullmatch(wanted):
@@ -87,7 +81,6 @@ class Intake:
                 raise _used(wanted)
 
     def accept(self, uploads: Sequence[Upload], wanted: str | None, arrival_ns: int) -> Job:
-        """A job of the uploaded files' pages, in order, arrived at ``arrival_ns``."""
         self.check_id(wanted)
         if not uploads:
             raise RejectedError(400, "a job needs at least one file")
@@ -98,7 +91,7 @@ class Intake:
             self._spool.add_pages(job_id, refs)
             self._store.add(job, [Path(u.name).name for u in uploads])
             self._queue.put(job)
-        except BaseException:  # there was no such job: its id is free again
+        except BaseException:  # not accepted: free the id
             self._store.discard(job_id)
             self._spool.drop(job_id)
             with self._lock:
@@ -111,7 +104,7 @@ class Intake:
             if wanted is None:
                 names = (f"job-{n}" for n in self._numbers)
                 job_id = next(name for name in names if name not in self._ids)
-            elif wanted in self._ids:  # by a request since check_id
+            elif wanted in self._ids:  # taken since check_id
                 raise _used(wanted)
             else:
                 job_id = wanted
@@ -132,7 +125,7 @@ class Intake:
                 raise RejectedError(
                     400, f"a file name is at most {MAX_NAME_BYTES} bytes, none of them zero"
                 )
-            # a folder per file keeps the client's name (documents are named after it)
+            # one folder per file, as documents are named after the client's file name
             path = folder / str(n) / name
             path.parent.mkdir(parents=True)
             with path.open("wb") as out:
@@ -140,8 +133,7 @@ class Intake:
             try:
                 infos = self._describe(path)
             except Exception as e:
-                # not where the server keeps it (the folder only: an error may show the name
-                # in quotes, with its odd characters escaped), nor its name twice
+                # without the server's folder (the name after it may be escaped) or a leading name
                 reason = str(e).replace(f"{path.parent}/", "").removeprefix(f"{name}: ")
                 raise RejectedError(400, f"{name}: unreadable ({reason})") from e
             for info in infos:

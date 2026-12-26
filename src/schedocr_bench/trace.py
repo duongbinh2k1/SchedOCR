@@ -1,13 +1,10 @@
-"""Workload traces: the only input of a run, so every system replays the same workload.
-
-JSON lines: a header, then one job per line::
+"""Workload traces, as JSON lines: a header, then one job per line::
 
     {"meta": {"kind": "poisson", "mix": "mixed", "seed": 0, ...}}
     {"job": "j0", "at_s": 0.42,
      "pages": [{"path": "x.png", "index": 0, "width": 1653, "height": 2339}]}
 
-``path`` is relative to the page root given at replay (an image, or a PDF with ``index``).
-Generation is pure and seeded.
+``path`` is an image, or a PDF with ``index``, relative to the page root given at replay.
 """
 
 from __future__ import annotations
@@ -56,7 +53,7 @@ class Trace:
 
 @dataclass(frozen=True, slots=True)
 class JobShape:
-    """Short jobs (1-2 pages) and long documents, as in 04-experiments §4.4."""
+    """Short jobs and long documents (04-experiments §4.4)."""
 
     short_share: float = 0.7
     short_pages: tuple[int, int] = (1, 2)
@@ -81,12 +78,10 @@ def poisson(
     shape: JobShape = JobShape(),
     meta: Mapping[str, Any] | None = None,
 ) -> Trace:
-    """``jobs`` jobs with Poisson arrivals offering exactly ``pages_per_s`` pages per second
-    (all pages / the last arrival); pages drawn uniformly (with replacement) from ``pages``.
+    """Poisson arrivals, with pages drawn uniformly and with replacement.
 
-    Job sizes vary from 1 to 46 pages, so a few dozen jobs drawn at the average rate offer
-    anywhere from about 0.7 to 1.5 times the load asked for. The arrival times are scaled
-    afterwards so that the trace offers the load it is named after; gaps stay exponential."""
+    A few dozen jobs of 1 to 46 pages offer about 0.7 to 1.5 times the load asked for, so the
+    arrival times are scaled: all pages / the last arrival is exactly ``pages_per_s``."""
     if not pages or jobs < 1 or pages_per_s <= 0:
         raise ValueError("need pages, at least one job and a positive rate")
     rng = random.Random(seed)
@@ -108,7 +103,7 @@ def poisson(
         "jobs": jobs,
         "pages_per_s": pages_per_s,
         "seed": seed,
-        "time_scale": scale,  # applied to the drawn arrivals to offer exactly pages_per_s
+        "time_scale": scale,
         "shape": asdict(shape),
         **(meta or {}),
     }
@@ -121,7 +116,7 @@ def each_page_once(
     seed: int,
     meta: Mapping[str, Any] | None = None,
 ) -> Trace:
-    """Every page once, as a one-page job, in random order with Poisson arrivals (smoke runs)."""
+    """Every page once, as a one-page job, in random order with Poisson arrivals."""
     rng = random.Random(seed)
     order = list(pages)
     rng.shuffle(order)
@@ -139,7 +134,7 @@ def _page(p: DatasetPage) -> TracePage:
 
 
 def write_trace(trace: Trace, path: Path) -> None:
-    """Refuses to replace another trace: runs that replayed the one there name it."""
+    """Refuses to replace a different trace, as earlier runs refer to it by name."""
     records: list[dict[str, Any]] = [{"meta": dict(trace.meta)}]
     for j in trace.jobs:
         pages = [asdict(p) for p in j.pages]

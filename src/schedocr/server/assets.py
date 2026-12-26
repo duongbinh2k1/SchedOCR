@@ -1,6 +1,4 @@
-"""The web interface's files (``web/``), read once when the server starts: what is not in the
-folder then is not served, whatever a request asks for. They are plain files, no build step;
-KaTeX (``web/vendor/katex``, MIT) draws the formulas."""
+"""The web interface's files (``web/``), read once at start; no request can reach another file."""
 
 from __future__ import annotations
 
@@ -11,8 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent / "web"
 INDEX = "index.html"
-# The page runs its own scripts only and talks to this server only: what a document says is
-# shown as text (web/render.js), and could not load or run anything if it were not.
+# a second barrier: web/render.js already inserts what a document says as text only
 CONTENT_SECURITY_POLICY = (
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; "
     "font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; "
@@ -29,7 +26,7 @@ class Asset:
 
 
 def load_assets(root: Path = ROOT) -> dict[str, Asset]:
-    """By path below ``root``."""
+    """The files by their path below ``root``."""
     assets = {}
     for path in sorted(root.rglob("*")):
         if path.is_file():

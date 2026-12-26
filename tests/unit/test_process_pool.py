@@ -1,4 +1,4 @@
-"""Worker processes behind ZeroMQ, with the fake runtime (no GPU)."""
+"""Worker processes behind ZeroMQ, with the fake runtime."""
 
 from __future__ import annotations
 
@@ -28,14 +28,13 @@ from schedocr.worker.protocol import Request
 
 
 def _kill(pool: ProcessPool, worker: WorkerId) -> None:
-    """At once, and seen to be over; the pool has not looked yet."""
+    """Returns before the pool has noticed."""
     process = pool._processes[worker].process
     process.kill()
     process.join()
 
 
 def _cannot_start(pool: ProcessPool, worker: WorkerId, tmp_path: Path) -> None:
-    """From now on: the runtime its catalog names does not exist."""
     bad = fakes.fake_catalog(tmp_path / "bad.yaml", runtime="no-such-runtime")
     pool._configs[worker] = WorkerConfig(worker, bad, None, plugins=("fakes",))
 
@@ -67,7 +66,7 @@ def test_a_page_that_ends_its_assembly_process_is_assembled_once_more(
         finished = run(pool, catalog, log, assembly=assembly)
     finally:
         pool.close()
-    # j0's pages lived through one death each; j1's kill their process every time
+    # j0's pages kill their process once, j1's every time
     assert sorted(str(o.page.job_id) for o, _ in finished) == ["j0", "j0", "j2", "j2"]
     [failed] = read_events(log, Ev.JOB_FAILED)
     assert failed["job"] == "j1" and "its assembly process died 2 times" in failed["reason"]
@@ -95,7 +94,7 @@ def test_the_other_workers_go_on_while_one_restarts(tmp_path: Path) -> None:
     try:
         _kill(pool, W0)
         assert next_news(pool) == [WorkerDied(W0, "process exited with -9")]
-        pool.restart(W0)  # returns at once: the new process starts in the background
+        pool.restart(W0)
         pool.send(W1, Request(Load(W1, a_model(catalog))))
         [reply] = next_news(pool)
         assert isinstance(reply, Loaded) and pool.starting  # w0 still warming up
@@ -114,7 +113,7 @@ def test_the_last_words_of_a_worker_that_ended_while_another_was_stopped_are_hea
         pool.send(W0, Request(Load(W0, ModelKey(TaskKind.TABLE, "no-such"))))
         dying = pool._processes[W0]
         dying.process.join(20)
-        pool._check(dying)  # receive() polled before it replied, and then was held up
+        pool._check(dying)  # as if receive() had polled before the reply
         [died] = pool.receive(0)
         assert isinstance(died, WorkerDied) and "no-such" in died.reason
     finally:
@@ -134,7 +133,7 @@ def test_a_worker_that_does_not_start_again_is_stopped_and_closing_does_not_hang
         assert not pool.starting and not pool._processes[W0].process.is_alive()
         assert pool._processes[W1].process.is_alive()
     finally:
-        pool.close()  # returns, with w1 stopped cleanly
+        pool.close()
 
 
 def test_a_start_that_takes_too_long_is_given_up(
@@ -205,7 +204,7 @@ def test_a_request_to_a_dead_worker_is_not_waited_for(tmp_path: Path, wait_s: fl
     catalog = fakes.fake_catalog(tmp_path / "models.yaml")
     pool = process_pool(catalog)
     try:
-        _kill(pool, W0)  # by the OOM killer, say, while it had nothing to do
+        _kill(pool, W0)
         time.sleep(wait_s)
         news: list[News] = []
 
@@ -245,8 +244,6 @@ def test_the_work_of_a_dead_worker_process_moves_to_the_other(tmp_path: Path) ->
 
 
 def test_a_job_that_kills_workers_fails_alone_and_the_workers_come_back(tmp_path: Path) -> None:
-    # every model exits its process when it meets job j1 (02-architecture §2.5): the dead
-    # worker is restarted, j1's tasks run again alone, kill again, and only j1 fails
     catalog = fakes.fake_catalog(tmp_path / "models.yaml", die_on="j1")
     pool = process_pool(catalog, [W0, W1])
     log = tmp_path / "events.jsonl"
@@ -259,12 +256,12 @@ def test_a_job_that_kills_workers_fails_alone_and_the_workers_come_back(tmp_path
     assert failed["job"] == "j1" and "crashed a worker twice" in failed["reason"]
     died = list(read_events(log, Ev.WORKER_DIED))
     restarted = list(read_events(log, Ev.WORKER_RESTARTED))
-    # j1's two pages may each kill a worker on its lone retry: two or three deaths
+    # two or three deaths: each of j1's two pages may kill a worker on its lone retry
     assert len(died) >= 2 and len(restarted) == len(died)
 
 
 def test_a_job_that_hangs_a_worker_fails_alone(tmp_path: Path) -> None:
-    # nothing in Python could interrupt it: the process ends itself, and is replaced
+    # Python cannot interrupt the call, so the process ends itself
     catalog = fakes.fake_catalog(tmp_path / "models.yaml", hang_on="j1")
     pool = process_pool(catalog, [W0, W1], batch_timeout_s=0.5)
     log = tmp_path / "events.jsonl"
@@ -312,7 +309,7 @@ def test_ctrl_c_is_left_to_the_node(tmp_path: Path) -> None:
         assembly.warm_up()
         children = [pool._processes[W0].process, *assembly._processes.children()]
         assert len(children) == 2
-        for child in children:  # what a terminal's Ctrl-C does to the process group
+        for child in children:  # as a terminal's Ctrl-C does
             os.kill(child.pid or 0, signal.SIGINT)
         time.sleep(1)
         assert all(child.is_alive() for child in children)
@@ -328,7 +325,7 @@ def test_closing_does_not_wait_for_a_busy_worker(tmp_path: Path) -> None:
     pool.send(W0, Request(Load(W0, a_model(catalog))))  # its reply never read
     started = time.monotonic()
     pool.close()
-    assert time.monotonic() - started < 10  # not what a worker told to stop gets
+    assert time.monotonic() - started < 10  # less than WORKER_STOP_S
     assert not process.is_alive()
 
 
@@ -385,7 +382,7 @@ def test_a_worker_that_cannot_be_set_up_raises_instead_of_hanging(
         except OSError as e:
             raised.append(str(e))
 
-    thread = threading.Thread(target=build, daemon=True)  # a hang must fail, not block, the test
+    thread = threading.Thread(target=build, daemon=True)
     thread.start()
     thread.join(20)
     assert not thread.is_alive() and raised == [f"{step} failed"]

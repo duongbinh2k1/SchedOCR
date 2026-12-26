@@ -1,5 +1,3 @@
-"""The report over runs, and the comparison of pairs of them."""
-
 from __future__ import annotations
 
 import math
@@ -44,13 +42,12 @@ def test_runs_are_reported_with_their_repeats_and_the_others_named(
     assert left_out == "discarded: B0_4g_r1 (no client report)"
     assert mean.startswith("P_4g x2: ") and "on_time_rate 0.75 (0.5-1)" in mean
     assert (runs[0] / "metrics.json").exists() and not (runs[2] / "metrics.json").exists()
-    # one that broke off while its verdict was written has no word to say for itself
+    # a run that broke off while its verdict was written
     verdict = (runs[1] / "verdict.json").read_text()
     for broken in (verdict[:9], ""):
         (runs[1] / "verdict.json").write_text(broken)
         assert "discarded: P_4g_r2 (it broke off: it left no verdict)" in report()
     (runs[1] / "verdict.json").write_text(verdict)
-    # side by side, runs of different code are not the same system
     monkeypatch.setattr(module, "same_code", lambda a, b: False)
     assert "note: these runs were made by different code: c1, c2" in report()
     (runs[1] / "config.json").write_text('{"watch_memory": false, "commit": "c1", "dirty": true}')
@@ -92,7 +89,7 @@ def test_report_refuses_two_runs_of_one_name(
     runs = [str(tmp_path / parent / "P_4g_r1") for parent in ("a", "b")]
     result = CliRunner().invoke(app, ["report", *runs])
     assert result.exit_code == 2 and "P_4g_r1" in result.output
-    # one directory given twice, however spelt, is one run
+    # one directory given twice is one run
     monkeypatch.chdir(tmp_path)
     result = CliRunner().invoke(app, ["report", runs[0], "a/P_4g_r1"])
     assert result.exit_code == 0 and "runs named alike" not in result.output
@@ -129,7 +126,7 @@ def test_compare_counts_the_jobs_only_one_run_finished_on_time(tmp_path: Path) -
     def compare(*runs: Path) -> Result:
         return CliRunner().invoke(app, ["compare", *map(str, runs)])
 
-    def said(result: Result) -> str:  # without the box an error is drawn in, and its breaks
+    def said(result: Result) -> str:  # without an error's box and line breaks
         return " ".join(result.output.replace("│", " ").split())
 
     a1, b1 = _run(tmp_path / "a1", "1000", "fifo"), _run(tmp_path / "b1", "0111", "edf")

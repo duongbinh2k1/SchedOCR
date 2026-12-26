@@ -4,11 +4,9 @@
                      ├─► table regions ──► table          (formulas painted white)
                      └─► text_det ──► text lines ──► text_rec   (formulas painted white)
 
-As in the reference pipeline, text detection runs after layout on the page with formula
-regions painted white, and every crop but the formulas' is cut from that page: the
-formula boxes travel with the tasks (``MASK_ATTR``) and are painted in the worker. Assembly
-(reading order, blocks, Markdown) is PaddleX's code, in ``assemble.py``, loaded only where
-pages are assembled.
+As in the reference pipeline, text detection runs after layout, on the page with formula regions
+painted white, and every crop but the formulas' is cut from that page. The formula boxes travel
+with the tasks and are painted in the worker.
 """
 
 from __future__ import annotations
@@ -30,7 +28,7 @@ from schedocr.workflow.ppstructure.geometry import degenerate, line_input_size
 
 TABLE_LABELS = frozenset({"table"})
 FORMULA_LABELS = frozenset({"formula"})
-# Task attribute: page boxes painted white in the task's input (the page's formula regions).
+# Task attribute: the page's formula boxes, painted white in the task's input.
 MASK_ATTR = "mask"
 
 
@@ -55,8 +53,7 @@ class PPStructureV3:
         ]
 
     def children(self, task: Task, output: TaskOutput, new_id: NewTaskId) -> list[Task]:
-        # layout and text_det run on the whole page: their task size is the page's. A region
-        # or line with nothing inside the page has no input, and gets no task.
+        # layout and text_det run on the whole page, so the task's size is the page's
         page_box = (0, 0, task.width, task.height)
         if task.kind is TaskKind.LAYOUT:
             assert isinstance(output, LayoutOutput)
@@ -85,15 +82,14 @@ class PPStructureV3:
                 if box is None or (quad and degenerate(line.polygon)):
                     continue
                 attrs = {"polygon": line.polygon, **mask}
-                # a 4-point line is cut by its perspective crop: the input's size is that
-                # crop's (rotated if vertical), not its bounding box's
+                # a 4-point line is cut by a perspective crop, so its input is not the box's size
                 size = line_input_size(line.polygon) if quad else None
                 out.append(_crop(task, TaskKind.TEXT_REC, box, new_id, attrs, size))
             return out
         return []
 
     def input_image(self, task: Task, page: Image) -> Image:
-        # imported here: OpenCV is for the worker; the planner only expands tasks
+        # imported here, as only the worker needs OpenCV
         from schedocr.workflow.ppstructure.inputs import crop_box, crop_quad, paint_white
 
         mask = mask_of(task)
@@ -105,8 +101,7 @@ class PPStructureV3:
         return crop_box(page, task.box, mask)
 
     def assembler(self) -> Assembler:
-        # imported here: PaddleX's assembly code takes seconds to import, and only the
-        # assembly processes need it
+        # imported here, as it takes seconds and only the assembly processes need it
         from schedocr.workflow.ppstructure.assemble import PaddleXAssembler
 
         return PaddleXAssembler()
@@ -139,7 +134,7 @@ def _crop(
     attrs: dict[str, object],
     size: tuple[int, int] | None = None,
 ) -> Task:
-    """A task on ``box`` of the parent's page; ``size``: its input's, if not the box's."""
+    """A task on ``box`` of the parent's page; ``size`` is its input's, if not the box's."""
     x0, y0, x1, y1 = box
     width, height = size or (x1 - x0, y1 - y0)
     return replace(

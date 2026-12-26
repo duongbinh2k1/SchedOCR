@@ -7,8 +7,6 @@ from enum import StrEnum
 
 
 class TaskKind(StrEnum):
-    """A unit of work the planner batches; each kind has one input/output contract."""
-
     LAYOUT = "layout"
     TEXT_DET = "text_det"
     TEXT_REC = "text_rec"

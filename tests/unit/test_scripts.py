@@ -1,5 +1,3 @@
-"""The experiment scripts: what each asks for, with nothing run."""
-
 from __future__ import annotations
 
 import importlib.util
@@ -20,7 +18,7 @@ def bash(script: str, **env: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=environ)
 
 
-# in place of the environment's python: writes down each command of the bench
+# stands in for the environment's python: records each command of the bench
 PYTHON = """#!/bin/bash
 shift 2  # -m schedocr_bench.cli
 echo "bench $*" >> "$CALLS"
@@ -30,7 +28,6 @@ echo "bench $*" >> "$CALLS"
 
 @pytest.fixture
 def checkout(tmp_path: Path) -> Path:
-    """A checkout with the scripts alone, its python and make replaced."""
     for path, text in (
         (".venv/bin/python", PYTHON),
         ("bin/make", '#!/bin/bash\necho "make $*" >> "$CALLS"\n'),
@@ -132,7 +129,7 @@ def test_a_dry_run_asks_the_bench_what_it_would_do_and_nothing_else(checkout: Pa
 
 
 def test_a_script_runs_the_code_of_its_own_checkout(checkout: Path) -> None:
-    # the environment may have been installed from another checkout (that of these tests)
+    # the environment may have been installed from another checkout
     package = checkout / "src" / "schedocr_bench"
     package.mkdir(parents=True)
     (package / "__init__.py").touch()

@@ -13,16 +13,14 @@ FORBIDDEN = {
     "paddle", "paddlex", "paddleocr", "cv2", "zmq", "time", "datetime", "os", "io", "pathlib",
     "shutil", "tempfile", "socket", "subprocess", "threading", "multiprocessing",
     "importlib",  # a module named at run time escapes every rule here
-    "random",  # randomness comes from a seeded generator passed in (06 §6.2)
+    "random",  # a seeded generator is passed in
 }  # fmt: skip
-# A workflow's assembly module runs in the assembly processes, never in the planner: it may
-# use the pure-Python part of PaddleX (still not Paddle itself).
+# runs in the assembly processes: may use the pure-Python part of PaddleX, not Paddle
 ASSEMBLY_MODULE = "assemble.py"
-ASSEMBLY_ALLOWED = {"paddlex", "io"}  # io: BytesIO, to encode the figures it cuts
-# A workflow's input module cuts model inputs in the worker processes: it may use OpenCV.
+ASSEMBLY_ALLOWED = {"paddlex", "io"}
+# runs in the worker processes: may use OpenCV
 INPUTS_MODULE = "inputs.py"
 INPUTS_ALLOWED = {"cv2"}
-# allowed imports from inside the package, per pure package
 ALLOWED_INTERNAL = {
     "core": {"core"},
     "planner": {"core", "planner", "workflow"},
@@ -37,14 +35,13 @@ def _imports(path: Path) -> list[str]:
         if isinstance(node, ast.Import):
             names += [a.name for a in node.names]
         elif isinstance(node, ast.ImportFrom):
-            # the package uses absolute imports only, so a relative one is reported as such
+            # the package uses absolute imports only; a relative one keeps its dots
             module = node.module or ""
             if node.level:
                 names.append("." * node.level + module)
             else:
                 names.append(module)
-                # ``from schedocr.workflow.ppstructure import inputs`` may import the module
-                # schedocr.workflow.ppstructure.inputs: the names count as submodules too
+                # an imported name may be a submodule
                 if module.split(".")[0] == "schedocr":
                     names += [f"{module}.{a.name}" for a in node.names]
         elif isinstance(node, ast.Call) and getattr(node.func, "id", None) == "open":
@@ -65,7 +62,7 @@ def test_pure_packages_import_nothing_impure(package: str) -> None:
                 bad.append(f"{path.relative_to(SRC)}: {name}")
             if package == "planner" and name.endswith((".assemble", ".inputs")):
                 bad.append(f"{path.relative_to(SRC)}: {name} (for worker or assembly processes)")
-            # the planner knows a workflow by its interface only, never a concrete one
+            # the planner knows a workflow by its interface only
             parts = name.split(".")
             concrete = parts[:2] == ["schedocr", "workflow"] and parts[2:3] not in ([], ["base"])
             if package == "planner" and concrete:
@@ -101,7 +98,7 @@ def test_the_product_never_imports_the_bench() -> None:
     assert not bad, "the product imports the bench:\n" + "\n".join(bad)
 
 
-# Entry points and what they start: only these may import the node or the server.
+# only these may import the node or the server
 ABOVE_NODE = {"node", "server", "cli.py"}
 
 

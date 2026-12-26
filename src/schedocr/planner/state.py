@@ -1,5 +1,4 @@
-"""The planner's state types (03-design §3.2): job, page and worker records, and the
-ready queues."""
+"""The planner's records of jobs, pages and workers, and the ready queues (03-design §3.2)."""
 
 from __future__ import annotations
 
@@ -35,15 +34,14 @@ class JobState:
 class WorkerState:
     worker_id: WorkerId
     budget_bytes: int
-    overhead_bytes: int  # held outside the runtime's allocator (CUDA context, growth)
-    kinds: frozenset[TaskKind]  # the kinds it may run (placement)
+    overhead_bytes: int
+    kinds: frozenset[TaskKind]
     resident: dict[ModelKey, int] = field(default_factory=dict)  # model → weights bytes
     last_used_ns: dict[ModelKey, int] = field(default_factory=dict)
-    # the free memory at which loading a model ran out of memory: it is loaded here again
-    # only with more room. An OOM with the most room the worker can get may be transient and
-    # is retried once (§3.7). Both forgotten when the model loads or the worker restarts.
+    # free memory at which a load ran out of memory: the model loads here only with more
     load_floor: dict[ModelKey, int] = field(default_factory=dict)
-    load_tried_at: dict[ModelKey, int] = field(default_factory=dict)  # its one more try
+    # free memory of a load OOM with the most room there can be, which gets one retry (§3.7)
+    load_tried_at: dict[ModelKey, int] = field(default_factory=dict)
     running: Command | None = None
     alive: bool = True
 
@@ -52,7 +50,6 @@ class WorkerState:
         return self.alive and self.running is None
 
     def free_bytes(self) -> int:
-        """Budget left once the overhead and the resident weights are paid for."""
         return self.budget_bytes - self.overhead_bytes - sum(self.resident.values())
 
     def room_with_only(self, weights_bytes: int) -> int:
@@ -61,8 +58,7 @@ class WorkerState:
 
 
 class ReadyQueues:
-    """Ready tasks per kind, each queue kept sorted in the ordering policy's order. Batching
-    looks at a window at the front of a queue and takes the tasks it picks."""
+    """Ready tasks per kind, each queue sorted by the ordering policy."""
 
     def __init__(self, key: Callable[[Task], OrderKey]) -> None:
         self._key = key
@@ -80,7 +76,6 @@ class ReadyQueues:
         return queue[0][0] if queue else None
 
     def peek(self, kind: TaskKind, n: int) -> list[Task]:
-        """The first ``n`` tasks of a kind, in order."""
         return [e[2] for e in self._queues.get(kind, [])[:n]]
 
     def take(self, kind: TaskKind, tasks: Iterable[Task]) -> None:
@@ -92,7 +87,6 @@ class ReadyQueues:
         self._queues[kind] = kept
 
     def remove_job(self, job_id: JobId) -> None:
-        """Drop every queued task of a job (it failed)."""
         for kind, queue in self._queues.items():
             self._queues[kind] = [e for e in queue if e[2].job_id != job_id]
 

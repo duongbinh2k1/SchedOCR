@@ -1,5 +1,3 @@
-"""Events and result directories of made-up runs, for the bench's tests."""
-
 from __future__ import annotations
 
 import json

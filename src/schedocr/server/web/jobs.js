@@ -1,4 +1,4 @@
-// The jobs the server knows, asked for again and again, and how their state is put in words.
+// The jobs the server knows, polled, and their state in words.
 
 import * as api from "./api.js";
 import { count, el, icon, seconds } from "./dom.js";
@@ -9,7 +9,7 @@ const POLL_ACTIVE_MS = 1000;
 const POLL_IDLE_MS = 5000;
 
 export const active = (job) => job.state === "queued" || job.state === "running";
-export const key = (job) => `${job.job} ${job.submitted}`; // a server started again gives the same ids
+export const key = (job) => `${job.job} ${job.submitted}`; // a restarted server reuses ids
 export const title = (job) =>
   job.files.length > 1 ? `${job.files[0]} + ${job.files.length - 1} more` : job.files[0] ?? job.job;
 export const address = (job, page = 0) =>
@@ -17,7 +17,7 @@ export const address = (job, page = 0) =>
 
 export class Jobs {
   list = [];
-  known = false; // the server has told of its jobs
+  known = false; // whether list came from the server
   #watcher = null;
   #poller;
 
@@ -34,7 +34,7 @@ export class Jobs {
     });
   }
 
-  // One view at a time is told of every answer; null: nobody, and no more questions.
+  // One view at a time is told of every answer; null stops the polling.
   watch(watcher) {
     if (watcher === this.#watcher) return;
     this.#watcher = watcher;
@@ -46,7 +46,7 @@ export class Jobs {
     return this.#poller.now();
   }
 
-  // One that was removed: not shown again while the next answer is on its way.
+  // Hides a removed job until the next answer.
   drop(job) {
     this.list = this.list.filter((j) => key(j) !== key(job));
   }

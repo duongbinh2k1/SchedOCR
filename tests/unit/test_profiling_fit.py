@@ -28,7 +28,7 @@ def test_coefficients_are_never_negative() -> None:
 def test_one_huge_outlier_does_not_decide_the_fit() -> None:
     n = [1, 2, 4, 8, 16, 32]
     cost = [20 + 2 * k for k in n]
-    cost[-1] *= 3  # the largest batch is three times slower than the trend
+    cost[-1] *= 3
     fit = fit_cost(n, [0] * 6, [0] * 6, cost, use_out=False)
     assert fit.base == pytest.approx(20, rel=0.15) and fit.rel_err < 0.1
 
@@ -36,14 +36,13 @@ def test_one_huge_outlier_does_not_decide_the_fit() -> None:
 def test_the_batch_stops_growing_when_throughput_stops_rising() -> None:
     from schedocr.profiling.fit import CostFit
 
-    # 100 ns fixed + 10 ns per item: doubling pays off until the fixed cost is spread thin
-    # (128 → 256 gains 4 %, below the 5 % bar)
+    # 128 to 256 gains 4 %, below the 5 % bar
     shared = CostFit(base=100, per_item=10, per_px=0, per_out=0, rel_err=0)
     assert pick_max_batch(shared, [1, 2, 4, 8, 16, 32, 64, 128, 256], 0, 0) == 128
     # nothing shared: no size beats 1
     alone = CostFit(base=0, per_item=10, per_px=1, per_out=0, rel_err=0)
     assert pick_max_batch(alone, [1, 2, 4], 100, 0) == 1
-    # decoding steps are shared by the batch, so long outputs favour batching
+    # the batch shares the decoding steps
     decode = CostFit(base=0, per_item=10, per_px=0, per_out=5, rel_err=0)
     assert pick_max_batch(decode, [1, 2, 4, 8], 0, 100) == 8
     with pytest.raises(ValueError):

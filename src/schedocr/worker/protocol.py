@@ -1,14 +1,5 @@
-"""Messages between the node and a worker process.
-
-Strict request/reply: the node sends one :class:`Request` and waits for one reply (a
-:class:`~schedocr.core.commands.Result`) before sending the next. Page images travel inside
-the request that first needs them, and page releases ride on the next request, so a worker
-holds each page image once and the channel never carries anything else.
-
-Encoding is pickle (protocol 5; page images are copied into the message, which costs
-little next to running a model on them). Both ends are this package's own processes on one
-machine; never expose the socket beyond it.
-"""
+"""Messages between the node and a worker process, in strict request/reply order. They are
+pickled: never expose the socket beyond this machine."""
 
 from __future__ import annotations
 
@@ -25,14 +16,13 @@ from schedocr.core.ids import PageId
 @dataclass(frozen=True, slots=True)
 class Request:
     command: Command
-    put: Mapping[PageId, Image] = field(default_factory=dict)
-    drop: tuple[PageId, ...] = ()
+    put: Mapping[PageId, Image] = field(default_factory=dict)  # pages the worker does not hold
+    drop: tuple[PageId, ...] = ()  # pages it can release
 
 
 @dataclass(frozen=True, slots=True)
 class Ping:
-    """Answered with ``Ready`` once the worker's runtime is configured: the node starts a
-    run only when every worker is ready, so start-up is not charged to the first jobs."""
+    """Answered with ``Ready`` once the worker has started and warmed up."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,7 +32,7 @@ class Ready:
 
 @dataclass(frozen=True, slots=True)
 class Stop:
-    """Exit, without a reply. The process frees its device memory as it ends."""
+    """Exit, without a reply."""
 
 
 Message = Request | Ping | Stop

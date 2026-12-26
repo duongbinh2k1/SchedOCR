@@ -1,10 +1,8 @@
-"""The files of the jobs the server holds: what was uploaded, and the figures cut from the
-pages. A running job's are needed to read its pages; a done job's stay so that its pages can
-be looked at, until the job is dropped (``JobStore``) or the files of done jobs take more than
-``keep_bytes`` (the oldest go first). A failed job's go at once.
+"""The files of the jobs the server holds: the uploads, and the figures cut from the pages.
 
-Each job has a folder, named by an internal serial number, never by the client's job id.
-Used by the HTTP threads and the node's, behind a lock.
+A done job's files stay until the job is dropped (``JobStore``) or those of done jobs take more
+than ``keep_bytes``, oldest first. A failed job's go at once. A job's folder is named by a serial
+number, never by the client's job id. The HTTP threads and the node's share it, behind a lock.
 """
 
 from __future__ import annotations
@@ -42,12 +40,11 @@ class Spool:
         self._lock = threading.Lock()
         self._serial = 0
         self._folders: dict[str, _Folder] = {}  # done ones in the order they were done
-        self._kept = 0  # bytes of the done ones
-        # tells this server's folders from those of one before it (``tag``)
-        self._token = secrets.token_hex(4)
+        self._kept = 0  # bytes, of the done ones
+        self._token = secrets.token_hex(4)  # of this server, for ``tag``
 
     def open(self, job_id: str) -> Path:
-        """A folder for a new job's files."""
+        """The folder for a new job's files; the caller creates it."""
         with self._lock:
             self._serial += 1
             folder = _Folder(self._root / f"{self._serial:08d}")
@@ -55,7 +52,7 @@ class Spool:
             return folder.path
 
     def add_pages(self, job_id: str, pages: list[PageRef]) -> None:
-        """The job's pages, in order, once its files are written."""
+        """Set the job's pages, in order, once its files are written."""
         size = _size({ref.path for ref in pages})
         with self._lock:
             folder = self._folders[job_id]
@@ -63,17 +60,13 @@ class Spool:
             folder.size += size
 
     def drop(self, job_id: str) -> None:
-        """Delete the job's files, if it has any."""
         with self._lock:
             self._drop(job_id)
 
-    # --- for the node: a running job's files are there -------------------------------------
-
     def source(self, page: Page) -> PageRef:
+        """For the node: a page of a running job, whose files are there."""
         with self._lock:
             return self._folders[page.job_id].pages[page.index]
-
-    # --- for whoever looks at a job --------------------------------------------------------
 
     def page(self, job_id: str, index: int) -> PageRef | None:
         with self._lock:
@@ -81,24 +74,21 @@ class Spool:
             return folder.pages[index] if folder and index < len(folder.pages) else None
 
     def figures(self, job_id: str, index: int) -> dict[str, Path]:
-        """The files of the figures of a page, by name."""
+        """A page's figure files, by name."""
         with self._lock:
             folder = self._folders.get(job_id)
         if folder is None:
             return {}
         try:
             return {p.name: p for p in sorted(_figures(folder.path, index).iterdir())}
-        except OSError:  # it has none, or they were dropped meanwhile
+        except OSError:  # none, or dropped meanwhile
             return {}
 
     def tag(self, job_id: str) -> str | None:
-        """Names the job's files, for caches: a job of another server has another, whatever
-        its id."""
+        """A cache tag for the job's files; a job of another server with the same id has another."""
         with self._lock:
             folder = self._folders.get(job_id)
             return None if folder is None else f"{self._token}-{folder.path.name}"
-
-    # --- node sink --------------------------------------------------------------------------
 
     def on_page(self, page: PageOutputs, doc: PageDocument) -> None:
         job_id = page.page.job_id
@@ -111,7 +101,7 @@ class Spool:
             figures.mkdir(parents=True, exist_ok=True)
             for name, data in doc.images.items():
                 (figures / name).write_bytes(data)
-        except OSError as e:  # only the view of the job lacks them; the node goes on
+        except OSError as e:  # the job goes on without them
             log.warning("figures of %s not kept: %s", page.page.page_id, e)
             return
         with self._lock:
@@ -123,14 +113,12 @@ class Spool:
         elif event.ev is Ev.JOB_DONE:
             self._done(str(event.fields["job"]))
 
-    # -----------------------------------------------------------------------------------------
-
     def _done(self, job_id: str) -> None:
         with self._lock:
             folder = self._folders.pop(job_id, None)
             if folder is None:
                 return
-            self._folders[job_id] = folder  # now the last of the done ones
+            self._folders[job_id] = folder  # moved to the end
             folder.done = True
             self._kept += folder.size
             while self._kept > self._keep_bytes:

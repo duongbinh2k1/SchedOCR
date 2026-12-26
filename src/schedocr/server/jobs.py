@@ -1,8 +1,5 @@
-"""The server's two sides of a job: ``QueuedJobs`` hands accepted jobs to the node loop,
-``JobStore`` follows them through the node's events and keeps their documents.
-
-Both are used by the HTTP threads and the node's, behind a lock each.
-"""
+"""The accepted jobs, on their way to the node loop (``QueuedJobs``) and as clients see them
+(``JobStore``). The HTTP threads and the node's thread share both."""
 
 from __future__ import annotations
 
@@ -19,10 +16,7 @@ from schedocr.core.events import Ev, Event
 from schedocr.core.jobs import Job
 from schedocr.workflow.base import PageDocument, PageOutputs
 
-# How often the node loop looks for new jobs while it has nothing else to do: the most an
-# accepted job waits to reach the planner while the loop is idle (longer while the loop is
-# busy, e.g. decoding an image or restarting a worker).
-QUEUE_POLL_MS = 5
+QUEUE_POLL_MS = 5  # the longest a job waits for an idle node loop
 
 
 class ShuttingDownError(RuntimeError):
@@ -30,7 +24,7 @@ class ShuttingDownError(RuntimeError):
 
 
 class QueuedJobs:
-    """A job source fed by the HTTP side; finished once closed and drained."""
+    """A job source for the node; finished once closed and drained."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -77,7 +71,7 @@ class State(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class JobRecord:
-    """What the server knows of a job, at one moment."""
+    """A snapshot of a job."""
 
     job: str
     files: tuple[str, ...]  # the client's names
@@ -89,7 +83,7 @@ class JobRecord:
     pages_done: int = 0
     latency_ns: int | None = None
     on_time: bool | None = None
-    reason: str | None = None  # of a failed one
+    reason: str | None = None  # why it failed
 
     @property
     def ended(self) -> bool:
@@ -97,9 +91,9 @@ class JobRecord:
 
 
 class JobStore:
-    """A node sink: every accepted job's state and, once done, its documents. Ended jobs are
-    kept until a client forgets them, or until more than ``keep_ended`` have ended (the
-    oldest go first); ``on_drop`` is told of each that goes."""
+    """A node sink: the state of each accepted job and, once done, its documents. An ended job is
+    kept until a client forgets it or more than ``keep_ended`` have ended, oldest first;
+    ``on_drop`` is called for each that goes."""
 
     def __init__(
         self, keep_ended: int = 10_000, on_drop: Callable[[str], None] = lambda job_id: None
@@ -108,14 +102,12 @@ class JobStore:
         self._jobs: dict[str, JobRecord] = {}  # in the order they were accepted
         self._documents: dict[str, dict[int, PageDocument]] = {}  # by page index
         self._ended: dict[str, None] = {}  # in the order they ended
-        # ended, and no client has heard of it: the result of a done job was not asked for,
-        # nor, of a failed one, its state
-        self._unclaimed: set[str] = set()
+        self._unclaimed: set[str] = set()  # ended, but nobody asked for its result or saw it failed
         self._keep_ended = keep_ended
         self._on_drop = on_drop
 
     def add(self, job: Job, files: Sequence[str] = ()) -> None:
-        """An accepted job; its id was never used before."""
+        """Add an accepted job; its id must be new."""
         record = JobRecord(
             job.job_id,
             tuple(files),
@@ -133,8 +125,6 @@ class JobStore:
         with self._lock:
             self._drop(job_id)
 
-    # --- for clients -------------------------------------------------------------------------
-
     def get(self, job_id: str) -> JobRecord | None:
         with self._lock:
             record = self._jobs.get(job_id)
@@ -143,7 +133,7 @@ class JobStore:
             return record
 
     def latest(self, n: int) -> list[JobRecord]:
-        """The ``n`` jobs accepted last, the newest first."""
+        """The last ``n`` jobs accepted, newest first."""
         with self._lock:
             records = list(islice(reversed(self._jobs.values()), n))
             for record in records:
@@ -151,9 +141,8 @@ class JobStore:
             return records
 
     def _told(self, record: JobRecord) -> None:
-        """A client is told the job's state."""
-        if record.state is State.FAILED:
-            self._unclaimed.discard(record.job)  # there is no result to ask for
+        if record.state is State.FAILED:  # its state is all there is to fetch
+            self._unclaimed.discard(record.job)
 
     def result(self, job_id: str) -> tuple[JobRecord, Mapping[int, PageDocument]] | None:
         """The job and, once it is done, its documents by page index; None if unknown."""
@@ -166,8 +155,7 @@ class JobStore:
             return record, dict(self._documents[job_id]) if done else {}
 
     def forget(self, job_id: str) -> bool | None:
-        """Drop an ended job and its documents: True; False if it has not ended; None if
-        unknown."""
+        """Drop an ended job. False if it has not ended, None if unknown."""
         with self._lock:
             record = self._jobs.get(job_id)
             if record is None:
@@ -179,7 +167,6 @@ class JobStore:
         return True
 
     def unclaimed(self) -> int:
-        """Ended jobs no client has heard of."""
         with self._lock:
             return len(self._unclaimed)
 
@@ -193,8 +180,6 @@ class JobStore:
         self._documents.pop(job_id, None)
         self._ended.pop(job_id, None)
         self._unclaimed.discard(job_id)
-
-    # --- node sink ---------------------------------------------------------------------------
 
     def on_event(self, event: Event) -> None:
         f = event.fields
@@ -232,7 +217,7 @@ class JobStore:
         self._jobs[job_id] = replace(self._jobs[job_id], **changes)
 
     def _ended_now(self, job_id: str) -> list[str]:
-        """The jobs that go to make room for it, already dropped."""
+        """Returns the older jobs dropped to make room."""
         self._ended[job_id] = None
         self._unclaimed.add(job_id)
         gone = list(islice(self._ended, max(0, len(self._ended) - self._keep_ended)))
@@ -242,5 +227,5 @@ class JobStore:
 
     def on_page(self, page: PageOutputs, doc: PageDocument) -> None:
         with self._lock:
-            # the figures are on disk (Spool), not here
+            # the spool keeps the figures
             self._documents[page.page.job_id][page.page.index] = replace(doc, images={})

@@ -1,6 +1,3 @@
-"""Profiling inputs come from every level of the workflow (layout, then its children, then
-theirs), without running leaf kinds more than needed."""
-
 from __future__ import annotations
 
 import json
@@ -27,8 +24,6 @@ from schedocr.workflow.ppstructure.workflow import PPStructureV3
 
 
 class CountingWorker(Worker):
-    """Records the kind of every batch it runs."""
-
     runs: list[TaskKind]
 
     def handle(self, command: Command) -> Result:
@@ -49,11 +44,11 @@ def test_tasks_of_every_kind_are_collected(tmp_path: Path) -> None:
     workflow = PPStructureV3()
     tasks, read = collect_tasks(worker, workflow, cat.use, paths, min_pages=4, min_per_kind=1)
     assert read == 4
-    # per page: a layout, a det, a table, a formula; two text lines from the det
+    # per page: one task of each kind, but two text lines
     counts = {k: len(v) for k, v in tasks.items()}
     assert counts == {TaskKind.LAYOUT: 4, TaskKind.TEXT_DET: 4, TaskKind.TABLE: 4,
                       TaskKind.FORMULA: 4, TaskKind.TEXT_REC: 8}  # fmt: skip
-    # parents run on every input; leaves only until they show they have no children
+    # leaves run only until they show they have no children
     assert worker.runs.count(TaskKind.LAYOUT) == 4 and worker.runs.count(TaskKind.TEXT_DET) == 4
     assert worker.runs.count(TaskKind.FORMULA) == LEAF_AFTER
     assert worker.runs.count(TaskKind.TEXT_REC) == LEAF_AFTER
@@ -83,7 +78,7 @@ def test_a_profiling_session_loads_its_plugins_and_builds_their_runtime(
     )
     _, _, runtime = session._start(cfg)
     assert imported[-1] == "fakes" and isinstance(runtime, fakes.FakeRuntime)
-    assert runtime.budget is not None  # configured before any model loads
+    assert runtime.budget is not None
 
 
 def _report(model: ModelKey, load_ns: int) -> ModelReport:

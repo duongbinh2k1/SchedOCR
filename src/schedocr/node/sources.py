@@ -1,5 +1,4 @@
-"""Where a node's jobs come from (02-architecture §2.2). The node loop asks its source for
-the jobs due now, and how long it may wait before asking again."""
+"""Where a node's jobs come from (02-architecture §2.2)."""
 
 from __future__ import annotations
 
@@ -10,8 +9,7 @@ from typing import Protocol
 
 from schedocr.core.jobs import Job
 
-# The loop never sleeps longer than its own idle wait; this means "nothing due".
-NOTHING_DUE_MS = 1_000_000
+NOTHING_DUE_MS = 1_000_000  # longer than the loop ever waits
 
 
 class JobSource(Protocol):
@@ -21,9 +19,7 @@ class JobSource(Protocol):
         ...
 
     def poll(self, now_ns: int) -> list[Job]:
-        """Jobs due by ``now_ns`` (the node's clock, from the start of the run). A job id
-        comes once in a run: what is still said of a job that has ended is never taken for
-        another."""
+        """Jobs due by ``now_ns`` since the start of the run. A job id comes only once."""
         ...
 
     def wait_ms(self, now_ns: int) -> int:

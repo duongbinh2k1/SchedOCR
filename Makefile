@@ -2,15 +2,15 @@
 	monitoring mlflow-log mlflow-ui
 
 PY ?= .venv/bin/python
-# Paddle looks for libcuda.so; under WSL2 it lives here (harmless elsewhere).
+# libcuda.so is here under WSL2; harmless elsewhere
 export LD_LIBRARY_PATH := /usr/lib/wsl/lib:$(LD_LIBRARY_PATH)
-# this checkout's code, also where the venv was installed from another one (a git worktree)
+# this checkout's code, even in a git worktree that shares another's venv
 export PYTHONPATH := $(CURDIR)/src
-# another version: change it here and in constraints.txt
+# change these in constraints.txt too
 PADDLE_VERSION ?= 3.4.0
 PADDLEOCR_VERSION ?= 3.7.0
 PADDLEX_VERSION ?= 3.7.2
-# Optional local Paddle wheel, to avoid a 3 GB download.
+# optional local Paddle wheel, to avoid a 3 GB download
 PADDLE_WHEEL ?=
 
 setup:          ## venv with the package and dev tools
@@ -59,7 +59,7 @@ monitoring:     ## Prometheus (:9090), Loki and Grafana (:3000) for `schedocr se
 	mkdir -p results/runs logs  # Alloy reads logs from both
 	docker compose -f deploy/docker-compose.yml up -d
 
-# MLflow in its own environment: it would change packages Paddle depends on.
+# in its own environment, as MLflow would change packages Paddle depends on
 MLFLOW = uv run --isolated --no-project --with "mlflow>=3" --with-editable .
 
 mlflow-log:     ## log every finished run under results/runs to MLflow

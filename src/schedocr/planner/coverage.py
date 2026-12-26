@@ -1,8 +1,4 @@
-"""Which kinds each worker runs as workers die and come back (03-design §3.10): kinds left
-only on dead workers go to live ones, and are given back when their worker restarts.
-
-Coverage decides; the planner owns the workers and applies the placements it returns.
-"""
+"""Which kinds each worker runs as workers die and come back (03-design §3.10)."""
 
 from __future__ import annotations
 
@@ -17,13 +13,12 @@ from schedocr.planner.state import WorkerState
 class Coverage:
     def __init__(self, kinds: frozenset[TaskKind]) -> None:
         self._kinds = kinds
-        # kinds a live worker took over from a dead one: owner -> taker -> kinds
+        # owner (a dead worker) -> taker -> the kinds it took over
         self._covering: dict[WorkerId, dict[WorkerId, frozenset[TaskKind]]] = {}
 
     def cover(self, workers: Mapping[WorkerId, WorkerState]) -> Assignment:
-        """The live workers' kinds such that every kind runs on some live worker: a kind left
-        only on dead workers goes to the live worker that runs the fewest kinds. Empty if
-        nothing changes or no worker is alive."""
+        """The kinds to change so that every kind has a live worker: one left only on dead workers
+        goes to the live worker with the fewest kinds. Empty if none is alive."""
         live = [w for w in workers.values() if w.alive]
         if not live:
             return {}
@@ -38,9 +33,8 @@ class Coverage:
         return {w: k for w, k in new.items() if k != workers[w].kinds}
 
     def restarted(self, worker: WorkerId, workers: Mapping[WorkerId, WorkerState]) -> Assignment:
-        """``worker`` runs its former kinds again: what the others took from it goes back.
-        A taker always keeps kinds of its own (a kind goes to a live worker that has some),
-        so none is left with nothing; the filter below only guards that."""
+        """The takers' kinds once ``worker`` has its former kinds back."""
         given = self._covering.pop(worker, {})
         kinds = {w: workers[w].kinds - k for w, k in given.items()}
+        # a taker always has kinds of its own, so none should be empty
         return {w: k for w, k in kinds.items() if k}

@@ -13,16 +13,14 @@ T = TypeVar("T")
 
 
 class DaemonThreads:
-    """``count`` threads, as of a ThreadPoolExecutor, but one stuck in a library call does not
-    hold up the interpreter's exit: an executor's threads are joined then, so a server with a
-    call that hangs would never exit."""
+    """Like ThreadPoolExecutor, but a thread stuck in a library call does not block exit."""
 
     def __init__(self, name: str, count: int) -> None:
         self._calls: queue.SimpleQueue[tuple[Future[Any], Callable[[], Any]] | None] = (
             queue.SimpleQueue()
         )
         self._count = count
-        self._lock = threading.Lock()  # of the next: nothing is submitted once closed
+        self._lock = threading.Lock()  # nothing is submitted once closed
         self._closed = False
         for i in range(count):
             threading.Thread(target=self._serve, args=(i,), name=f"{name}-{i}", daemon=True).start()
@@ -36,7 +34,7 @@ class DaemonThreads:
         return future
 
     def close(self) -> None:
-        """Calls that wait are cancelled; one under way is not waited for."""
+        """Cancel waiting calls; do not wait for those under way."""
         with self._lock:
             self._closed = True
         while True:
@@ -50,18 +48,18 @@ class DaemonThreads:
             self._calls.put(None)
 
     def _run(self, i: int, call: Callable[[], Any]) -> Any:
-        """What thread ``i`` does with a call."""
+        """How thread ``i`` makes a call; ``Processes`` overrides it."""
         return call()
 
     def _serve(self, i: int) -> None:
         while (item := self._calls.get()) is not None:
             self._make(i, *item)
-            del item  # with its result (a page's image, say), while the thread waits
+            del item  # or its result, such as an image, stays while the thread waits
 
     def _make(self, i: int, future: Future[Any], call: Callable[[], Any]) -> None:
         if not future.set_running_or_notify_cancel():
             return  # cancelled while it waited
         try:
             future.set_result(self._run(i, call))
-        except BaseException as e:  # handed to whoever waits for it
+        except BaseException as e:
             future.set_exception(e)

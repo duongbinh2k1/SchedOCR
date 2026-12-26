@@ -1,5 +1,3 @@
-"""A trace replayed end to end with fake models in real worker and assembly processes."""
-
 from __future__ import annotations
 
 import itertools
@@ -37,7 +35,7 @@ A = TracePage("a.png", 300, 200)
 def test_a_trace_is_replayed_into_a_result_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # the server is a fresh process: it finds the fake plugins on the path
+    # the server process finds the fake plugins on the path
     path = [str(Path(fakes.__file__).parent), *filter(None, [os.environ.get("PYTHONPATH")])]
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join(path))
     images = tmp_path / "images"
@@ -85,15 +83,14 @@ def test_a_trace_is_replayed_into_a_result_directory(
     assert sorted(d["page"] for d in docs) == ["j0-p0", "j1-p0", "j1-p1"]
     config = json.loads((out / "config.json").read_text())
     assert config["workers"] == 2 and config["trace"] == {"kind": "test"}
-    # the budget split as the server applied it
     assert config["server"]["outside_allocator_bytes"] == outside_allocator(50)
     assert config["server"]["allocator_limit_bytes"] == GIB - outside_allocator(50)
-    assert any(url.endswith("/metrics") for url in asked)  # as Prometheus would, all along
+    assert any(url.endswith("/metrics") for url in asked)
     assert json.loads((out / "cpu.json").read_text())["watched_s"] > 0
 
     sent = [json.loads(line) for line in (out / "client.jsonl").read_text().splitlines()]
     assert [s["status"] for s in sent] == [202, 202]
-    # the arrivals the server stamped keep the trace's spacing (1 s)
+    # the trace spaces the jobs 1 s apart
     arrived = [e["arrival_ns"] for e in read_events(out / "events.jsonl", Ev.JOB_ARRIVED)]
     assert len(arrived) == 2 and 0.9e9 < arrived[1] - arrived[0] < 1.4e9
     with pytest.raises(FileExistsError, match="already holds a run"):
@@ -101,7 +98,6 @@ def test_a_trace_is_replayed_into_a_result_directory(
 
 
 def test_every_node_setting_reaches_the_server(tmp_path: Path) -> None:
-    """The bench records its NodeConfig; each field must also be passed to ``serve``."""
     node = NodeConfig(
         catalog=Path("c.yaml"),
         profile=Path("p.yaml"),
@@ -196,8 +192,6 @@ def test_a_server_that_exits_with_an_error_keeps_the_run_out_of_the_report(
 
 
 class FakeServer:
-    """A server process that records how it was stopped."""
-
     def __init__(self) -> None:
         self.killed = False
 

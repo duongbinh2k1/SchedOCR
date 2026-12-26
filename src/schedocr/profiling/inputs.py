@@ -1,5 +1,4 @@
-"""Profiling inputs: real pages, and the regions and lines the pipeline finds on them, so
-every model is measured on the inputs it gets in production."""
+"""Profiling inputs: real pages, and the regions and lines the pipeline finds on them."""
 
 from __future__ import annotations
 
@@ -20,7 +19,6 @@ from schedocr.workflow.base import NewTaskId, Workflow
 
 
 def page_paths(directory: Path, seed: int) -> list[Path]:
-    """Every page image in ``directory``, in a random order fixed by ``seed``."""
     paths = sorted(p for p in directory.iterdir() if p.suffix.lower() in IMAGE_SUFFIXES)
     if not paths:
         raise ValueError(f"no page images in {directory}")
@@ -29,7 +27,7 @@ def page_paths(directory: Path, seed: int) -> list[Path]:
 
 
 def read_page(path: Path, index: int) -> tuple[Page, Image]:
-    """A page image decoded as the node decodes it (``schedocr.pages``)."""
+    """A page image decoded as the node decodes it."""
     image = render(PageRef(path))
     h, w = image.shape[:2]
     return Page(PageId(f"p{index}"), JobId(f"j{index}"), 0, w, h), image
@@ -45,10 +43,8 @@ def collect_tasks(
     min_per_kind: int,
     chunk: int = 10,
 ) -> tuple[dict[TaskKind, list[Task]], int]:
-    """Every task the pages produce: the roots, and the children the root models' outputs
-    create. Pages are taken ``chunk`` at a time until at least ``min_pages`` are read and
-    every kind has ``min_per_kind`` tasks (rare kinds such as tables need many pages), or
-    the pages run out. Returns the tasks and the number of pages read."""
+    """Read pages until there are ``min_pages`` and every kind has ``min_per_kind`` tasks, or no
+    pages are left. Returns every task they produce and the number of pages read."""
     ids = itertools.count(1)
 
     def new_id() -> TaskId:
@@ -65,7 +61,7 @@ def collect_tasks(
     return tasks, read
 
 
-# Tasks of a kind run to find children until this many in a row give none (a leaf kind).
+# A kind is a leaf if its first tasks, this many, create no children.
 LEAF_AFTER = 3
 
 
@@ -77,8 +73,7 @@ def _expand(
     tasks: dict[TaskKind, list[Task]],
     new_id: NewTaskId,
 ) -> None:
-    """Collect the pages' tasks level by level: run each kind's tasks to get their children,
-    except kinds whose first tasks give none (leaves: running them all would only cost)."""
+    """Collect the pages' tasks level by level, running each kind's tasks to get their children."""
     frontier: list[Task] = []
     for page, image in pages:
         worker.put_page(page.page_id, image)
@@ -112,9 +107,8 @@ def _run_for_children(
 
 
 def batches(tasks: Sequence[Task], sizes: Sequence[int], total: int) -> list[tuple[Task, ...]]:
-    """About ``total`` batches spread over the batch sizes; for each size, batches of inputs
-    of similar size taken across the size range (small to large), so the fit sees how cost
-    grows with pixels as well as with the batch size."""
+    """About ``total`` batches over the batch sizes. Each holds inputs of similar size, from small
+    to large, so that the fit sees how cost grows with pixels as well as with batch size."""
     per_size = max(1, total // max(1, len(sizes)))
     ordered = sorted(tasks, key=lambda t: (t.width * t.height, t.task_id))
     out: list[tuple[Task, ...]] = []

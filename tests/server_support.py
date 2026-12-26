@@ -60,7 +60,6 @@ class Server:
             sink.on_event(Event(ev, self.now, fields))
 
     def done(self, job: str, *docs: PageDocument) -> None:
-        """The job runs and is done, with a document per page."""
         self.event(Ev.JOB_ARRIVED, job=job)
         for i, doc in enumerate(docs):
             page = Page(PageId(f"{job}-p{i}"), JobId(job), i, 30, 20)
@@ -75,7 +74,6 @@ def with_figure(text: str, data: bytes) -> PageDocument:
 
 
 def ended(store: JobStore, job_id: str, failed: bool = False) -> None:
-    """A job of one page is accepted, and has ended."""
     store.add(job(job_id))
     fields = {"job": job_id, "latency_ns": 1, "on_time": True, "reason": "x"}
     store.on_event(Event(Ev.JOB_FAILED if failed else Ev.JOB_DONE, 0, fields))

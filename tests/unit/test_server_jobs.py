@@ -1,5 +1,3 @@
-"""What the server keeps of its jobs: their ids, states, documents and files."""
-
 from __future__ import annotations
 
 import weakref
@@ -49,10 +47,10 @@ def test_two_requests_with_one_id_at_once_make_one_job(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     s = Server(tmp_path)
-    monkeypatch.setattr(s.intake, "check_id", lambda wanted: None)  # both were let through
+    monkeypatch.setattr(s.intake, "check_id", lambda wanted: None)  # as if both had passed it
     assert [s.post("a.png", job="j1").status_code for _ in range(2)] == [202, 409]
     assert len(s.queue.poll(0)) == 1 and s.http.get("/jobs/j1").json()["state"] == "queued"
-    assert s.http.get("/jobs/j1/pages/0/image").status_code == 200  # the first is untouched
+    assert s.http.get("/jobs/j1/pages/0/image").status_code == 200
 
 
 def test_sizes_are_capped_before_the_node_sees_a_job(
@@ -66,7 +64,7 @@ def test_sizes_are_capped_before_the_node_sees_a_job(
     monkeypatch.setattr(intake, "MAX_PAGES", 1)
     assert s.post("a.png", "b.png", job="many").status_code == 413
     monkeypatch.setattr(intake, "MAX_PAGES", 1000)
-    # each page (30 x 20) is small enough; two of them together are not
+    # a page has 30 x 20 pixels
     monkeypatch.setattr(intake, "MAX_JOB_PIXELS", 900)
     assert s.post("a.png", job="light").status_code == 202
     s.queue.poll(0)
@@ -74,7 +72,6 @@ def test_sizes_are_capped_before_the_node_sees_a_job(
     s.store.forget("light")
     r = s.post("a.png", "b.png", job="heavy")
     assert r.status_code == 413 and "page 2 is past it" in r.json()["error"]
-    # a body of unknown size is refused before it is read
     r = s.http.post("/jobs", content=iter([b"x"]), headers={"content-type": "multipart/form-data"})
     assert r.status_code == 411
     assert not list((tmp_path / "spool").iterdir()) and s.queue.poll(0) == []
@@ -113,7 +110,7 @@ def test_a_failed_job_is_heard_of_once_its_status_is_asked_for() -> None:
     assert store.unclaimed() == 2
     store.get("done")
     store.get("failed")
-    assert store.unclaimed() == 1  # the documents of the done one are still to be fetched
+    assert store.unclaimed() == 1  # the documents of "done" are not fetched yet
     store.result("done")
     assert store.unclaimed() == 0
 
@@ -146,7 +143,7 @@ def test_figures_are_not_kept_in_memory() -> None:
     store.on_page(PageOutputs(x.pages[0], {}, {}), with_figure("a", b"jpeg"))
     store.on_event(Event(Ev.JOB_DONE, 0, {"job": "x", "latency_ns": 1, "on_time": True}))
     found = store.result("x")
-    assert found is not None and found[1][0].images == {}  # the spool has them
+    assert found is not None and found[1][0].images == {}
 
 
 def test_a_job_ending_clears_only_its_own_pages(tmp_path: Path) -> None:
@@ -165,7 +162,7 @@ def test_the_files_of_the_oldest_done_jobs_go_when_they_take_too_much(tmp_path: 
     for n in range(3):
         s.post("a.png", job=f"j{n}")
         s.done(f"j{n}", with_figure("a", b"x" * 20))
-    # 3 x (upload + 20 bytes of figure) is over the limit: j0's files went, its text did not
+    # three uploads with figures are over the limit: j0's files go, its text stays
     for name, status in (("running", 200), ("j0", 404), ("j1", 200)):
         assert s.http.get(f"/jobs/{name}/pages/0/image").status_code == status, name
     assert s.http.get("/jobs/j0/result").status_code == 200

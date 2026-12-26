@@ -1,5 +1,4 @@
-// A question the server is asked again and again, while someone looks: not while the browser
-// tab is hidden.
+// Asks the server again and again, except while the browser tab is hidden.
 
 import { ApiError } from "./api.js";
 
@@ -12,8 +11,8 @@ export class Poller {
   #on = false;
   #turn = 0;
 
-  // ask: asks, and gives the answer; take: is given each answer; wait: how long until the next
-  // question (ms); onAnswer: is told whether the server answered at all.
+  // take gets each answer of ask. wait gives the ms until the next question. onAnswer is told
+  // whether the server answered at all.
   constructor({ ask, take, wait, onAnswer }) {
     this.#ask = ask;
     this.#take = take;
@@ -32,12 +31,12 @@ export class Poller {
     clearTimeout(this.#timer);
   }
 
-  // Asks at once; done when the answer was taken.
+  // Asks at once; resolves when the answer was taken.
   async now() {
     clearTimeout(this.#timer);
     if (!this.#on || document.hidden) return;
     const turn = ++this.#turn;
-    const wanted = () => this.#on && turn === this.#turn; // else asked again: that answer is newer
+    const wanted = () => this.#on && turn === this.#turn; // not stopped, nor asked again since
     try {
       const answer = await this.#ask();
       this.#onAnswer(true);
@@ -46,7 +45,7 @@ export class Poller {
       if (!(e instanceof ApiError)) throw e;
       this.#onAnswer(e.status !== 0);
     } finally {
-      // whatever happened: it must not stop asking
+      // keep asking, even after an unexpected error
       if (wanted()) this.#timer = setTimeout(() => this.now(), this.#wait());
     }
   }

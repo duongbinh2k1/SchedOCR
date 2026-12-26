@@ -1,5 +1,5 @@
-"""Page images for people, drawn outside the server's process (why: ``pages.PageReader``), and
-apart from those the engine needs, which do not wait for people."""
+"""Page images for people, drawn in processes of their own (see ``pages.PageReader``), so that the
+engine's pages do not wait for them."""
 
 from __future__ import annotations
 
@@ -12,10 +12,10 @@ from schedocr import timeouts
 from schedocr.pages import PageRef, view
 from schedocr.processes import Processes
 
-Draw = Callable[[PageRef, int], Awaitable[bytes]]  # a page, its longest side at most (px)
+Draw = Callable[[PageRef, int], Awaitable[bytes]]  # a page, its longest side at most in px
 
-MAX_PROCESSES = 2  # each started when first needed: a server nobody looks at has none
-NICENESS = 10  # the CPU is the engine's first
+MAX_PROCESSES = 2  # each started when first needed
+NICENESS = 10  # the engine gets the CPU first
 
 
 class PageViews:

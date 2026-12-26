@@ -10,7 +10,7 @@ from typing import Any
 from fakes import FakeAssembler, FakeWorkflow
 from schedocr.workflow.base import workflows
 
-ASSEMBLY_S = 2.0  # of ppstructure-slow: a job surely in flight
+ASSEMBLY_S = 2.0  # long enough to catch a job in flight
 
 
 class _Slow(FakeAssembler):
@@ -27,8 +27,7 @@ class _HangsOnJ1(FakeAssembler):
 
 
 class _DiesOnceAPage(FakeAssembler):
-    """Its process dies under the first assembly of every page of j0 and j1, and under every
-    assembly of j1's."""
+    """Exits on the first assembly of each page of j0, and on every one of j1."""
 
     def assemble(self, page: Any, image: Any, *, final: bool = False) -> Any:
         seen = Path(os.environ["SCHEDOCR_TEST_DIR"]) / page.page.page_id

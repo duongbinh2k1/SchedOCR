@@ -1,5 +1,3 @@
-"""scripts/quality.py, with a stand-in for OmniDocBench's evaluation."""
-
 from __future__ import annotations
 
 import json
@@ -16,7 +14,7 @@ from bench_support import finished_run
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "quality.py"
 
-# scores each page by the length of its Markdown, so runs can be told apart
+# stands in for OmniDocBench's evaluation: scores a page by the length of its Markdown
 EVALUATION = """
 import json
 from pathlib import Path

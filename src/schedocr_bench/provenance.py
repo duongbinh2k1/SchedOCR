@@ -1,5 +1,4 @@
-"""What produced a result: the code's commit, the command line and the versions of the
-packages the models run on (04-experiments §4.1)."""
+"""What produced a result: commit, command line and package versions (04-experiments §4.1)."""
 
 from __future__ import annotations
 
@@ -9,20 +8,17 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any
 
-# git finds the repository from any directory inside it
 HERE = Path(__file__).resolve().parent
 
-# what a run is made of, from the repository root. Not scripts/: what they ask for is in a
-# run's command line
+# scripts/ is left out: what they ask for is in the command line
 CODE = (":/src", ":/configs", ":/pyproject.toml")
-# installed apart from the code (`make setup-paddle`): recorded, not compared by ``attempt``
+# recorded, but not compared by ``attempt``
 PACKAGES = ("paddlepaddle-gpu", "paddleocr", "paddlex", "numpy")
 
 
 def versions() -> dict[str, str | None]:
-    """Each of PACKAGES's installed version, and that of the ``cv2`` in use (None: not
-    installed). Two packages provide ``cv2``, ours and PaddleX's: the one installed last is
-    used, so the module is asked, not the packages."""
+    """The versions of PACKAGES and of the ``cv2`` in use, None if not installed. Two packages
+    provide ``cv2``, ours and PaddleX's, so the module itself is asked."""
 
     def version(name: str) -> str | None:
         try:
@@ -39,7 +35,6 @@ def versions() -> dict[str, str | None]:
 
 
 def _git(*args: str) -> str | None:
-    """What git prints; None if it fails."""
     done = subprocess.run(
         ["git", "-C", str(HERE), *args], capture_output=True, text=True, check=False
     )
@@ -47,8 +42,7 @@ def _git(*args: str) -> str | None:
 
 
 def same_code(commit: str, other: str = "HEAD") -> bool:
-    """Whether two commits (``HEAD``: the one checked out now) have the same code; not if git
-    does not know one of them."""
+    """Whether two commits have the same code; False if git does not know one of them."""
     return commit == other or _git("diff", "--quiet", commit, other, "--", *CODE) is not None
 
 
@@ -56,7 +50,7 @@ def provenance() -> dict[str, Any]:
     commit = _git("rev-parse", "HEAD")
     return {
         "commit": commit,
-        # the code differs from the commit (new files count too; docs do not):
+        # new files count too
         "dirty": bool(_git("status", "--porcelain", "--", *CODE)) if commit else None,
         "argv": sys.argv,
         "packages": versions(),

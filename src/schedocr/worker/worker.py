@@ -1,9 +1,4 @@
-"""The GPU worker's logic: runs planner commands on one runtime and returns results.
-
-Transport-free: the process loop (``worker/process.py``) feeds it messages. Page images
-arrive once per page (``put_page``) and are released by ``drop_page``; a task's input is cut
-from its page image by the workflow.
-"""
+"""The GPU worker's logic, without the transport: runs planner commands on one runtime."""
 
 from __future__ import annotations
 
@@ -57,9 +52,8 @@ class Worker:
         return frozenset(self._loaded)
 
     def warm_up(self, model: ModelKey) -> None:
-        """Load and unload ``model`` once, before taking work: the first model of a process
-        pays one-off costs (importing the framework's model library, GPU library handles,
-        kernel selection) that are not part of any later load."""
+        """Load and unload ``model`` once: the first model of a process pays one-off costs
+        (library imports, GPU library handles, kernel selection)."""
         if self._loaded:
             raise RuntimeError("warm up before loading anything")
         entry = self._models[model]
@@ -69,7 +63,6 @@ class Worker:
         self._runtime.release()
 
     def spec(self, model: ModelKey) -> AdapterSpec:
-        """The loaded model's spec (the profiling tool copies it into the profile)."""
         return self._adapter(model).spec
 
     def put_page(self, page_id: PageId, image: Image) -> None:
@@ -102,8 +95,7 @@ class Worker:
         else:
             failed = False
         if failed:
-            # released only now: until the except block ends, the exception's traceback
-            # still holds the frames, and with them the half-built model
+            # not in the except block: there the traceback still holds the half-built model
             self._runtime.release()
             return LoadOom(self.worker_id, cmd.model)
         self._loaded[cmd.model] = adapter

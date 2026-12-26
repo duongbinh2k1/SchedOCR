@@ -1,5 +1,3 @@
-"""Children end with their node, even when the node is killed at once."""
-
 from __future__ import annotations
 
 import logging
@@ -16,8 +14,7 @@ import pytest
 from schedocr import timeouts
 from schedocr.lifecycle import end, time_limit
 
-# A "node" that starts a child (the way workers start: spawn, daemon) and prints its pid,
-# then waits to be killed.
+# starts a child as workers are started, prints its pid and waits to be killed
 NODE = """
 import multiprocessing as mp, sys, time
 from schedocr.lifecycle import exit_with_parent
@@ -102,7 +99,7 @@ def test_a_child_is_ended_whatever_it_does(
         time.sleep(0.02)
     end(stubborn)
     assert stubborn.exitcode == -signal.SIGKILL
-    # one whose own child lives on, and holds what it was given
+    # a process whose own child lives on with its open files
     pid = tmp_path / "pid"
     parent = spawn.Process(target=_leave_a_child, args=(str(pid),), daemon=True)
     parent.start()
@@ -112,7 +109,7 @@ def test_a_child_is_ended_whatever_it_does(
         end(parent)
     os.kill(int(pid.read_text()), signal.SIGKILL)
     assert not caplog.records
-    # one that has exited, its status collected by another thread: not said to be stuck
+    # a process that has exited, its status already collected
     gone = spawn.Process(target=int, daemon=True)
     gone.start()
     assert gone.pid is not None

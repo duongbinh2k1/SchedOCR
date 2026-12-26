@@ -1,6 +1,4 @@
-"""Model inputs cut from a page image: axis-aligned crops for regions, perspective crops for
-text lines (as PaddleOCR does), with formula regions painted white where the reference
-pipeline paints them."""
+"""Model inputs cut from a page: box crops, and PaddleOCR's perspective crops for text lines."""
 
 from __future__ import annotations
 
@@ -12,14 +10,13 @@ import numpy as np
 from schedocr.core.contracts import Box, Image, Polygon
 from schedocr.workflow.ppstructure.geometry import quad_size, turned
 
-# Margin kept around a line's bounding box when it is cut out before its perspective crop:
-# cubic interpolation reads two pixels beyond the line.
+# Pixels kept around a line for its perspective crop: cubic interpolation reads two beyond it.
 QUAD_MARGIN = 3
 
 
 def paint_white(image: Image, boxes: Sequence[Box], origin: tuple[int, int] = (0, 0)) -> Image:
-    """A copy of ``image`` (whose top-left is ``origin`` in page pixels) with ``boxes`` (page
-    pixels) painted white; ``image`` itself if no box touches it."""
+    """A copy of ``image`` with ``boxes`` (page pixels) painted white, or ``image`` itself if none
+    touches it. ``origin`` is the image's top-left corner on the page."""
     ox, oy = origin
     h, w = image.shape[:2]
     out = image
@@ -44,7 +41,7 @@ def crop_box(page: Image, box: Box, mask: Sequence[Box] = ()) -> Image:
 
 def crop_quad(page: Image, quad: Polygon, mask: Sequence[Box] = ()) -> Image:
     if mask:
-        # paint the neighbourhood of the line only, not a copy of the whole page
+        # paint only around the line, to avoid copying the whole page
         h, w = page.shape[:2]
         xs, ys = [x for x, _ in quad], [y for _, y in quad]
         x0, y0 = max(0, min(xs) - QUAD_MARGIN), max(0, min(ys) - QUAD_MARGIN)

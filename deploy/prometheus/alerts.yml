@@ -1,6 +1,5 @@
-# Alerts on a serving node. There is no Alertmanager: firing alerts show in Prometheus
-# (:9090/alerts) and in the dashboard's "Alerts" table (the ALERTS series).
-# Between bench runs the server restarts, so SchedOCRDown can fire during experiments.
+# There is no Alertmanager: alerts show in Prometheus (:9090/alerts) and in the dashboard.
+# SchedOCRDown can fire between bench runs, when the server restarts.
 groups:
   - name: schedocr
     rules:

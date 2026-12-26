@@ -1,5 +1,3 @@
-"""The contract checks' memory rule, on a fake runtime (the suite itself runs on a GPU)."""
-
 from __future__ import annotations
 
 import numpy as np

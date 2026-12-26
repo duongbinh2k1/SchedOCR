@@ -1,11 +1,7 @@
 """The node loop: the only place with I/O around the planner (02-architecture §2.2).
 
-It takes jobs from its source when they are due (and starts decoding their pages), sends
-the planner's commands to the workers (with the page images each worker still lacks), feeds
-replies back with their arrival time, has ready pages assembled off the loop, and hands every
-event and finished page to its sinks. A page is done when its assembly returns a document;
-if assembly asks for more tasks, the planner schedules them and the page is assembled again
-(at most ``MAX_ASSEMBLY_ATTEMPTS`` times; the last attempt must finish with what it has).
+A page is done when its assembly returns a document. If assembly asks for more tasks, the planner
+schedules them and the page is assembled again. The last attempt must finish with what it has.
 """
 
 from __future__ import annotations
@@ -32,13 +28,10 @@ from schedocr.processes import ProcessDiedError
 from schedocr.worker.protocol import Request
 from schedocr.workflow.base import NeedsTasks, PageOutputs
 
-# How long the loop waits for replies when nothing else is due.
-IDLE_WAIT_MS = 50
-# While pages are being assembled, the loop looks at them this often.
-ASSEMBLY_POLL_MS = 5
+IDLE_WAIT_MS = 50  # for replies, when nothing else is due
+ASSEMBLY_POLL_MS = 5  # while pages are being assembled
 MAX_ASSEMBLY_ATTEMPTS = 3
-# Queue lengths are reported (a ``queues`` event) when they change, at most this often.
-QUEUES_EVERY_NS = NS_PER_S
+QUEUES_EVERY_NS = NS_PER_S  # least time between ``queues`` events
 
 
 @dataclass(slots=True)
@@ -65,7 +58,6 @@ class _Shipping:
         return tuple(self.to_drop.pop(worker, ()))
 
     def lost(self, worker: WorkerId) -> None:
-        """The worker's process is gone, and the pages it held with it."""
         self.held.pop(worker, None)
         self.to_drop.pop(worker, None)
 
@@ -96,7 +88,7 @@ class Node:
         self._pages: dict[PageId, Page] = {}
         self._attempts: dict[PageId, int] = {}
         self._assembling: list[_Assembling] = []
-        self._queues: dict[str, object] = {}  # last reported (QUEUES)
+        self._queues: dict[str, object] = {}  # last reported
         self._queues_at = -QUEUES_EVERY_NS
         self._start = 0
         self._restarts: dict[WorkerId, list[int]] = {}  # when each worker was restarted
@@ -105,15 +97,12 @@ class Node:
     def serve(
         self, source: JobSource, sinks: Sequence[NodeSink] = (), start_ns: int | None = None
     ) -> None:
-        """Until the source is finished and every job it gave has ended (or failed); events
-        and finished pages go to ``sinks``.
-
-        Times are from ``start_ns`` on the node's clock (default: now); a source that stamps
-        jobs itself must use the same origin."""
+        """Serve until the source is finished and every job has ended. Times count from ``start_ns``
+        on the node's clock (default: now); a source that stamps jobs must use the same origin."""
         self._sinks = list(sinks)
         self._start = self._clock() if start_ns is None else start_ns
         self._record(Event(Ev.RUN_START, 0))
-        # a worker still warming up after a restart is waited for: it then ends cleanly
+        # also waits for a restarted worker to warm up: it then ends cleanly
         while not source.finished or not self._planner.idle or self._pool.starting:
             now = self._now()
             for job in source.poll(now):
@@ -129,8 +118,7 @@ class Node:
             if not self._planner.can_progress and not self._pool.starting:
                 self._flush()
                 raise RuntimeError("no live worker left")
-            # a worker that is running a command, or warming up after a restart, may be
-            # silent for minutes
+            # a worker that runs a command or warms up may be silent for minutes
             busy = self._planner.running or self._pool.starting
             limit_s = timeouts.BUSY_STALL_S if busy else timeouts.STALL_S
             if not self._planner.idle and now - self._progress_ns > limit_s * NS_PER_S:
@@ -151,14 +139,13 @@ class Node:
             case WorkerStarted():
                 self._planner.worker_restarted(news.worker, now)
             case StartFailed():
-                # still dead to the planner; seen in the event log and the metrics, and tried
-                # again while the worker has restarts left
+                # the planner already counts it as dead
                 reason = f"did not start: {news.reason}"
                 self._record(Event(Ev.WORKER_DIED, now, {"worker": news.worker, "reason": reason}))
                 self._restart(news.worker)
             case WorkerDied():
                 self._planner.on_result(news, now)
-                self._restart(news.worker)  # the others go on while it warms up
+                self._restart(news.worker)
             case _:
                 self._planner.on_result(news, now)
 
@@ -167,7 +154,7 @@ class Node:
         now, window = self._now(), timeouts.RESTART_WINDOW_S * NS_PER_S
         recent = [t for t in self._restarts.get(worker, []) if now - t < window]
         if len(recent) >= timeouts.MAX_RESTARTS:
-            return  # it keeps dying: left down (a server stays up on its other workers)
+            return  # it keeps dying: left down
         self._restarts[worker] = [*recent, now]
         self._pool.restart(worker)
 
@@ -193,20 +180,19 @@ class Node:
                 image = self._image(self._pages[page_id])
                 if image is not None:
                     put[page_id] = image
-            # a page that could not be read failed its job: its tasks are not sent
+            # an unreadable page has failed its job: send none of its tasks and pages
             tasks = tuple(t for t in command.tasks if t.page_id in self._pages)
             if not tasks:
                 self._planner.command_dropped(worker)
                 return
             if len(tasks) < len(command.tasks):
                 command = Run(worker, command.model, tasks)
-            # a page read before a sibling failed its job is not sent either
             put = {p: image for p, image in put.items() if p in self._pages}
             self._shipping.shipped(worker, put)
         self._pool.send(worker, Request(command, put, self._shipping.drops(worker)))
 
     def _image(self, page: Page) -> Image | None:
-        """The page's image; None if it cannot be read, and then its job has failed."""
+        """The page's image; None if it cannot be read, which fails its job."""
         try:
             return self._images.get(page)
         except Exception as e:
@@ -215,7 +201,7 @@ class Node:
 
     def _fail(self, job_id: JobId, reason: str) -> None:
         self._planner.fail_job(job_id, reason, self._now())
-        # at once: other pages of the job handled in the same pass must see it is gone
+        # at once: the job's other pages in this pass must see that it is gone
         self._forget_job_pages(job_id)
 
     def _flush(self) -> None:
@@ -225,12 +211,12 @@ class Node:
                 self._forget_job_pages(JobId(event.fields["job"]))
         for page in self._planner.take_ready():
             if not self._live(page.page):
-                continue  # its job failed
+                continue
             attempt = self._attempts.get(page.page.page_id, 0) + 1
             self._attempts[page.page.page_id] = attempt
             image = self._image(page.page)
             if image is None:
-                continue  # and with it its job
+                continue  # its job has failed
             future = self._assembly.submit(page, image, final=attempt >= MAX_ASSEMBLY_ATTEMPTS)
             self._assembling.append(_Assembling(page, attempt, future))
 
@@ -247,9 +233,9 @@ class Node:
     def _assembled(self, item: _Assembling) -> None:
         page = item.page.page
         now = self._now()
-        self._progress_ns = now  # also for a failed job's: others waited for its process
+        self._progress_ns = now  # also for a failed job: others waited for the process
         if not self._live(page):
-            return  # its job failed meanwhile
+            return
         try:
             done = item.future.result()
         except Exception as e:
@@ -281,11 +267,10 @@ class Node:
             sink.on_page(item.page, done.result)
 
     def _live(self, page: Page) -> bool:
-        """The page belongs to a job still in the run (a job id is used once in a run)."""
         return page.page_id in self._pages
 
     def _forget_job_pages(self, job_id: JobId) -> None:
-        # those that wait for a process would keep others from it
+        # cancel those still waiting for a process, which others need
         self._assembling = [
             a for a in self._assembling if a.page.page.job_id != job_id or not a.future.cancel()
         ]
@@ -299,9 +284,6 @@ class Node:
         self._shipping.finished(page_id)
 
     def _report_queues(self, now: int, *, force: bool = False) -> None:
-        """What waits where: tasks per kind for the GPU, pages being assembled and pages that
-        wait for a free assembly process. Only when it changed, and at most once per
-        ``QUEUES_EVERY_NS``."""
         if not force and now - self._queues_at < QUEUES_EVERY_NS:
             return
         taken = sum(a.future.running() or a.future.done() for a in self._assembling)

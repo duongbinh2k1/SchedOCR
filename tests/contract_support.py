@@ -1,5 +1,4 @@
-"""Runs adapter contract checks in a fresh process each, since a runtime's budget is set
-once per process. Model weights come from ``$SCHEDOCR_MODEL_DIR`` (default ``./models``)."""
+"""Adapter contract checks, each in a fresh process: a runtime's budget is set once per process."""
 
 from __future__ import annotations
 

@@ -1,5 +1,4 @@
-// One quantity over the last minutes, against the most it can be: an area under a line, and a
-// readout under the pointer.
+// A quantity over the last minutes against its maximum, with a readout under the pointer.
 
 import { el, svg } from "./dom.js";
 

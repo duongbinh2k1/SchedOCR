@@ -1,11 +1,7 @@
-"""Finished runs into MLflow: each result directory becomes one MLflow run, with its
-configuration as parameters, its metrics, its verdict as tags and its small files as
-artifacts. Only finished runs (with a ``verdict.json``) are logged; a directory is logged
-again if it holds a newer run (tags ``schedocr.path`` and ``schedocr.finished``), or if asked
-to (``--again``: after a change of the metrics).
+"""Finished runs into MLflow, one MLflow run per result directory.
 
-MLflow lives in its own environment, not in the venv with Paddle (``make mlflow-log``,
-docs/07-environment.md): this module imports it only when called.
+MLflow has an environment of its own, apart from Paddle's (``make mlflow-log``,
+docs/07-environment.md), so it is imported only when called.
 """
 
 from __future__ import annotations
@@ -35,7 +31,7 @@ def params_of(config: Mapping[str, Any]) -> dict[str, str]:
         if isinstance(value, Mapping):
             for k, v in value.items():
                 walk(f"{prefix}.{k}" if prefix else str(k), v)
-        elif not isinstance(value, list):  # argv and such: in config.json, not as params
+        elif not isinstance(value, list):  # argv and such stay in config.json
             flat[prefix] = str(value)[:500]
 
     walk("", config)
@@ -48,7 +44,7 @@ def params_of(config: Mapping[str, Any]) -> dict[str, str]:
 def metrics_of(run: Path, workers: int = 1) -> dict[str, float]:
     m = compute(read_events(run / rundir.EVENTS)).as_dict()
     out = {k: float(v) for k, v in m.items() if isinstance(v, int | float) and math.isfinite(v)}
-    # the device reading after a batch is device-wide on WSL2: a worker's own only when alone
+    # peak_bytes is device-wide on WSL2: a worker's own only when it is alone
     alone = workers == 1
     for kind in ("peak_bytes", "reserved_peak_bytes") if alone else ("reserved_peak_bytes",):
         for worker, value in m[kind].items():
@@ -59,9 +55,9 @@ def metrics_of(run: Path, workers: int = 1) -> dict[str, float]:
 def log_runs(
     runs: Iterable[Path], tracking_uri: str, artifacts: Path, again: bool = False
 ) -> list[str]:
-    """Log every run not logged yet (``again``: every run), under an experiment named after
-    its parent directory (``results/runs/e1/P_4g_r1`` -> ``e1``); an earlier run logged from
-    the same directory is deleted (the new one takes its place); returns what was logged."""
+    """Log the runs not logged yet, or all with ``again``; returns those logged. The experiment is
+    named after the parent directory (``results/runs/e1/P_4g_r1`` -> ``e1``). An earlier run
+    logged from the same directory is deleted."""
     import mlflow
 
     mlflow.set_tracking_uri(tracking_uri)
@@ -109,5 +105,5 @@ def log_runs(
 
 
 def _quoted(value: str) -> str:
-    """A value inside single quotes of an MLflow search filter."""
+    """Escaped for single quotes in an MLflow search filter."""
     return value.replace("\\", "\\\\").replace("'", "\\'")

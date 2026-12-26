@@ -12,8 +12,7 @@ from schedocr.core.events import Ev, Event
 
 
 class EventLog:
-    """Writes the events of one run to ``path`` (replacing what it held: one log, one run);
-    use as a context manager."""
+    """Writes one run's events to ``path``, replacing the file. Use as a context manager."""
 
     def __init__(self, path: Path, run_id: str) -> None:
         self.path = path
@@ -22,8 +21,7 @@ class EventLog:
 
     def __enter__(self) -> EventLog:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        # a line at a time: a reader (a log shipper) sees each event when it happens, and a
-        # crash loses none written
+        # line-buffered: a log shipper sees each event at once, and a crash loses none written
         self._file = self.path.open("w", encoding="utf-8", buffering=1)
         return self
 
@@ -47,13 +45,12 @@ class EventLog:
 
 
 def read_events(path: Path, *kinds: Ev) -> Iterator[dict[str, Any]]:
-    """Records of ``path`` in order, only those of ``kinds`` if any are given. A last line
-    cut short (the writer was killed mid-write) is left out; ``truncated`` tells."""
+    """Records of ``path`` in order, only of ``kinds`` if given, without a last line cut short."""
     wanted = {str(k) for k in kinds}
     with path.open(encoding="utf-8") as f:
         for line in f:
             if not line.endswith("\n"):
-                return  # cut short: only ever the last line
+                return  # the last line: the writer was killed mid-write
             if not line.strip():
                 continue
             record: dict[str, Any] = json.loads(line)

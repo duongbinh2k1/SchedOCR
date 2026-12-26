@@ -1,5 +1,3 @@
-"""The HTTP API: what is asked of it, and what it answers."""
-
 from __future__ import annotations
 
 import asyncio
@@ -47,9 +45,8 @@ def test_bad_requests_are_refused(tmp_path: Path) -> None:
     assert s.http.get("/jobs/nope").status_code == 404
     r = s.http.post("/jobs", files=[("file", ("bad.png", b"not a PNG", "image/png"))])
     assert r.status_code == 400 and "bad.png: unreadable" in r.json()["error"]
-    assert str(tmp_path) not in r.json()["error"]  # where the server keeps files is its own affair
+    assert str(tmp_path) not in r.json()["error"]
     assert len(s.queue.poll(0)) == 1
-    # a refused job leaves nothing in the spool, and nothing outside it is touched
     assert len(list((tmp_path / "spool").iterdir())) == 1
     assert (tmp_path / "keep.txt").exists()
 
@@ -100,7 +97,7 @@ def test_a_job_follows_the_node_events_and_its_files_go_when_it_is_forgotten(
     assert result["pages"] == [
         {"index": 0, "width": 30, "height": 20, "markdown": "# a", "blocks": []}
     ]
-    assert len(list((tmp_path / "spool").iterdir())) == 1  # they can still be looked at
+    assert len(list((tmp_path / "spool").iterdir())) == 1
     assert s.http.get("/jobs").json() == {"queued": 0, "running": 0, "done": 1, "failed": 0}
     assert s.http.delete("/jobs/j1").status_code == 204
     assert s.http.get("/jobs/j1").status_code == 404
@@ -123,7 +120,6 @@ def test_a_server_that_is_draining_takes_no_jobs(tmp_path: Path) -> None:
     s = Server(tmp_path)
     s.queue.close()
     assert s.post("a.png", job="j1").status_code == 503
-    # nothing is left behind: not in the store, not in the spool
     assert s.http.get("/jobs/j1").status_code == 404
     assert not list((tmp_path / "spool").iterdir())
 
@@ -164,14 +160,14 @@ def test_an_upload_that_breaks_off_is_the_client_s_doing(tmp_path: Path) -> None
 
     asyncio.run(upload())
     assert [a.status for a in seen] == [400]
-    assert server.post("a.png", job="j1").status_code == 202  # and there was no such job
+    assert server.post("a.png", job="j1").status_code == 202  # the id is still free
 
 
 def test_a_page_and_its_figures_can_be_looked_at_until_the_job_is_forgotten(tmp_path: Path) -> None:
     s = Server(tmp_path)
     s.post("a.png", "b.png", job="j1")
     image, figure = "/jobs/j1/pages/1/image", f"/jobs/j1/pages/1/{figure_link(FIGURE)}"
-    running = s.http.get(image)  # already while the job runs
+    running = s.http.get(image)
     assert running.status_code == 200 and running.headers["content-type"] == "image/jpeg"
     assert PILImage.open(io.BytesIO(running.content)).size == (30, 20)
     s.done("j1", with_figure("a", b"on page 0"), with_figure("b", b"on page 1"))
@@ -180,7 +176,7 @@ def test_a_page_and_its_figures_can_be_looked_at_until_the_job_is_forgotten(tmp_
     [block] = s.http.get("/jobs/j1/result").json()["pages"][1]["blocks"]
     assert (block["role"], block["image"]) == ("figure", figure_link(FIGURE))
 
-    for path in (image, figure):  # sent again only if the client has another version
+    for path in (image, figure):
         etag = s.http.get(path).headers["etag"]
         assert s.http.get(path, headers={"if-none-match": etag}).status_code == 304, path
     small = s.http.get(image, params={"px": 15})
@@ -200,7 +196,7 @@ def test_a_page_and_its_figures_can_be_looked_at_until_the_job_is_forgotten(tmp_
     old = s.http.get(image).headers["etag"]
     s.http.delete("/jobs/j1")
     assert s.http.get(image).status_code == s.http.get(figure).status_code == 404
-    again = Server(tmp_path / "2")  # the server started again, and another document in it
+    again = Server(tmp_path / "2")  # a restarted server with another document
     again.post("c.png", "d.png", job="j1")
     assert again.http.get(image, headers={"if-none-match": old}).status_code == 200
 

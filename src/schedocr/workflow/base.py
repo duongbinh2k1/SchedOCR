@@ -1,12 +1,8 @@
 """The workflow interface: the page DAG, as pure task expansion, and page assembly.
 
-The planner asks the workflow which tasks a page starts with and which tasks a finished
-task's output creates; it never encodes the pipeline itself. The worker asks it for each
-task's input image. Once every task of a page has finished, the node has the page assembled
-into a document (Markdown and blocks) by the workflow's :class:`Assembler`, in a CPU
-process. Assembly may ask for more tasks (e.g. recognizing a region no detected line
-covers): it never runs a model itself, it returns :class:`NeedsTasks` and the planner
-schedules them on the page, after which the page is assembled again.
+Once a page's tasks have finished, an :class:`Assembler` builds its document in a CPU process.
+It never runs a model: it may return :class:`NeedsTasks`, and the page is assembled again once
+the planner has run them.
 """
 
 from __future__ import annotations
@@ -35,7 +31,7 @@ class PageOutputs:
 
 
 class Role(StrEnum):
-    """What a block is, whichever workflow found it: all that is needed to show it."""
+    """What a block is, whichever workflow found it."""
 
     TITLE = "title"  # of the document
     HEADING = "heading"
@@ -51,8 +47,6 @@ class Role(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class Block:
-    """One block of an assembled page, in reading order."""
-
     label: str  # the workflow's own name for its kind
     role: Role
     box: Box
@@ -63,20 +57,19 @@ class Block:
 @dataclass(frozen=True, slots=True)
 class PageDocument:
     markdown: str  # links figure ``name`` at ``figure_link(name)``
-    blocks: tuple[Block, ...]
-    images: Mapping[str, bytes] = field(default_factory=dict)  # the figures cut (JPEG), by name
+    blocks: tuple[Block, ...]  # in reading order
+    images: Mapping[str, bytes] = field(default_factory=dict)  # figures as JPEG, by name
 
 
 def figure_link(name: str, page: int | None = None) -> str:
-    """Where a page's Markdown links its figure ``name``; with ``page`` (its index), where a
-    document of several pages does: two pages may each have a figure of that name."""
+    """Where Markdown links figure ``name``. A document of several pages adds the ``page`` index,
+    as two pages may each have a figure of that name."""
     return f"imgs/{name}" if page is None else f"imgs/{page}/{name}"
 
 
 @dataclass(frozen=True, slots=True)
 class TaskRequest:
-    """A task assembly needs, before the planner gives it an id: a model input cut from the
-    page at ``box``."""
+    """A task assembly needs: a model input cut from the page at ``box``."""
 
     kind: TaskKind
     box: Box
@@ -92,27 +85,26 @@ class Assembler(Protocol):
     def assemble(
         self, page: PageOutputs, image: Image, *, final: bool = False
     ) -> PageDocument | NeedsTasks:
-        """The page's document; or, unless ``final``, the tasks still needed for it."""
+        """The page's document or, unless ``final``, the tasks still needed for it."""
 
 
 class Workflow(Protocol):
     name: str
     kinds: frozenset[TaskKind]  # every kind this workflow may create
-    # kinds every page runs before anything else (the fixed placement keeps them off the
-    # autoregressive worker)
+    # kinds every page runs first; the fixed placement keeps them off the autoregressive worker
     head_kinds: frozenset[TaskKind]
 
     def start(self, job: Job, page: Page, new_id: NewTaskId) -> list[Task]:
         """The root tasks of ``page``."""
 
     def children(self, task: Task, output: TaskOutput, new_id: NewTaskId) -> list[Task]:
-        """Tasks created by ``task``'s output (e.g. regions → crops); may be empty."""
+        """Tasks created by ``task``'s output, such as crops of its regions; may be empty."""
 
     def input_image(self, task: Task, page: Image) -> Image:
-        """The model input of ``task``, cut from its page image (run in the worker)."""
+        """The model input of ``task``, cut from its page image. Runs in the worker."""
 
     def assembler(self) -> Assembler:
-        """A page assembler (built in the assembly process; may import heavy libraries)."""
+        """Called in the assembly process; may import heavy libraries."""
 
 
 workflows: Registry[Workflow] = Registry("workflow")

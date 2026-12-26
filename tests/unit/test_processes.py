@@ -1,5 +1,3 @@
-"""The child processes that assemble pages and draw page views."""
-
 from __future__ import annotations
 
 import os
@@ -55,7 +53,7 @@ def _die_once(seen: Path) -> int:
 
 
 class _UnreadableError(Exception):
-    """An exception that cannot be made again from what is sent of it."""
+    """It pickles, but does not unpickle."""
 
     def __init__(self, a: str, b: str) -> None:
         super().__init__(a)
@@ -80,7 +78,7 @@ def test_a_call_that_kills_its_process_fails_and_no_other_is_touched(
     p = Processes("test", 2, timeout_s=60)
     make.append(p)
     died = p.submit(_die)
-    others = [p.submit(_pid) for _ in range(6)]  # behind it, or beside it
+    others = [p.submit(_pid) for _ in range(6)]
     with pytest.raises(ProcessDiedError, match=r"its test process died \(see"):
         died.result(30)
     assert os.getpid() not in {f.result(30) for f in others}
@@ -93,7 +91,7 @@ def test_a_call_is_tried_again_in_a_new_process(tmp_path: Path, make: list[Proce
     assert p.submit(_die_once, tmp_path / "seen").result(30) != first
     with pytest.raises(ProcessDiedError, match="died 2 times"):
         p.submit(_die).result(30)
-    assert p.submit(_pid).result(30)  # and the next call has a process again
+    assert p.submit(_pid).result(30)
 
 
 def test_a_call_past_its_time_limit_ends_its_process(make: list[Processes]) -> None:
@@ -109,7 +107,7 @@ def test_a_process_killed_while_idle_costs_the_next_call_nothing(
     def kill_idle(p: Processes) -> None:
         make.append(p)
         os.kill(p.submit(_pid).result(30), signal.SIGKILL)
-        while not p._processes[0]._broken:  # not noticed yet
+        while not p._processes[0]._broken:
             time.sleep(0.01)
 
     once = Processes("test", 1, timeout_s=60)
@@ -117,7 +115,7 @@ def test_a_process_killed_while_idle_costs_the_next_call_nothing(
     assert once.submit(_pid).result(30)
     twice = Processes("test", 1, timeout_s=60, tries=2)
     kill_idle(twice)
-    assert twice.submit(_die_once, tmp_path / "seen").result(30)  # it still has its second try
+    assert twice.submit(_die_once, tmp_path / "seen").result(30)
 
 
 def test_an_answer_that_cannot_be_read_is_told_apart_from_a_crash(
@@ -148,7 +146,7 @@ def test_closing_while_a_process_starts_leaves_none_running(
     assert starting.wait(10)
     p.close()
     with pytest.raises(ProcessDiedError):
-        call.result(10)  # ended with its process, not after an hour
+        call.result(10)
     with pytest.raises(RuntimeError, match="closed"):
         p.submit(_pid)
 
@@ -156,11 +154,10 @@ def test_closing_while_a_process_starts_leaves_none_running(
 def test_warm_up_waits_for_every_process(tmp_path: Path, make: list[Processes]) -> None:
     p = Processes("test", 3, timeout_s=60, init=partial(_slowly, tmp_path / "first"))
     make.append(p)
-    assert p.children() == []  # none before it is needed
+    assert p.children() == []
     started = time.monotonic()
     p.warm_up(30)
     assert time.monotonic() - started > 2
-    # what close() ends: the processes themselves, which an executor does not expose
     assert len([c for c in p.children() if c.is_alive()]) == 3
 
 
@@ -204,10 +201,10 @@ def test_closing_ends_a_stuck_call_and_cancels_the_waiting_ones(
         assert not closing.is_alive(), "closing hangs on the stuck process"
         with pytest.raises(ProcessDiedError):
             stuck.result(5)
-        assert waiting.cancelled() and "died" not in caplog.text  # it did not die: we ended it
-        assert not any(c.is_alive() for c in children) and p.children() == []  # none started anew
+        assert waiting.cancelled() and "died" not in caplog.text  # close() ended it
+        assert not any(c.is_alive() for c in children) and p.children() == []
     finally:
-        for child in children:  # so a failure here does not hang the test run
+        for child in children:  # a failure here must not hang the test run
             child.kill()
 
 
@@ -220,5 +217,5 @@ def test_a_call_in_a_process_of_its_own_comes_back_or_fails(
     with pytest.raises(BrokenProcessPool):
         in_new_process(_die)
     monkeypatch.setattr(checks, "_fill", _die_of)
-    with pytest.raises(BrokenProcessPool):  # a runtime that crashes: the check does not hang
+    with pytest.raises(BrokenProcessPool):  # the runtime crashes
         checks.check_budget(1, 1)

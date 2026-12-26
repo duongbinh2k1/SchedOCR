@@ -1,12 +1,8 @@
-"""The check that a run had the machine to itself (04-experiments §4.1).
+"""The check that a run had the machine to itself (04-experiments §4.1): other programs may use more
+than LIMIT_CORES for at most LIMIT_S in all.
 
-While a run goes on, a thread adds up the CPU time of all programs but the run's own. A run
-they disturbed, using more than LIMIT_CORES for over LIMIT_S in all, is not reported, and
-the experiment scripts run it again (``attempt``), after ``wait_until_quiet``.
-
-Others = all CPU time of the machine less that of the run's process and its descendants,
-ended ones included (a parent that waited for a child holds the child's time). Under WSL2
-"the machine" is the Linux side: what Windows programs use is not seen.
+Their CPU time is the machine's less that of the run's process and its descendants. Under WSL2 the
+machine is the Linux side: Windows programs are not seen.
 """
 
 from __future__ import annotations
@@ -26,9 +22,9 @@ PERIOD_S = 10.0
 LIMIT_CORES = 2.0
 LIMIT_S = 60.0
 QUIET_S = 120.0
-MIN_SAMPLED_SHARE = 0.9  # of the run: less, and it is not known to have been undisturbed
+MIN_SAMPLED_SHARE = 0.9  # of the run's time
 
-Sample = tuple[float, float]  # how long (s), and the cores others used in that time
+Sample = tuple[float, float]  # seconds, and the cores others used in them
 
 
 def machine_ticks() -> int:
@@ -38,7 +34,7 @@ def machine_ticks() -> int:
 
 
 def tree_ticks(root: int) -> int:
-    """Of ``root`` and its living descendants, with the children each has waited for."""
+    """Of ``root`` and its living descendants, with the ended children each has waited for."""
     parent: dict[int, int] = {}
     ticks: dict[int, int] = {}
     for d in Path("/proc").iterdir():
@@ -62,8 +58,8 @@ def tree_ticks(root: int) -> int:
 
 
 def samples(wait: Callable[[float], object] = time.sleep) -> Iterator[Sample]:
-    """Every PERIOD_S, what programs other than this process and its children used since the
-    last sample; ``wait`` may return early, to end a period."""
+    """A sample every PERIOD_S of all programs but this process and its children. ``wait`` may
+    return early to end a period."""
     hz = os.sysconf("SC_CLK_TCK")
     last, machine, own = time.monotonic(), machine_ticks(), tree_ticks(os.getpid())
     while True:
@@ -79,8 +75,8 @@ def wait_until_quiet(
     say: Callable[[str], None],
     readings: Iterable[Sample] | None = None,
 ) -> None:
-    """Return once, for QUIET_S on end, other programs kept below LIMIT_CORES and processes
-    held at most ``gpu_limit`` bytes of the GPU."""
+    """Return once other programs kept to LIMIT_CORES, and all to ``gpu_limit`` bytes of the GPU,
+    for QUIET_S on end."""
     quiet_s = 0.0
     held_up = False
     for seconds, cores in samples() if readings is None else readings:
@@ -92,7 +88,7 @@ def wait_until_quiet(
                 return
             continue
         quiet_s = 0.0
-        if not held_up:  # said once per disturbance, not every PERIOD_S
+        if not held_up:  # said once per disturbance
             say(f"not yet: others use {cores:.1f} cores and {used >> 20} MiB of the GPU")
         held_up = True
 
@@ -103,7 +99,7 @@ class CpuCheck:
     sampled_s: float
     above_s: float  # others used more than LIMIT_CORES for this long
     most_cores: float  # their highest use over one sample
-    sampler_error: str | None = None  # the sampler stopped on this error
+    sampler_error: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -114,8 +110,7 @@ class CpuCheck:
 
 
 class CpuWatch:
-    """Samples other programs' CPU use in a thread while the ``with`` block runs, then
-    writes the check into the result directory."""
+    """Samples other programs' CPU use while the ``with`` block runs, then writes the check."""
 
     def __init__(self, out: Path) -> None:
         self._out = out
@@ -154,5 +149,5 @@ class CpuWatch:
                 self._seen.append(sample)
                 if self._stop.is_set():
                     return
-        except Exception as e:  # the run goes on, and counts as not watched
+        except Exception as e:  # the run goes on, no longer watched
             self._error = repr(e)

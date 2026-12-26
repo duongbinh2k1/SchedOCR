@@ -1,4 +1,4 @@
-// The documents: sending files, and a card for each document.
+// The documents page: sending files, and a card for each document.
 
 import * as api from "./api.js";
 import { count, el, icon } from "./dom.js";
@@ -10,7 +10,7 @@ const THUMBNAIL_PX = 480;
 
 const accepted = (file) => TYPES.some((type) => file.name.toLowerCase().endsWith(type));
 
-// A page on its way from an image to text: its blocks marked in the colours of the viewer.
+// A drawing of a page, its blocks in the viewer's colours.
 function picture() {
   const roles = ["title", "text", "figure", "text", "table", "formula"];
   return el("div", { class: "picture", "aria-hidden": "true" },
@@ -19,9 +19,9 @@ function picture() {
 
 export class Library {
   #jobs;
-  #cards = new Map(); // key -> { node, state }
+  #cards = new Map(); // key -> { node, update }
   #sending = 0;
-  #waiting = []; // a card for each document on its way
+  #waiting = []; // the cards of documents being sent
   #visible = false;
   #onJobs = () => this.#draw();
 
@@ -72,7 +72,7 @@ export class Library {
       if (!e.relatedTarget) this.drop.classList.remove("over");
     });
     window.addEventListener("drop", (e) => {
-      e.preventDefault(); // or the browser would open the file in place of this page
+      e.preventDefault(); // or the browser would open the file
       this.drop.classList.remove("over");
       if (this.#visible) this.#send([...e.dataTransfer.files]);
     });
@@ -95,7 +95,7 @@ export class Library {
       try {
         sent = (await api.submit(parts)).job;
       } catch (e) {
-        const told = parts.some((f) => e.message.includes(f.name)); // the file at fault
+        const told = parts.some((f) => e.message.includes(f.name)); // names the file at fault
         problems.push(told ? e.message : `${parts[0].name}: ${e.message}`);
       }
       this.#sending -= 1;
@@ -103,7 +103,7 @@ export class Library {
       this.#draw();
       await this.#jobs.refresh();
     }
-    // one document: open it, unless the user has gone elsewhere meanwhile
+    // open a single document, unless the user has left this page
     if (documents.length === 1 && sent !== null && this.#visible) location.hash = address(sent);
   }
 
@@ -123,7 +123,7 @@ export class Library {
     this.#waiting = Array.from({ length: Math.min(this.#sending, 6) }, (_, i) => this.#waiting[i]
       ?? el("li", { class: "card sending" }, el("div", { class: "cover" }), el("p", {}, "Sending…")));
     const nodes = [...this.#waiting, ...[...cards.values()].map((c) => c.node)];
-    // only what is not in its place is moved: the rest keeps the focus and its images
+    // move only what is out of place, so that the rest keeps the focus and its images
     const wanted = new Set(nodes);
     for (const node of [...this.grid.children]) if (!wanted.has(node)) node.remove();
     nodes.forEach((node, i) => {
@@ -131,7 +131,7 @@ export class Library {
     });
     this.heading.hidden = !nodes.length;
     this.heading.textContent = count(this.#jobs.list.length, "document");
-    this.drop.hidden = !this.#jobs.known && !nodes.length; // too early to say it is empty
+    this.drop.hidden = !this.#jobs.known && !nodes.length; // not known to be empty yet
     this.drop.classList.toggle("alone", !nodes.length);
   }
 

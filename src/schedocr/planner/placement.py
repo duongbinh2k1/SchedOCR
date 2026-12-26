@@ -1,5 +1,4 @@
-"""Which kinds each worker may run (03-design §3.10). Placement is decided once, at start;
-a dead worker's kinds are covered by the live ones (planner/coverage.py)."""
+"""Which kinds each worker may run (03-design §3.10), decided once, at start."""
 
 from __future__ import annotations
 
@@ -18,7 +17,7 @@ class PlacementView:
     workers: frozenset[WorkerId]
     kinds: frozenset[TaskKind]
     head_kinds: frozenset[TaskKind]  # every page runs these first
-    autoregressive: frozenset[TaskKind]  # declared by their adapters
+    autoregressive: frozenset[TaskKind]
 
 
 class Placement(Protocol):
@@ -26,16 +25,13 @@ class Placement(Protocol):
 
 
 class Shared:
-    """Every worker runs every kind."""
-
     def initial(self, view: PlacementView) -> Assignment:
         return dict.fromkeys(view.workers, view.kinds)
 
 
 class FixedSplit:
-    """The first worker runs the kinds whose models are autoregressive decoders (formula,
-    table), the others everything else. With one worker, or no such kind, every worker runs
-    everything."""
+    """The first worker runs the autoregressive kinds (formula, table), the others the rest. With
+    one worker, or no such kind, every worker runs everything."""
 
     def initial(self, view: PlacementView) -> Assignment:
         workers = sorted(view.workers)

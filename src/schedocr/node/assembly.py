@@ -1,9 +1,4 @@
-"""Page assembly off the node loop.
-
-``ProcessAssembly`` assembles pages in CPU processes (the assembler may take seconds per page
-and import heavy libraries; it must not stall the GPU loop). ``InlineAssembly`` assembles in
-the calling thread (tests, debugging). Both return futures the loop polls.
-"""
+"""Page assembly: in CPU processes, as a page may take seconds, or inline for tests."""
 
 from __future__ import annotations
 
@@ -21,19 +16,19 @@ from schedocr.workflow.base import Assembler, NeedsTasks, PageDocument, PageOutp
 
 _assembler: Assembler | None = None  # one per assembly process
 
-# a page whose process dies is assembled once more, in a new one: it may have been killed
+# a page whose process dies is assembled once more: the process may have been killed
 TRIES = 2
 
 
 @dataclass(frozen=True, slots=True)
 class Assembled:
     result: PageDocument | NeedsTasks
-    time_ns: int  # assembly time, in the process that did it
+    time_ns: int
 
 
 class Assembly(Protocol):
     def warm_up(self) -> None:
-        """Ready to assemble at once (called before a run's clock starts)."""
+        """Get ready to assemble at once; called before a run's clock starts."""
         ...
 
     def submit(self, page: PageOutputs, image: Image, final: bool) -> Future[Assembled]: ...

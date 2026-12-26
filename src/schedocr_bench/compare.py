@@ -1,5 +1,5 @@
-"""Two systems on the same traces, job by job (``schedocr-bench compare``, D-27): the jobs
-only one of them finished on time, per pair of runs that differ in the system alone."""
+"""Two systems on the same traces (``schedocr-bench compare``, D-27): the jobs that only one of
+them finished on time."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from schedocr.eventlog import read_events
 from schedocr_bench.rundir import CONFIG, EVENTS, read
 from schedocr_bench.verdict import problems
 
-# the same in both runs of a pair, by its name in config.json
+# keys of config.json that must be equal within a pair
 OF_A_PAIR = {
     "trace": "the runs of a pair must replay one trace",
     "commit": "the runs of a pair must be of one commit",
@@ -25,9 +25,7 @@ OF_A_PAIR = {
 
 
 def unlike(configs: Sequence[Mapping[str, Any]]) -> str | None:
-    """``configs``: the config.json of runs A B [A B ...]. Why they are not comparable, or
-    None if they are: every A one system and every B another, one budget and worker count,
-    no trace twice, and nothing but the system different within a pair."""
+    """Why runs A B [A B ...] with these config.json cannot be compared; None if they can."""
     first, second = configs[0], configs[1]
     for side in (configs[::2], configs[1::2]):
         if any(c["switches"] != side[0]["switches"] for c in side):
@@ -86,7 +84,7 @@ def compare(runs: Sequence[Path]) -> list[Pair]:
 
 
 def on_time_jobs(events: Iterable[Mapping[str, Any]]) -> dict[str, bool]:
-    """Every job that arrived, and whether it was done on time (a failed job was not)."""
+    """Whether each job that arrived was done on time; a failed job was not."""
     jobs: dict[str, bool] = {}
     for e in events:
         if e["ev"] == Ev.JOB_ARRIVED:
@@ -97,8 +95,7 @@ def on_time_jobs(events: Iterable[Mapping[str, Any]]) -> dict[str, bool]:
 
 
 def sign_test(only_a: int, only_b: int) -> float:
-    """Two-sided exact sign test on the jobs that only one of two systems finished on time
-    (jobs both or neither did say nothing about which is better and are left out)."""
+    """Two-sided exact sign test on the jobs that only one of two systems finished on time."""
     n = only_a + only_b
     tail = sum(math.comb(n, k) for k in range(min(only_a, only_b) + 1)) / 2**n
     return float(min(1.0, 2 * tail))

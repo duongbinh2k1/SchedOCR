@@ -1,6 +1,4 @@
-"""One run of the bench: a trace replayed against a fresh server, into a result directory.
-What the directory then holds: ``rundir``.
-"""
+"""One run: a trace replayed against a fresh server, into a result directory (``rundir``)."""
 
 from __future__ import annotations
 
@@ -36,7 +34,7 @@ from schedocr_bench.verdict import write_verdict
 log = logging.getLogger(__name__)
 
 READY_TIMEOUT_S = 900  # workers load and warm up a model each
-STOP_TIMEOUT_S = 300  # it finishes its jobs (none is left), then stops its workers
+STOP_TIMEOUT_S = 300
 SCRAPE_EVERY_S = 5.0
 
 
@@ -46,26 +44,22 @@ class RunConfig:
     out: Path
     pages_root: Path
     run_id: str = "run"
-    # device memory sampled through the run and checked after it (04-experiments §4.1);
-    # off for runs without a GPU
-    watch_memory: bool = True
+    watch_memory: bool = True  # off for runs without a GPU
     overwrite: bool = False  # replace the results already in ``out``
-    port: int = 0  # the server's port; 0: any free one (8000: where Prometheus looks)
-    extra: dict[str, Any] = field(default_factory=dict)  # recorded only (e.g. the baseline)
+    port: int = 0  # 0: any free one; Prometheus looks at 8000
+    extra: dict[str, Any] = field(default_factory=dict)  # recorded only
 
 
 def replay(trace: Trace, cfg: RunConfig) -> list[str]:
-    """One run: a fresh ``schedocr serve`` with ``cfg.node``, sent ``trace`` over HTTP by an
-    open-loop client; results into ``cfg.out``. Returns why the run is not reported (empty
-    if it is). Every run that started gets a verdict, also one that broke off."""
+    """Returns why the run is not reported, empty if it is. A run that broke off gets a verdict
+    too."""
     _start_run(trace, cfg)
     more: list[str] = []
     broke_off = False
     watch: DeviceWatch | None = None
     try:
         with CpuWatch(cfg.out), ExitStack() as stack:
-            # device memory is watched from before the server starts its workers, so the
-            # baseline is the GPU without them (04-experiments §4.1)
+            # before the server starts, so that the baseline is the GPU without its workers
             watch = _watch(stack, cfg)
             more += _serve_and_play(stack, trace, cfg)
         _check_memory(watch, cfg)
@@ -84,7 +78,7 @@ def _serve_and_play(stack: ExitStack, trace: Trace, cfg: RunConfig) -> list[str]
     base_url = f"http://127.0.0.1:{port}"
     _wait_ready(server, base_url, cfg.out / rundir.SERVER_LOG)
     info = httpx.get(f"{base_url}/info", timeout=10).json()
-    rundir.record(cfg.out, {"server": info})  # what the server says it runs, budget split included
+    rundir.record(cfg.out, {"server": info})
     try:
         with _monitored(base_url):
             played = asyncio.run(
@@ -97,7 +91,7 @@ def _serve_and_play(stack: ExitStack, trace: Trace, cfg: RunConfig) -> list[str]
         server.wait()
         return [f"{e} ({rundir.SERVER_LOG})"]
     more = []
-    server.terminate()  # the server finishes its jobs (none left) and exits
+    server.terminate()
     try:
         code = server.wait(STOP_TIMEOUT_S)
         if code != 0:
@@ -106,8 +100,7 @@ def _serve_and_play(stack: ExitStack, trace: Trace, cfg: RunConfig) -> list[str]
         server.kill()
         server.wait()
         more.append(f"the server did not stop within {STOP_TIMEOUT_S:.0f} s ({rundir.SERVER_LOG})")
-    # each job's arrival as the server stamped it, on the same host clock (the event log
-    # is complete once the server has exited)
+    # on the client's clock; the event log is complete now that the server has exited
     arrivals = {
         e["job"]: info["clock_origin_ns"] + e["arrival_ns"]
         for e in read_events(cfg.out / rundir.EVENTS, Ev.JOB_ARRIVED)
@@ -118,8 +111,7 @@ def _serve_and_play(stack: ExitStack, trace: Trace, cfg: RunConfig) -> list[str]
 
 @contextmanager
 def _monitored(base_url: str) -> Iterator[None]:
-    """Reads /metrics as often as Prometheus does (deploy/prometheus): a served system is
-    watched, and that costs the server a little CPU."""
+    """Reads /metrics as often as Prometheus does (deploy/prometheus), since that costs CPU."""
     stop = threading.Event()
 
     def read() -> None:
@@ -148,7 +140,7 @@ def _start_run(trace: Trace, cfg: RunConfig) -> None:
         "context_bytes": profiles.context_bytes,
     }
     rundir.write(cfg.out, rundir.CONFIG, resolved)
-    # the profile as it was, so a run stays readable if the profile is re-measured
+    # a copy, in case the profile is measured again
     shutil.copyfile(cfg.node.profile, cfg.out / rundir.PROFILE)
 
 
@@ -168,7 +160,6 @@ def _check_memory(watch: DeviceWatch | None, cfg: RunConfig) -> None:
 
 
 def serve_command(cfg: RunConfig, port: int) -> list[str]:
-    """``schedocr serve`` with the run's node configuration."""
     node = cfg.node
     cmd = [
         sys.executable, "-m", "schedocr.cli", "serve",
@@ -195,7 +186,7 @@ def serve_command(cfg: RunConfig, port: int) -> list[str]:
 @contextmanager
 def _server(cfg: RunConfig, port: int) -> Iterator[subprocess.Popen[bytes]]:
     with (cfg.out / rundir.SERVER_LOG).open("wb") as out:
-        # a session of its own: a Ctrl-C at the bench reaches it once, from the bench
+        # a session of its own, so that a Ctrl-C reaches only the bench
         proc = subprocess.Popen(
             serve_command(cfg, port), stdout=out, stderr=subprocess.STDOUT, start_new_session=True
         )
@@ -203,15 +194,12 @@ def _server(cfg: RunConfig, port: int) -> Iterator[subprocess.Popen[bytes]]:
             yield proc
         finally:
             if proc.poll() is None:
-                # still up: the run was given up (an error, Ctrl-C) and is not reported, so
-                # there is nothing to drain for (a signal would have the server finish its
-                # jobs first); its workers and assembly processes exit with it
+                # the run was given up: on SIGTERM the server would finish its jobs first
                 proc.kill()
                 proc.wait()
 
 
 def _wait_ready(server: subprocess.Popen[bytes], base_url: str, server_log: Path) -> None:
-    """Until the server answers /ready (its workers have warmed up)."""
     give_up = time.monotonic() + READY_TIMEOUT_S
     while time.monotonic() < give_up:
         if server.poll() is not None:

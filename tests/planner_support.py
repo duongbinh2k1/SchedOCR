@@ -1,4 +1,4 @@
-"""A planner driven to completion with fake results, for planner and node tests."""
+"""Drives a planner to completion with fake results."""
 
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ def execute(
 
 
 def complete_ready(p: Planner, now: int) -> list[PageOutputs]:
-    """Assemble every ready page at once (a stand-in for the node's assembly)."""
+    """Stands in for the node's assembly."""
     ready = p.take_ready()
     for page in ready:
         p.complete_page(page.page.page_id, now)
@@ -71,7 +71,6 @@ def drive(
     on_ready: Callable[[list[PageOutputs]], object] = lambda _: None,
     wall: Callable[[Command], int] = lambda _: 10,
 ) -> list[Command]:
-    """Run the planner to completion, one command per worker per tick."""
     sent: list[Command] = []
     now = 0
     while not p.idle:

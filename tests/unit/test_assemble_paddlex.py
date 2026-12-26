@@ -1,4 +1,4 @@
-"""PaddleX's assembly on hand-made outputs (slow: importing PaddleX takes seconds)."""
+"""Slow: importing PaddleX takes seconds."""
 
 from __future__ import annotations
 
@@ -71,7 +71,7 @@ def test_a_page_is_assembled_and_asks_for_the_text_no_line_covers() -> None:
     assert isinstance(first, NeedsTasks)
     [request] = first.requests
     assert request.kind is TaskKind.TEXT_REC and request.attrs[ASSEMBLY_ATTR] is True
-    # it is read from the page with formulas painted white, as the reference reads it
+    # read with formulas painted white, as the reference reads it
     assert request.attrs[MASK_ATTR] == ((90, 300, 520, 360),)
 
     answer = {
@@ -132,7 +132,7 @@ def test_a_table_region_that_got_no_task_takes_no_table_result() -> None:
 
 
 def test_assembly_imports_no_paddle() -> None:
-    # an assembly process must not pay Paddle's import nor touch the GPU (03-design §3.12)
+    # an assembly process must not pay Paddle's import nor touch the GPU
     import subprocess
     import sys
 
@@ -161,7 +161,7 @@ def test_a_figure_is_cut_from_the_page_and_named_as_the_markdown_links_it() -> N
     image[480:580, 100:300] = (0, 0, 255)  # red, as BGR
     doc = PaddleXAssembler().assemble(PageOutputs(PAGE, page.tasks, outputs), image, final=True)
     assert isinstance(doc, PageDocument)
-    [(name, data)] = doc.images.items()  # and no crop of the formula, which nothing links to
+    [(name, data)] = doc.images.items()  # no crop of the formula
     assert f'src="{figure_link(name)}"' in doc.markdown
     cut = Image.open(io.BytesIO(data))
     red, green, blue = cut.convert("RGB").getpixel((100, 50))  # type: ignore[misc]

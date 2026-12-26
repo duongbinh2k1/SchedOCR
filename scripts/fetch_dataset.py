@@ -2,7 +2,6 @@
 
 Usage: .venv/bin/python scripts/fetch_dataset.py [--root data/omnidocbench]
 
-Writes OmniDocBench.json (the annotations) and images/<page> for every annotated page.
 Files already there are kept; a download goes to <file>.part first.
 """
 
@@ -31,7 +30,7 @@ def fetch(url: str, dest: Path) -> None:
 
 
 def image_path(root: Path, name: str) -> Path:
-    """Where a page's image goes: under root/images/, whatever its annotated name says."""
+    """Where a page's image goes; ValueError if its name leads outside root/images/."""
     images = (root / "images").resolve()
     dest = (images / name).resolve()
     if dest == images or not dest.is_relative_to(images):

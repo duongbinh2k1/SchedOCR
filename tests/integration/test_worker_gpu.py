@@ -1,6 +1,3 @@
-"""A worker on the real Paddle runtime parses a synthetic page: layout and text detection on
-the page, recognition on the detected lines (needs the GPU and the weights)."""
-
 from __future__ import annotations
 
 import itertools

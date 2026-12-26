@@ -1,10 +1,6 @@
-"""Measuring a model's costs on the worker's own code path, so the profile describes the
-system as it runs.
-
-Memory: the allocator keeps what a run reserved until ``release()``, so device use right
-after a run minus device use before it (both settled) is the run's activation peak, with no
-sampling during the run. NVML lags allocations on WSL2, hence the settle delay.
-"""
+"""Measuring a model's costs on the worker's own code path. The allocator keeps what a run
+reserved until ``release()``, so device use after a run minus device use before it is the run's
+activation peak. NVML lags allocations on WSL2, hence the settle delay."""
 
 from __future__ import annotations
 
@@ -24,7 +20,6 @@ SETTLE_S = 0.5
 
 
 def load_model(worker: Worker, model: ModelKey) -> Loaded:
-    """Load ``model``; profiling has no use for a model that does not load."""
     loaded = worker.handle(Load(worker.worker_id, model))
     if not isinstance(loaded, Loaded):
         raise RuntimeError(f"{model} does not load within the profiling budget")
@@ -61,8 +56,7 @@ class Profiler:
         return self._runtime.memory_stats().used_bytes
 
     def context_bytes(self) -> int:
-        """Device memory the worker holds with no model loaded, once it has run one (CUDA
-        context, kernels, library handles): the fixed cost of a worker."""
+        """Device memory the worker holds with no model loaded. Call it after models have run."""
         if self._worker.loaded:
             raise RuntimeError("measure the context with no model loaded")
         return self.settled_used()
@@ -81,8 +75,7 @@ class Profiler:
     def run_samples(
         self, model: ModelKey, batches: Sequence[tuple[Task, ...]], spec: AdapterSpec, repeats: int
     ) -> list[RunSample]:
-        """Each batch once to warm its shape, then ``repeats`` measured runs. The model must
-        be loaded; batches after the first OOM of a given size are still tried."""
+        """``repeats`` runs per batch, after one to warm its shape. The model must be loaded."""
         samples = []
         for batch in batches:
             px = spec.resize.batch_px([(t.width, t.height) for t in batch])

@@ -1,5 +1,3 @@
-"""Output conversion of the Paddle adapters (no Paddle needed)."""
-
 from __future__ import annotations
 
 from schedocr.models.paddle.adapters import _box, polygon

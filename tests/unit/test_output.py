@@ -1,5 +1,3 @@
-"""node/output.py: what a run leaves in --out."""
-
 from __future__ import annotations
 
 import json
@@ -32,7 +30,7 @@ def test_only_finished_jobs_are_written(tmp_path: Path) -> None:
         out.on_page(page("a", 1), PageDocument("# a1", ()))
         out.on_event(Event(Ev.JOB_DONE, 2, {"job": "a", "latency_ns": 1, "on_time": True}))
     written = sorted(str(p.relative_to(tmp_path)) for p in (tmp_path / "pages").rglob("*.md"))
-    assert written == ["pages/a/a0.md", "pages/a/a1.md"]  # nothing of the failed job
+    assert written == ["pages/a/a0.md", "pages/a/a1.md"]
     lines = (tmp_path / "documents.jsonl").read_text().splitlines()
     assert [json.loads(line)["page"] for line in lines] == ["a-p0", "a-p1"]
 
@@ -89,7 +87,7 @@ def test_a_folder_with_documents_is_not_written_to_again(tmp_path: Path) -> None
             out.on_event(Event(Ev.JOB_DONE, 2, done))
 
     write("first")
-    with pytest.raises(FileExistsError):  # another server would call its first job job-1 too
+    with pytest.raises(FileExistsError):  # a new server also starts at job-1
         write("second")
     [line] = (tmp_path / "documents.jsonl").read_text().splitlines()
     assert (tmp_path / "pages" / json.loads(line)["markdown"]).read_text() == "first"

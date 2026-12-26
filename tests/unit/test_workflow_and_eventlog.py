@@ -42,7 +42,7 @@ def test_layout_creates_detection_and_crops_and_detection_creates_lines() -> Non
         (TaskKind.TABLE, 100, 50, layout.task_id),
         (TaskKind.FORMULA, 40, 20, layout.task_id),
     ]
-    # the formula region is painted white in detection, tables and lines, not in formulas
+    # formulas are painted white in the inputs of the other kinds
     mask = ((0, 60, 40, 80),)
     assert det.attrs[MASK_ATTR] == mask and table.attrs[MASK_ATTR] == mask
     assert MASK_ATTR not in formula.attrs
@@ -82,7 +82,7 @@ def test_inputs_are_cut_from_the_page() -> None:
     det, table, formula = wf.children(layout, LayoutOutput(regions), new_id)
     whole = wf.input_image(det, page)
     assert (whole[30:45, 40:120] == 255).all() and int(whole.sum()) == 255 * 3 * 15 * 80
-    assert not page.any()  # the page itself is never painted
+    assert not page.any()
     crop = wf.input_image(table, page)
     assert crop.shape == (30, 50, 3) and (crop[10:25, 30:] == 255).all() and not crop[:10].any()
     assert not wf.input_image(formula, page).any()
@@ -126,12 +126,11 @@ def test_each_event_is_in_the_file_as_soon_as_it_is_written(tmp_path: Path) -> N
     path = tmp_path / "events.jsonl"
     with EventLog(path, "r1") as log:
         log.write(Event(Ev.RUN_START, 0))
-        assert path.read_text().count("\n") == 1  # before the log is closed
+        assert path.read_text().count("\n") == 1
 
 
 def test_a_text_line_task_has_the_size_of_its_recognizer_input() -> None:
-    # the planner sizes batches by the task's width and height: they must be those of the
-    # crop the worker cuts, turned when vertical, not the line's bounding box
+    # the planner sizes batches by it: it must be the crop's size, not the bounding box's
     import numpy as np
 
     page = np.zeros((400, 400, 3), dtype=np.uint8)
@@ -153,7 +152,7 @@ def test_a_text_line_task_has_the_size_of_its_recognizer_input() -> None:
 
 
 def test_a_crop_turns_at_paddleocr_s_ratio_of_one_and_a_half() -> None:
-    # PaddleOCR's get_rotate_crop_image: height / width >= 1.5 turns the crop
+    # as PaddleOCR's get_rotate_crop_image does
     from schedocr.workflow.ppstructure.geometry import turned
 
     assert turned(20, 30) and not turned(20, 29)

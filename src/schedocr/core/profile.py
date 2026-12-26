@@ -1,7 +1,5 @@
 """Cost model: per model, memory and run time as linear functions of a batch (03-design §3.3).
-
-The planner reads the weights, activation terms and load time; run and evict times are
-measured and kept for reporting, and no decision reads them."""
+Run and evict times are kept for reporting: no decision reads them."""
 
 from __future__ import annotations
 

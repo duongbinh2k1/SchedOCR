@@ -1,5 +1,3 @@
-"""Kinds of dead workers covered by live ones and given back on restart, without a planner."""
-
 from __future__ import annotations
 
 from schedocr.core.ids import WorkerId
@@ -25,7 +23,7 @@ def apply(ws: dict[WorkerId, WorkerState], placement: dict[WorkerId, frozenset[T
 def test_a_dead_worker_s_kinds_go_to_the_least_loaded_and_come_back() -> None:
     ws = workers(a=frozenset({F, T}), b=frozenset({L, D}), c=frozenset({L, D, R}))
     cov = Coverage(ALL)
-    assert cov.cover(ws) == {}  # every kind is live
+    assert cov.cover(ws) == {}
     ws[A].alive = False
     placement = cov.cover(ws)
     assert placement == {B: frozenset({L, D, F, T})}  # b runs fewer kinds than c

@@ -94,7 +94,7 @@ def replay(
     from schedocr_bench.replay import replay
     from schedocr_bench.trace import read_trace
 
-    log_to()  # the product's one format
+    log_to()
     logging.getLogger("httpx").setLevel(logging.WARNING)  # a line per request otherwise
     cfg = _run_config(
         out=out,
@@ -142,7 +142,6 @@ def _run_config(
     overwrite: bool,
     port: int = 0,
 ) -> RunConfig:
-    """A run's configuration: a preset's policy switches, with ``--set`` overrides."""
     from schedocr.core.units import gib_to_bytes
     from schedocr.node.build import NodeConfig
     from schedocr.planner.policies import resolve_switches
@@ -227,7 +226,7 @@ def report(
     runs = list({run.resolve(): run for run in runs}.values())  # one directory, however named
     names = [run.name for run in runs]
     if twice := sorted({name for name in names if names.count(name) > 1}):
-        # repeats are grouped by name: two runs of one name would be one in the summary
+        # the summary groups repeats by name
         raise typer.BadParameter(f"runs named alike: {', '.join(twice)}", param_hint="RUNS")
     for line in reports.report(runs):
         typer.echo(line)

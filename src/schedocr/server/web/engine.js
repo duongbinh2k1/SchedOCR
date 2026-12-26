@@ -1,4 +1,4 @@
-// The engine: what it is doing now, from the metrics Prometheus reads.
+// The engine page, drawn from the metrics Prometheus reads.
 
 import * as api from "./api.js";
 import { Chart } from "./chart.js";
@@ -8,7 +8,7 @@ import { Poller } from "./poll.js";
 
 const POLL_MS = 2000;
 const KEPT_MS = 180_000; // the memory chart
-const RATE_MS = 60_000; // pages per minute: over the last minute
+const RATE_MS = 60_000; // the window for pages per minute
 
 // The steps of a page (02-architecture §2.3), by column and row.
 const STEPS = [
@@ -37,7 +37,7 @@ const POLICIES = {
   placement: ["Models on workers", { shared: "any on any", fixed: "each on its own" }],
 };
 
-// "last minute", or "last 12 s" while there is less to go by
+// "last minute", or "last 12 s" while there are fewer samples
 export const lately = (s) =>
   s > RATE_MS / 1000 - 5 ? "last minute" : `last ${Math.max(1, Math.round(s))} s`;
 
@@ -47,8 +47,8 @@ const card = (name, cls, ...content) =>
 export class Engine {
   #root;
   #poller;
-  #recent = null; // what was read lately, of the server #info is about
-  #parts = null; // what is updated, once the page is built
+  #recent = null; // samples of the server #info describes
+  #parts = null; // the elements to update
   #info = null;
 
   constructor(root, onAnswer) {
@@ -71,15 +71,13 @@ export class Engine {
 
   #take(info, metrics) {
     if (this.#info?.clock_origin_ns !== info.clock_origin_ns) {
-      this.#recent = new Recent(KEPT_MS); // another server: its counts start again
+      this.#recent = new Recent(KEPT_MS); // another server: its counters start again
       this.#info = info;
       this.#build(metrics);
     }
     this.#recent.add(performance.now(), metrics);
     this.#update(metrics);
   }
-
-  // --- built once per server --------------------------------------------------------------
 
   #build(m) {
     const { workers, budget_bytes, policies, slo, gpu, version } = this.#info;
@@ -118,7 +116,7 @@ export class Engine {
 
   #pipeline(parts) {
     const known = STEPS.filter((s) => s.kind === null || s.kind in this.#info.models);
-    // kinds of another workflow: listed after the picture's own
+    // kinds of another workflow, listed below the picture
     const others = Object.keys(this.#info.models).filter((k) => !STEPS.some((s) => s.kind === k));
     const step = ({ kind, name, column, row }) => {
       const waiting = el("strong", {}, "0");
@@ -134,7 +132,7 @@ export class Engine {
       const [a, b] = [from, to].map((kind) => known.find((s) => s.kind === kind));
       if (!a || !b) continue;
       const [[x1, y1], [x2, y2]] = [centre(a), centre(b)];
-      // across most of the way, then to its row: a line that passes a column does so at its own height
+      // turn next to column 1 or to the target, so that a line crosses columns in its own row
       const [turn, end] = a.column === 1 ? [x1 + 12.5, x2] : [x2 - 12.5, x2];
       const path = svg("path", {
         d: `M${x1},${y1}H${turn - 4}C${turn},${y1} ${turn},${y2} ${turn + 4},${y2}H${end}`,
@@ -167,8 +165,6 @@ export class Engine {
       this.#info.workers > 1 && el("h3", {}, id), busy.node, memory.node,
       el("ul", { "aria-label": "Models" }, [...models.values()]));
   }
-
-  // --- at every answer ------------------------------------------------------------------------
 
   #update(m) {
     const n = (name, where) => m.sum(name, where) ?? 0;

@@ -1,21 +1,10 @@
-"""The memory check every result goes through (04-experiments §4.1).
+"""The memory check of a run (04-experiments §4.1), on device memory sampled throughout:
 
-Before the run, the GPU must be free (memory used by processes <= BUSY_BYTES, the
-driver's reservation apart, as ``env-check`` reads it, two readings in a row): memory still
-held by an earlier run, or by another process, would count in the baseline and loosen the
-check. A run waits up to FREE_WAIT_S for it, else breaks off (GpuBusyError) before its
-server starts; the check records what processes used then and how long
-it waited.
+- peak - baseline <= workers x (budget + tolerance), as WSL2 reads only the whole device;
+- peak <= capacity - headroom.
 
-A thread then samples device memory through the whole run, so the peak is the run's peak
-and not one reading after each batch. After the run:
-
-- every worker stayed within its budget: on WSL2 the device reading is device-wide, so
-  the check is on the sum, device peak - baseline <= workers x (budget + tolerance); each
-  worker's allocator high-water mark is recorded beside it;
-- the whole GPU stayed below capacity - headroom.
-
-A run that fails is kept on disk but marked, and ``report`` leaves it out.
+The GPU must be free at the start: memory held by another process would raise the baseline and
+loosen the check.
 """
 
 from __future__ import annotations
@@ -35,13 +24,10 @@ from schedocr.runtime.checks import BUDGET_TOLERANCE_BYTES, BUSY_BYTES, HEADROOM
 from schedocr_bench import rundir
 
 SAMPLE_EVERY_S = 0.02
-# Before a run, wait this long at most for the GPU to be free: the previous run's processes
-# may still be letting go of device memory (and NVML lags about 1 s on WSL2).
+# the previous run may still be releasing memory, and NVML lags about 1 s on WSL2
 FREE_WAIT_S = 30.0
 FREE_POLL_S = 0.5
-# A watch that took fewer samples than this share of what its duration allows saw too little
-# of the run to bound its peak (the sampler stopped, or was starved).
-MIN_SAMPLED_SHARE = 0.25
+MIN_SAMPLED_SHARE = 0.25  # of the samples due; with fewer, the peak is not known
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,14 +35,14 @@ class MemoryCheck:
     workers: int
     budget_bytes: int  # per worker
     baseline_bytes: int  # device use before the workers started
-    device_peak_bytes: int  # highest device use seen during the run
+    device_peak_bytes: int
     device_total_bytes: int
     reserved_peak_bytes: Mapping[str, int]  # per worker, from its allocator
     samples: int
-    watched_s: float  # how long the device was watched
-    sampler_error: str | None = None  # the sampler stopped on this error
-    busy_at_start_bytes: int = 0  # used by processes when the run started (no reservation)
-    waited_free_s: float = 0.0  # waited this long for the GPU to be free before the run
+    watched_s: float
+    sampler_error: str | None = None
+    busy_at_start_bytes: int = 0  # used by processes, without the driver's reservation
+    waited_free_s: float = 0.0  # until the GPU was free
 
     @property
     def sampled(self) -> bool:
@@ -91,9 +77,6 @@ class GpuBusyError(RuntimeError):
 
 
 class DeviceWatch:
-    """Samples device memory in a thread while the ``with`` block runs; also keeps
-    ``nvidia-smi`` before and after in ``out``."""
-
     def __init__(
         self,
         out: Path,
@@ -103,14 +86,14 @@ class DeviceWatch:
         every_s: float = SAMPLE_EVERY_S,
         free_wait_s: float = FREE_WAIT_S,
     ) -> None:
-        """``read_used``: device memory in use (the samples); ``read_busy``: memory used by
-        processes, without the driver's reservation (once, at the start)."""
+        """``read_used``: device memory in use, sampled. ``read_busy``: memory used by processes,
+        without the driver's reservation, read at the start."""
         self._out = out
         self._read = read_used
         self._read_busy = read_busy
         self._free_wait_s = free_wait_s
         self.busy_at_start_bytes = 0
-        self.waited_free_s = 0.0  # how long the GPU took to be free
+        self.waited_free_s = 0.0
         self.total_bytes = total_bytes
         self._every_s = every_s
         self._stop = threading.Event()
@@ -130,9 +113,7 @@ class DeviceWatch:
         return self
 
     def _wait_free(self) -> None:
-        """Wait until two readings in a row, FREE_POLL_S apart, find the GPU free (a process
-        of the previous run still exiting, or NVML lagging, would count in the baseline);
-        GpuBusyError after FREE_WAIT_S: the run breaks off before its server starts."""
+        """Wait until two readings in a row find the GPU free; GpuBusyError after FREE_WAIT_S."""
         since = time.monotonic()
         readings = [self._read_busy()]
         while not (len(readings) >= 2 and max(readings[-2:]) <= BUSY_BYTES):
@@ -162,7 +143,7 @@ class DeviceWatch:
             while not self._stop.wait(self._every_s):
                 self.peak_bytes = max(self.peak_bytes, self._read())
                 self.samples += 1
-        except Exception as e:  # the check then fails: the peak is unknown from here on
+        except Exception as e:  # the check then fails, as the peak is unknown
             self.error = repr(e)
 
     def check(
@@ -201,8 +182,7 @@ SMI_TIMEOUT_S = 30.0  # nvidia-smi is known to hang at times on WSL2
 
 
 def _smi(path: Path) -> None:
-    """``nvidia-smi``'s output, for the record: nothing depends on it, so a hang or a failure
-    is written down instead of holding up or breaking the run."""
+    """Save ``nvidia-smi``'s output for the record; if it hangs or fails, the run goes on."""
     if shutil.which("nvidia-smi") is None:
         return
     try:

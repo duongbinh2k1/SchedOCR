@@ -1,4 +1,4 @@
-// Small helpers to build elements. Text always goes in as text, never as HTML.
+// Helpers to build elements. Strings go in as text, never as HTML.
 
 function fill(node, props, children) {
   for (const [key, value] of Object.entries(props)) {

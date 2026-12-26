@@ -1,5 +1,3 @@
-"""One run of an experiment: when it is kept, made again, or given up (``attempt``)."""
-
 from __future__ import annotations
 
 import json
@@ -19,7 +17,7 @@ CRASHED = "the run broke off: RuntimeError('the server died')"
 UNREPORTED = "failed the memory check (memory.json)"
 DISTURBED = "disturbed by other programs"
 
-# in place of `schedocr-bench`: each call does the next line of $PLAN
+# stands in for `schedocr-bench`: each call does the next line of the plan file
 BENCH = """
 import json, sys
 from pathlib import Path
@@ -57,7 +55,7 @@ class Bench:
         self.out = tmp_path / "runs" / "e9" / "c_r1"
         self.said: list[str] = []
         self.waits = 0
-        self.meanwhile: Callable[[], object] = lambda: None  # what happens while it waits
+        self.meanwhile: Callable[[], object] = lambda: None
 
     def commit(self, path: str, text: str) -> None:
         (self.repo / path).parent.mkdir(exist_ok=True)
@@ -126,7 +124,7 @@ def test_a_run_that_says_nothing_of_the_system_is_made_again_and_kept_aside(
     bench: Bench, why: str
 ) -> None:
     bench.attempt(why, "ok")
-    assert bench.tries == bench.waits == 2 and bench.reported  # quiet before each try
+    assert bench.tries == bench.waits == 2 and bench.reported
     [kept] = bench.kept("crashed" if why == CRASHED else "disturbed")
     assert json.loads((kept / "verdict.json").read_text())["problems"] == [why]
     assert (kept / "run.log").read_text().strip() == "the last line of its log"
@@ -137,7 +135,7 @@ def test_a_run_that_never_succeeds_stops_the_experiment(bench: Bench) -> None:
     with pytest.raises(StopError, match="crashed at every one of 3 tries"):
         bench.attempt(CRASHED, CRASHED, CRASHED, "ok")
     assert bench.tries == 3 and len(bench.kept("crashed")) == 3
-    bench.attempt("ok")  # started again, it is tried again
+    bench.attempt("ok")
     assert bench.reported
 
 
@@ -161,7 +159,7 @@ def test_a_run_of_another_command_stops_the_experiment_unless_told_to_replace_it
     bench: Bench,
 ) -> None:
     bench.attempt("ok", port=8000)
-    bench.attempt("ok")  # the port says nothing about the run, nor does where it goes
+    bench.attempt("ok")  # the port does not tell runs apart
     assert bench.tries == 1
     for other in (["results/traces/u.jsonl", *REPLAY[1:]], [*REPLAY, "--set", "order=fifo"]):
         with pytest.raises(StopError, match="another command"):
@@ -184,7 +182,6 @@ def test_a_run_of_other_code_stops_the_experiment_and_docs_and_scripts_are_not_c
         bench.attempt("ok")
     bench.attempt("ok", rerun=[Rerun.STALE])
     assert bench.tries == 2
-    # made with changes that were not committed: what it ran is not known
     config = json.loads((bench.out / "config.json").read_text())
     (bench.out / "config.json").write_text(json.dumps({**config, "dirty": True}))
     with pytest.raises(StopError, match="not committed"):
@@ -193,9 +190,9 @@ def test_a_run_of_other_code_stops_the_experiment_and_docs_and_scripts_are_not_c
 
 def test_no_run_starts_on_uncommitted_code(bench: Bench) -> None:
     (bench.repo / "notes.md").write_text("draft\n")
-    bench.attempt("ok")  # docs do not hold a run back
+    bench.attempt("ok")  # docs are not code
     (bench.repo / "src" / "b.py").write_text("new = 1\n")
-    bench.attempt("ok")  # nor does code one that is there already
+    bench.attempt("ok")  # the run is done already
     bench.out.rename(bench.out.with_name("other"))
     with pytest.raises(StopError, match="uncommitted changes"):
         bench.attempt("ok")
@@ -246,7 +243,7 @@ def test_two_experiments_take_turns(tmp_path: Path) -> None:
 
 def test_a_run_left_half_done_is_moved_away(bench: Bench) -> None:
     bench.out.mkdir(parents=True)
-    (bench.out / "events.jsonl").write_text("{}\n")  # no verdict: it never ended
+    (bench.out / "events.jsonl").write_text("{}\n")
     bench.attempt("ok")
     assert bench.tries == 1 and not (bench.out / "events.jsonl").exists()
     assert len(bench.kept("crashed")) == 1
@@ -272,7 +269,7 @@ def test_a_dry_run_says_what_would_be_done_and_does_nothing(bench: Bench) -> Non
 def test_a_smoke_run_must_be_reported_and_fail_no_job(bench: Bench) -> None:
     with pytest.raises(StopError, match="did not pass"):
         bench.attempt(UNREPORTED, must_pass=True)
-    with pytest.raises(StopError, match="did not pass"):  # nor the next time
+    with pytest.raises(StopError, match="did not pass"):
         bench.attempt(must_pass=True)
     bench.attempt("ok", rerun=[Rerun.UNREPORTED])
     (bench.out / "events.jsonl").write_text("")

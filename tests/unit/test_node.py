@@ -66,15 +66,12 @@ def test_each_page_image_is_sent_once_and_dropped_after(tmp_path: Path) -> None:
     worker.put_page = spy  # type: ignore[method-assign]
     done = run(InProcessPool([worker]), catalog, tmp_path / "events.jsonl")
     assert sorted(sent) == sorted(set(sent)) and len(sent) == 6
-    # releases ride on the worker's next request: what it still holds are pages that
-    # finished after its last request, never a page in flight, and not every page
+    # a page is released with the worker's next request, so the last ones are still held
     held = set(worker._pages)
     assert held <= {p.page.page_id for p, _ in done} and len(held) < len(sent)
 
 
 class FailsOnFirstPages(fakes.FakeAssembler):
-    """Assembly raises for every page 0, once it has all its tasks."""
-
     def assemble(self, page: PageOutputs, image: np.ndarray, *, final: bool = False) -> Any:
         result = super().assemble(page, image, final=final)
         if not isinstance(result, NeedsTasks) and str(page.page.page_id).endswith("p0"):
@@ -88,19 +85,18 @@ def test_an_assembly_error_fails_its_job_and_the_run_goes_on(tmp_path: Path) -> 
     log = tmp_path / "events.jsonl"
     finished = run(InProcessPool([worker]), catalog, log, jobs=2,
                    assembly=InlineAssembly(FailsOnFirstPages()))  # fmt: skip
-    assert finished == []  # page 0 of every job fails, and its sibling goes with it
+    assert finished == []  # each job fails with its page 0
     failed = {e["job"] for e in read_events(log, Ev.JOB_FAILED)}
     assert failed == {"j0", "j1"}
 
 
 class SlowFirstPage(InlineAssembly):
-    """Job a, of three pages: the assembly of the last fails it, while the first is under way
-    (and finished after that) and the second waits for a process."""
+    """For job a: page 0 is being assembled, page 1 waits for a process, page 2 fails."""
 
     def __init__(self) -> None:
         super().__init__(fakes.FakeAssembler())
         self.held: Future[Assembled] = Future()
-        self.held.set_running_or_notify_cancel()  # it has a process
+        self.held.set_running_or_notify_cancel()  # running, so it cannot be cancelled
         self.waiting: Future[Assembled] = Future()
 
     def submit(self, page: PageOutputs, image: np.ndarray, final: bool) -> Future[Assembled]:
@@ -147,15 +143,13 @@ def test_the_late_assembly_of_a_failed_job_is_dropped(
     finally:
         images.close()
     assert assembly.held.done()
-    assert assembly.waiting.cancelled()  # it would keep a process from other jobs
-    assert max(sink.assembling) == 1  # what was cancelled is not being assembled
+    assert assembly.waiting.cancelled()
+    assert max(sink.assembling) == 1
     assert sorted(str(p.page.page_id) for p, _ in sink.pages) == ["b-p0", "b-p1"]
     assert sink.events.count(Ev.JOB_FAILED) == sink.events.count(Ev.JOB_DONE) == 1
 
 
 class DyingAssembly(InlineAssembly):
-    """The assembly process of every page of job j1 dies."""
-
     def submit(self, page: PageOutputs, image: np.ndarray, final: bool) -> Future[Assembled]:
         if page.page.job_id != "j1":
             return super().submit(page, image, final)
@@ -176,8 +170,7 @@ def test_a_page_whose_assembly_process_dies_fails_its_job_alone(tmp_path: Path) 
 
 
 class FinishesWhileLookedAt(Future[Assembled]):
-    """Not done at the first look, done from the second on: a process finishing the page
-    between two looks of the loop."""
+    """Done from the second look on: the process finishes between two looks of the loop."""
 
     def __init__(self, result: Assembled) -> None:
         super().__init__()
@@ -199,7 +192,7 @@ class LateAssembly(InlineAssembly):
 def test_an_assembly_that_finishes_while_the_loop_looks_is_not_lost(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(timeouts, "STALL_S", 0.05)  # a lost page: fail fast
+    monkeypatch.setattr(timeouts, "STALL_S", 0.05)
     catalog = fakes.fake_catalog(tmp_path / "models.yaml")
     worker = fake_worker(catalog)
     finished = run(InProcessPool([worker]), catalog, tmp_path / "events.jsonl", jobs=2,
@@ -217,7 +210,7 @@ def test_a_run_that_stops_progressing_ends_with_an_error(tmp_path: Path) -> None
     ticks = itertools.count(0, timeouts.STALL_S * NS_PER_S // 100)
     node = Node(fake_planner(catalog), NeverAnswers([fake_worker(catalog)]), PageImages(blank),
                 InlineAssembly(fakes.FakeAssembler()), clock=lambda: next(ticks))  # fmt: skip
-    # its one batch never answers: the limit while a batch runs applies, not the idle one
+    # the limit while a batch runs
     with pytest.raises(RuntimeError, match="no progress for 1800 s"):
         node.serve(ScheduledJobs([Arrival(0, job("j0", pages=1, size=200))]))
 
@@ -237,8 +230,6 @@ def test_with_no_batch_running_the_shorter_stall_limit_applies(tmp_path: Path) -
 
 
 class AsksUntilTheLast(fakes.FakeAssembler):
-    """Asks for more tasks every time it may."""
-
     def __init__(self) -> None:
         self.finals: list[bool] = []
 
@@ -258,7 +249,7 @@ def test_the_last_assembly_of_a_page_is_told_so(tmp_path: Path) -> None:
     assert sorted(assembler.finals) == sorted(([False] * (MAX_ASSEMBLY_ATTEMPTS - 1) + [True]) * 2)
 
 
-@pytest.mark.parametrize("bad", ["j1-p0", "j1-p1"])  # the first page: its sibling too
+@pytest.mark.parametrize("bad", ["j1-p0", "j1-p1"])
 def test_an_unreadable_page_fails_its_job_and_the_run_goes_on(tmp_path: Path, bad: str) -> None:
     catalog = fakes.fake_catalog(tmp_path / "models.yaml")
     worker = fake_worker(catalog)
@@ -274,7 +265,7 @@ def test_an_unreadable_page_fails_its_job_and_the_run_goes_on(tmp_path: Path, ba
     [failed] = read_events(log, Ev.JOB_FAILED)
     assert failed["job"] == "j1" and "truncated file" in failed["reason"]
     assert [e["job"] for e in read_events(log, Ev.JOB_DONE)] == ["j0", "j2"]
-    # an image read before its sibling failed the job was not sent, so none is left behind
+    # j1-p0 may be read before j1-p1 fails, but it is not sent
     assert not [p for p in worker._pages if p.startswith("j1")]
 
 
@@ -321,11 +312,10 @@ def test_queue_lengths_are_reported_when_they_change_and_at_most_so_often(
     queues = list(read_events(tmp_path / "events.jsonl", Ev.QUEUES))
     shown = [{k: q[k] for k in ("tasks", "assembling", "to_assemble")} for q in queues]
     assert len(shown) > 2
-    assert any(s["tasks"]["layout"] > 0 for s in shown)  # tasks did wait
-    assert all(a != b for a, b in itertools.pairwise(shown))  # only changes
+    assert any(s["tasks"]["layout"] > 0 for s in shown)
+    assert all(a != b for a, b in itertools.pairwise(shown))
     gaps = [b["ts_ns"] - a["ts_ns"] for a, b in itertools.pairwise(queues[:-1])]  # last: forced
     assert all(gap >= every for gap in gaps)
-    # the last, at the end of the run: nothing waits
     assert shown[-1] == {
         "tasks": dict.fromkeys(shown[-1]["tasks"], 0),
         "assembling": 0,
@@ -337,7 +327,7 @@ def test_the_queues_at_the_end_of_a_run_are_reported_however_recent_the_last(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
 
-    monkeypatch.setattr(loop, "QUEUES_EVERY_NS", 10**15)  # never again after the first
+    monkeypatch.setattr(loop, "QUEUES_EVERY_NS", 10**15)
     catalog = fakes.fake_catalog(tmp_path / "models.yaml")
     worker = fake_worker(catalog)
     run(InProcessPool([worker]), catalog, tmp_path / "events.jsonl")
@@ -371,19 +361,19 @@ def test_pages_in_assembly_and_waiting_for_it_are_counted_in_the_queues(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
 
-    monkeypatch.setattr(loop, "QUEUES_EVERY_NS", 1)  # every change
+    monkeypatch.setattr(loop, "QUEUES_EVERY_NS", 1)
     catalog = fakes.fake_catalog(tmp_path / "models.yaml")
     worker = fake_worker(catalog)
     run(InProcessPool([worker]), catalog, tmp_path / "events.jsonl", jobs=2,
         assembly=SlowAssembly(fakes.FakeAssembler()))  # fmt: skip
     queues = list(read_events(tmp_path / "events.jsonl", Ev.QUEUES))
     seen = [(q["assembling"], q["to_assemble"]) for q in queues]
-    assert seen.index((0, 2)) < seen.index((2, 0))  # both pages wait, then are assembled
+    assert seen.index((0, 2)) < seen.index((2, 0))
 
 
 class Restarted(InProcessPool):
-    """One worker that dies under the batches numbered in ``deaths``; each restart gives the
-    next of ``starts`` (None: ready; else why it could not start), then all succeed."""
+    """One worker that dies under the batches numbered in ``deaths``. Each restart takes the
+    next of ``starts``: None if it is ready, else why it did not start."""
 
     def __init__(
         self,
@@ -407,10 +397,10 @@ class Restarted(InProcessPool):
 
     def restart(self, worker: WorkerId) -> None:
         self.restarts += 1
-        self._workers[worker] = self.make()  # a fresh process: nothing loaded
+        self._workers[worker] = self.make()
         failure = self.starts.pop(0) if self.starts else None
         self._news.append(StartFailed(worker, failure) if failure else WorkerStarted(worker))
-        if self.dies_at_once and self.restarts == 1:  # ready, and dead before the loop hears
+        if self.dies_at_once and self.restarts == 1:  # dead before the loop hears of the start
             self._news.append(WorkerDied(worker, "killed again"))
 
     @property
@@ -455,8 +445,7 @@ def test_a_node_with_no_live_worker_left_stops_even_when_idle(tmp_path: Path) ->
                     InlineAssembly(fakes.FakeAssembler()), clock=lambda: next(ticks))  # fmt: skip
         with pytest.raises(RuntimeError, match="no live worker"):
             node.serve(ScheduledJobs(arrivals), [LogSink(events)])
-    # the batch of a, b and d kills it, then each of them alone: down for good after its
-    # fourth death, the worker takes no new job, so the run stops before c arrives
+    # it dies under a, b and d together, then under each alone; the fourth death is final
     assert pool.restarts == 3
     arrived = [e["job"] for e in read_events(log) if e["ev"] == Ev.JOB_ARRIVED]
     assert arrived == ["a", "b", "d"]
@@ -466,7 +455,6 @@ def test_only_the_restarts_of_the_last_hour_count_against_a_worker(tmp_path: Pat
     catalog = fakes.fake_catalog(tmp_path / "models.yaml")
 
     def restarts(apart_s: int) -> int:
-        """Of a worker that dies five times, ``apart_s`` between two deaths."""
         pool = Restarted(lambda: fake_worker(catalog))
         now = 0
         node = Node(fake_planner(catalog), pool, PageImages(blank),
@@ -477,4 +465,4 @@ def test_only_the_restarts_of_the_last_hour_count_against_a_worker(tmp_path: Pat
         return pool.restarts
 
     assert restarts(timeouts.RESTART_WINDOW_S // 10) == 3
-    assert restarts(timeouts.RESTART_WINDOW_S // 3 + 1) == 5  # never over three within an hour
+    assert restarts(timeouts.RESTART_WINDOW_S // 3 + 1) == 5  # never over three in an hour

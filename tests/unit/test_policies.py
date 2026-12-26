@@ -1,5 +1,3 @@
-"""The full planner's policies on their own (03-design §3.4-3.7)."""
-
 from __future__ import annotations
 
 import pytest
@@ -44,7 +42,7 @@ def test_edf_prefers_a_resident_model_only_within_one_load() -> None:
     heads = {L: (100,), R: (150,), F: (400,)}
     assert edf.choose(heads, {L: 80, R: 0, F: 0}) is R  # 150 <= 100 + 80
     assert edf.choose(heads, {L: 50, R: 0, F: 0}) is R  # due exactly at the horizon
-    assert edf.choose(heads, {L: 20, R: 0, F: 0}) is L  # waiting for R costs more than a load
+    assert edf.choose(heads, {L: 20, R: 0, F: 0}) is L  # 150 > 100 + 20
     assert edf.choose(heads, {L: 0, R: 0, F: 0}) is L
 
 
@@ -53,13 +51,13 @@ def test_memory_aware_batches_take_similar_sizes_that_fit() -> None:
     oom = BasicOom()
     head = task(1, 10, 10)
     small, big, small2 = task(2, 11, 10), task(3, 100, 100), task(4, 9, 10)
-    # big is in the window but far in size: the head's similar mates are chosen first
+    # big comes last: its size is far from the head's
     batch = batching.select(REC, [head, big, small, small2], room=100_000, oom=oom)
     assert [t.task_id for t in batch] == [1, 2, 4, 3]
-    # padded to big's 100 x 100, four inputs need 20 018 bytes: big is left out
+    # padded to big's 100 x 100, four inputs need 20 018 bytes
     batch = batching.select(REC, [head, big, small, small2], room=10_000, oom=oom)
     assert [t.task_id for t in batch] == [1, 2, 4]
-    # a tight room keeps the batch small: 3 x 11 x 10 px padded = 330 px -> 10 + 6 + 165
+    # three inputs padded to 11 x 10 px need 10 + 6 + 165 bytes
     batch = batching.select(REC, [head, big, small, small2], room=181, oom=oom)
     assert [t.task_id for t in batch] == [1, 2, 4]
     assert batching.select(REC, [big], room=1000, oom=oom) == []  # 10 + 2 + 5000 > 1000
@@ -85,9 +83,8 @@ def test_a_failed_batch_scales_the_activation_estimate() -> None:
     oom.batch_failed(REC, batch, room=1000, most_room=1000)
     assert oom.scale(REC) == 4.0
     oom.batch_failed(REC, batch, room=1000, most_room=1000)
-    assert oom.scale(REC) == pytest.approx(1.1 * 1000 / 218)  # enough not to choose it again
-    # the same batch is no longer expected to fit that room
-    learned = RecoverOom(PROFILES, scales=dict(oom.scales))  # the scale alone, no cap
+    assert oom.scale(REC) == pytest.approx(1.1 * 1000 / 218)
+    learned = RecoverOom(PROFILES, scales=dict(oom.scales))
     assert len(MemoryAwareBatch(PROFILES).select(REC, batch, room=1000, oom=learned)) < 4
 
 
@@ -102,9 +99,9 @@ def test_an_input_failing_alone_gets_a_growing_floor_then_fails() -> None:
     assert oom.floor(t) == 900
     assert not oom.input_failed(t, room=900, most_room=1000)
     assert oom.floor(t) == 999  # 1125, capped below an empty worker's room
-    assert not oom.input_failed(t, room=1000, most_room=1000)  # maybe transient: once more
+    assert not oom.input_failed(t, room=1000, most_room=1000)
     assert oom.floor(t) == 999
-    assert oom.input_failed(t, room=1000, most_room=1000)  # failed twice with all it can get
+    assert oom.input_failed(t, room=1000, most_room=1000)
     assert BasicOom().input_failed(t, room=10, most_room=1000)
 
 
@@ -141,8 +138,8 @@ def test_lru_evicts_the_least_recently_used_model_but_the_one_to_load() -> None:
     w.resident = {layout: 100, det: 100, formula: 300}
     w.last_used_ns = {layout: 50, det: 20, formula: 90}
     assert Lru().victim(w, formula, lambda m: None) == det
-    assert Lru().victim(w, det, lambda m: None) == layout  # never the model to keep
-    w.last_used_ns.pop(formula)  # loaded, never run yet: the least recent
+    assert Lru().victim(w, det, lambda m: None) == layout
+    w.last_used_ns.pop(formula)  # never run yet: the least recent
     assert Lru().victim(w, det, lambda m: None) == formula
     w.resident = {det: 100}
     assert Lru().victim(w, det, lambda m: None) is None
@@ -150,7 +147,7 @@ def test_lru_evicts_the_least_recently_used_model_but_the_one_to_load() -> None:
 
 def test_fifo_runs_the_earliest_head_whatever_its_model_costs_to_load() -> None:
     heads = {L: (100,), R: (150,), F: (400,)}
-    assert Fifo().choose(heads, {L: 80, R: 0, F: 0}) is L  # edf would run R (resident)
+    assert Fifo().choose(heads, {L: 80, R: 0, F: 0}) is L
     assert Edf().choose(heads, {L: 80, R: 0, F: 0}) is R
 
 
@@ -164,8 +161,7 @@ def test_recover_oom_forgets_finished_tasks() -> None:
 
 @pytest.mark.parametrize("make", [BasicOom, lambda: RecoverOom(PROFILES)])
 def test_a_large_batch_failing_after_a_small_one_does_not_raise_the_cap(make: object) -> None:
-    # two workers: a batch of 2 fails, then a batch of 8 sent before it; with less than the
-    # most room, so that no ceiling holds the cap down
+    # with less than the most room, no ceiling holds the cap down
     oom = make()  # type: ignore[operator]
     oom.batch_failed(REC, [task(i) for i in range(2)], room=500, most_room=1000)
     oom.batch_failed(REC, [task(i) for i in range(8)], room=500, most_room=1000)
@@ -185,12 +181,12 @@ def test_overrides_replace_the_preset_switches() -> None:
 def test_a_batch_failing_with_less_than_the_most_room_sets_no_ceiling() -> None:
     oom = RecoverOom(PROFILES)  # the model's largest batch: 4
     batch = [task(i) for i in range(4)]
-    oom.batch_failed(REC, batch, room=500, most_room=1000)  # other models held the rest
+    oom.batch_failed(REC, batch, room=500, most_room=1000)
     assert oom.cap(REC) == 2 and REC not in oom.ceilings
     for _ in range(2):
         oom.batch_done(REC, oom.cap(REC) or 0)
-    assert oom.cap(REC) == 4  # back to the size that failed with too little room
-    oom.batch_failed(REC, batch, room=1000, most_room=1000)  # with all the room: a ceiling
+    assert oom.cap(REC) == 4
+    oom.batch_failed(REC, batch, room=1000, most_room=1000)
     assert oom.ceilings[REC] == 3
 
 
@@ -205,7 +201,7 @@ def test_memory_aware_mates_come_from_four_batches_worth_of_the_queue() -> None:
 
 def test_a_memory_aware_batch_is_at_most_the_model_s_largest() -> None:
     queue = [task(i) for i in range(12)]
-    batching = MemoryAwareBatch(PROFILES)  # the model's largest batch: 4
+    batching = MemoryAwareBatch(PROFILES)
     assert len(batching.select(REC, queue, room=10**9, oom=BasicOom())) == 4
     capped = RecoverOom(PROFILES, caps={REC: 3})
     assert len(batching.select(REC, queue, room=10**9, oom=capped)) == 3
@@ -216,6 +212,6 @@ def test_what_oom_recovery_has_learned_is_not_unlearned_by_a_milder_failure() ->
     oom.batch_failed(REC, [task(i) for i in range(2)], room=1000, most_room=1000)
     scale, ceiling = oom.scale(REC), oom.ceilings[REC]
     assert scale == 2.0 and ceiling == 1
-    # a larger batch sent before that, on another worker, fails with little room
+    # a larger batch fails on another worker with little room
     oom.batch_failed(REC, [task(i) for i in range(4)], room=10, most_room=10)
     assert oom.scale(REC) == scale and oom.ceilings[REC] == ceiling

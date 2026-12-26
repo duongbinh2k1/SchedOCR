@@ -1,15 +1,12 @@
-# Monitoring of a node started with `schedocr serve` on this machine (port 8000):
-#   docker compose -f deploy/docker-compose.yml up -d     (or `make monitoring`)
-#   Grafana   http://localhost:3000  dashboard "SchedOCR node" (anonymous viewer; to edit,
-#             admin with GRAFANA_ADMIN_PASSWORD, else admin, as first set: it is kept in the
-#             grafana-data volume): metrics from Prometheus, logs from Loki
-#   Prometheus http://localhost:9090 (alerts: /alerts), scrapes host.docker.internal:8000
-#   Loki       logs shipped by Alloy from results/runs/ (bench runs) and logs/ (serve);
-#              `make monitoring` makes both folders first (else Docker makes them, as root)
-# The stack runs on its own, apart from any server: it restarts with Docker and keeps its
-# history in named volumes (metrics and logs 90 days) until `docker compose down -v`.
-# Grafana and Prometheus listen on this machine only (127.0.0.1): neither is meant for a
-# network, nor is the server's API (no authentication).
+# Monitoring of `schedocr serve` on this machine, port 8000. Start it with `make monitoring`, which
+# first makes results/runs/ and logs/; Docker would make them as root.
+#   Grafana    http://localhost:3000, dashboard "SchedOCR node". To edit, log in as admin; the
+#              password is the GRAFANA_ADMIN_PASSWORD of the first start, by default admin
+#   Prometheus http://localhost:9090, alerts at /alerts
+#   Loki       the logs that Alloy ships from results/runs/ and logs/
+# Metrics and logs stay in named volumes for 90 days, or until `docker compose down -v`.
+# The ports are bound to 127.0.0.1: like the server's API, which has no authentication, they are
+# not meant for a network.
 services:
   prometheus:
     image: prom/prometheus:v2.55.1

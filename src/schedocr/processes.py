@@ -1,12 +1,5 @@
-"""Child processes for calls that may crash or hang in a library (page assembly, PDFs, page
-views).
-
-Each process runs one call at a time, handed to it when it is free. So a process that dies,
-or ends itself past the time limit, takes down the one call it was running: that call fails
-(or is tried again, in a new process), and no other is touched.
-
-``in_new_process`` is for the other kind: a call that needs a process nobody has used yet.
-"""
+"""Child processes for library calls that may crash or hang. Each runs one call at a time, so one
+that dies takes down only that call."""
 
 from __future__ import annotations
 
@@ -29,12 +22,11 @@ T = TypeVar("T")
 
 
 class ProcessDiedError(RuntimeError):
-    """The process of this call ended (a crash, or its time limit) before it returned."""
+    """The call's process ended, by a crash or its time limit, before the call returned."""
 
 
 class Processes(DaemonThreads):
-    """``count`` processes, each started when first needed, or all by ``warm_up``. Each has a
-    thread here, which hands it a call and waits."""
+    """``count`` processes, each started when first needed and driven by a thread here."""
 
     def __init__(
         self,
@@ -45,8 +37,7 @@ class Processes(DaemonThreads):
         tries: int = 1,
         init: Callable[[], None] | None = None,
     ) -> None:
-        """``init`` runs first in each process. A call that kills its process is made up to
-        ``tries`` times in all."""
+        """``init`` runs first in each process; ``tries`` limits how often a fatal call is made."""
         self._name = name
         self._timeout_s = timeout_s
         self._tries = tries
@@ -55,7 +46,7 @@ class Processes(DaemonThreads):
         super().__init__(name, count)
 
     def warm_up(self, timeout_s: float) -> None:
-        """Start every process, and wait until each has run ``init``."""
+        """Start every process and wait until each has run ``init``."""
         give_up = time.monotonic() + timeout_s
         for started in [self._hand_over(i, _nothing) for i in range(len(self._processes))]:
             try:
@@ -64,9 +55,8 @@ class Processes(DaemonThreads):
                 raise RuntimeError(f"the {self._name} process did not start: {e!r}") from e
 
     def close(self) -> None:
-        """Calls that wait are cancelled. Idle processes exit; one that is stuck in a call is
-        terminated."""
-        super().close()  # from here on none is started (_hand_over)
+        """Cancel waiting calls, let idle processes exit and terminate the others."""
+        super().close()  # first: from here on _hand_over starts no process
         children = self.children()
         for process in self._processes:
             process.shutdown(wait=False, cancel_futures=True)
@@ -76,15 +66,10 @@ class Processes(DaemonThreads):
             end(child)
 
     def children(self) -> list[BaseProcess]:
-        """The processes that run. An executor does not expose them: this reads CPython's
-        private ``_processes`` (a dict by pid; None once shut down), which
-        tests/unit/test_processes.py checks, so a Python that changes it fails there and not
-        in a server's cleanup."""
+        """The running processes, from the executors' private ``_processes`` (None once closed)."""
         return [c for p in self._processes for c in (getattr(p, "_processes", None) or {}).values()]
 
     def _new(self) -> ProcessPoolExecutor:
-        """One process: an executor of one starts it, pickles to and from it, and notices its
-        end."""
         return ProcessPoolExecutor(
             1, mp_context=mp.get_context("spawn"), initializer=_start, initargs=(self._init,)
         )
@@ -94,17 +79,15 @@ class Processes(DaemonThreads):
             try:
                 return self._hand_over(i, call).result()
             except BrokenProcessPool as e:
-                # what killed it is not known here: its last words are in the log. There is a
-                # cause if it did not die, but sent back what cannot be read
+                # a cause is set if it did not die but sent back what cannot be read
                 if not self._closed:  # else it was ended by close()
                     log.warning("the %s process died (%s)", self._name, e.__cause__ or "a crash")
         times = "" if self._tries == 1 else f" {self._tries} times"
         raise ProcessDiedError(f"its {self._name} process died{times} (see the server log)")
 
     def _hand_over(self, i: int, call: Callable[[], Any]) -> Future[Any]:
-        """Give process ``i`` the call; a new one, if it has died since its last. Under the
-        lock: this may start a process, which ``close`` must either prevent or see."""
-        with self._lock:
+        """Give process ``i`` the call, after replacing the process if it has died."""
+        with self._lock:  # close() must either prevent or see a process started here
             if self._closed:
                 raise ProcessDiedError("closed")
             try:
@@ -115,8 +98,8 @@ class Processes(DaemonThreads):
 
 
 def in_new_process(call: Callable[..., T], *args: object) -> T:
-    """``call(*args)`` in a process that does nothing else: a runtime can be configured only
-    once, before its framework is loaded. ``BrokenProcessPool`` if it dies."""
+    """``call(*args)`` in a fresh process, as a runtime can be configured only once per process.
+    Raises ``BrokenProcessPool`` if it dies."""
     spawn = mp.get_context("spawn")
     with ProcessPoolExecutor(1, mp_context=spawn, initializer=exit_with_parent) as process:
         return process.submit(call, *args).result()

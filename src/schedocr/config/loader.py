@@ -1,24 +1,4 @@
-"""Loading the model catalog and profiles from YAML (03-design §3.14).
-
-Catalog (``configs/models.yaml``)::
-
-    workflow: ppstructure-v3
-    models:
-      layout/pp-doclayout-plus-l: {adapter: paddle-layout, runtime: paddle, options: {...}}
-    use: {layout: pp-doclayout-plus-l, ...}      # the model per kind for this run
-
-Profile (``configs/profiles/<gpu>_<date>.yaml``)::
-
-    gpu: RTX 5060 Ti 16GB
-    context_bytes: 230000000
-    source: <how it was measured>
-    models:
-      - model: layout/pp-doclayout-plus-l
-        spec: {max_batch: 2, autoregressive: false, resize: {max_side: 1280}}
-        weights_bytes: ..., load_ns: ..., evict_ns: ...
-        activation: {base_bytes: ..., per_item_bytes: ..., per_px_bytes: ...}
-        run: {base_ns: ..., per_item_ns: ..., per_px_ns: ..., per_out_ns: ...}
-"""
+"""Loading the model catalog and profiles from YAML (03-design §3.14)."""
 
 from __future__ import annotations
 
@@ -86,7 +66,6 @@ def load_profiles(path: Path) -> ProfileSet:
 
 
 def save_profiles(profiles: ProfileSet, path: Path, source: str) -> None:
-    """Write ``profiles`` in the format :func:`load_profiles` reads."""
     doc = {
         "gpu": profiles.gpu,
         "context_bytes": profiles.context_bytes,

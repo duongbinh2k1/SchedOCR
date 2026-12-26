@@ -7,7 +7,7 @@ export class ApiError extends Error {
   }
 }
 
-// An answer that breaks off, or is not what the server gives (a proxy's page), is none.
+// also said of an answer that breaks off or cannot be read, such as a proxy's page
 const NO_ANSWER = "The server does not answer.";
 
 async function ask(path, options) {
@@ -23,7 +23,7 @@ async function ask(path, options) {
     const body = await response.json();
     message = body.error ?? body.reason ?? message;
   } catch {
-    // not JSON: the status line says enough
+    // not JSON: the status line stays
   }
   throw new ApiError(response.status, message);
 }
@@ -47,8 +47,7 @@ export const forget = (job) => ask(of(job), { method: "DELETE" });
 export const info = () => json("/info");
 export const metricsText = () => read("text", "/metrics");
 export const archive = (job) => `${of(job)}/archive`;
-// Images are told apart by their address: with the time the job came in, one with the same id
-// (of a server started again) has others. px: the longest side at most, if not the server's own.
+// v tells apart jobs with one id, from before and after a restart. px limits the longest side.
 export const pageImage = ({ job, submitted }, page, px = null) =>
   `${of(job)}/pages/${page}/image?v=${submitted}${px ? `&px=${px}` : ""}`;
 export const figure = ({ job, submitted }, page, link) =>

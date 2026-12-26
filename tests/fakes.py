@@ -45,7 +45,7 @@ class FakeRuntime:
         self.used = 0
         self.peak = 0
         self.releases = 0
-        self.released_while_handling = False  # an exception (and its frames) still alive
+        self.released_while_handling = False  # while an exception was still alive
         self.budget: BudgetSplit | None = None
 
     @property
@@ -70,8 +70,7 @@ class FakeRuntime:
 
 @adapters.register("fake-formula")
 class FakeFormula:
-    """Weights of ``weights`` bytes; a batch larger than ``fits`` runs out of memory, and so
-    does loading when more than ``load_oom_above`` bytes are already in use."""
+    """Runs out of memory above ``fits`` inputs, or loading above ``load_oom_above`` bytes."""
 
     kind = TaskKind.FORMULA
     runtime = "fake"
@@ -125,9 +124,8 @@ def fake_output(kind: TaskKind) -> TaskOutput:
 
 
 class FakeModel:
-    """Any kind: fixed outputs. ``die_on`` (a job id) makes the process exit when it meets
-    that job; with ``die_once`` (a marker file) only the first process to meet it exits. One
-    of ``hang_on`` never comes back. Loading takes ``load_s``."""
+    """Fixed outputs. A batch of job ``die_on`` ends the process, only once if ``die_once``
+    names a marker file. A batch of job ``hang_on`` never returns."""
 
     kind: TaskKind
     runtime = "fake"
@@ -185,7 +183,6 @@ def fake_catalog(
     workflow: str = "ppstructure-v3",
     runtime: str = "fake",
 ) -> Path:
-    """A catalog of fake models, one per kind, for the PP-StructureV3 workflow."""
     import yaml
 
     models = {
@@ -226,8 +223,6 @@ class FakeAssembler:
 
 @workflows.register("ppstructure-fake")
 class FakeWorkflow(PPStructureV3):
-    """PP-StructureV3's task expansion with the fake assembler."""
-
     name = "ppstructure-fake"
 
     def assembler(self) -> Assembler:

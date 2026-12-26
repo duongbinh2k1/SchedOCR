@@ -15,20 +15,17 @@ access_log = logging.getLogger("schedocr.access")
 
 
 def setup_logging(stream: TextIO | None = None) -> None:
-    """The server's log, uvicorn's included, to ``stream`` (stderr). Each line: an ISO 8601
-    time with its offset (a log shipper takes it as is), level, logger (the access log is
-    ``schedocr.access``), message. Worker and assembly processes, and libraries that print,
-    write to the same stderr: redirect it to keep everything (07-environment §7.3)."""
+    """Log to ``stream`` (stderr), uvicorn included. Other processes and libraries write to the
+    same stderr, so redirect it to keep everything (07-environment §7.3)."""
     log_to(stream)
-    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):  # as configured elsewhere
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
         logger = logging.getLogger(name)
         logger.handlers.clear()
         logger.propagate = True
 
 
 class NotableEvents:
-    """A node sink: the events an operator should see in the server's log (every event is
-    in the event log, ``--events``)."""
+    """A node sink that logs the events an operator should see; ``--events`` keeps them all."""
 
     def on_event(self, event: Event) -> None:
         f = event.fields
@@ -49,9 +46,7 @@ class NotableEvents:
 
 
 def log_access(a: Answered) -> None:
-    """One line of the access log for an answered request, except for those that come every
-    few seconds, about no job: Prometheus', the readiness probe's, the web interface's
-    (``/info``, the job list)."""
+    """One access log line per request; those polled every few seconds only on a 5xx."""
     listing = (a.route, a.method) == ("/jobs", "GET")
     polled = listing or a.route in ("/metrics", "/ready", "/info")
     if not polled or a.status >= 500:

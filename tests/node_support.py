@@ -1,5 +1,4 @@
-"""A node of fake models (``fakes``), in this process or in worker processes, and jobs run on
-it to completion."""
+"""A node of fake models, in this process or in worker processes."""
 
 from __future__ import annotations
 
@@ -66,7 +65,6 @@ def process_pool(
 
 
 def next_news(pool: WorkerPool, seconds: float = 60) -> list[News]:
-    """What the pool reports next, however long the worker process takes."""
     for _ in range(round(seconds * 10)):
         if news := pool.receive(100):
             return news
@@ -83,12 +81,12 @@ def run(
     read: Callable[[Page], np.ndarray] = blank,
     sinks: Sequence[NodeSink] = (),
 ) -> list[tuple[PageOutputs, PageDocument]]:
-    """``jobs`` documents of two pages on the workers of ``pool``; the finished pages."""
+    """Runs ``jobs`` documents of two pages and returns the finished pages."""
     sink = PagesSink()
     arrivals = [Arrival(i * 1_000_000, job(f"j{i}", pages=2, size=200)) for i in range(jobs)]
     images = PageImages(read)
     assembly = assembly or InlineAssembly(fakes.FakeAssembler())
-    # a clock that advances a fixed step per reading keeps in-process runs deterministic
+    # a fixed step per reading keeps in-process runs deterministic
     ticks = itertools.count(0, 100_000)
     planner = fake_planner(catalog, workers)
     try:

@@ -1,8 +1,5 @@
-"""Event names and the event record (03-design §3.13).
-
-Producers (planner, node) build :class:`Event` values; only the event log writer
-does I/O. Fields use internal units: ``*_ns`` nanoseconds, ``*_bytes`` bytes.
-"""
+"""Event names and the event record (03-design §3.13). Fields in ``*_ns`` are nanoseconds, in
+``*_bytes`` bytes."""
 
 from __future__ import annotations
 
@@ -38,7 +35,7 @@ class Event:
     fields: dict[str, Any] = field(default_factory=dict)
 
     def record(self, run_id: str) -> dict[str, Any]:
-        """The flat dict written to the log; field names must not shadow the header."""
+        """The flat dict written to the log."""
         clash = {"ev", "ts_ns", "run_id"} & self.fields.keys()
         if clash:
             raise ValueError(f"event field names reserved: {sorted(clash)}")

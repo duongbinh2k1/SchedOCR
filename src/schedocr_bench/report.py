@@ -1,5 +1,5 @@
-"""The report over finished runs (``schedocr-bench report``): a line per run, then mean and
-min-max over the repeats of a configuration (04-experiments §4.1)."""
+"""The report over finished runs (``schedocr-bench report``): a line per run, then the mean and
+min-max over repeats (04-experiments §4.1)."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ class Column(NamedTuple):
     digits: int = 0
 
 
-# to report another metric, add it to RunMetrics and here (and to 04-experiments §4.5)
+# described in 04-experiments §4.5
 COLUMNS = (
     Column("fail", "jobs_failed", 4),
     Column("on time", "on_time_rate", 7, 2),
@@ -43,7 +43,7 @@ NAME_WIDTH = 32
 
 
 def report(runs: Sequence[Path]) -> Iterator[str]:
-    """The report's lines. Also writes each run's metrics into its directory."""
+    """The report's lines; also writes each run's metrics into its directory."""
     titles = " ".join(f"{c.title:>{c.width}}" for c in COLUMNS)
     yield f"{'run':{NAME_WIDTH}} {'jobs':>4} {titles} {'held MiB':>8}"
     reported: dict[str, RunMetrics] = {}
@@ -71,7 +71,7 @@ def report(runs: Sequence[Path]) -> Iterator[str]:
 
 
 def _code_notes(runs: Sequence[Path]) -> Iterator[str]:
-    """Runs side by side differ in what the report says they do, or it says so."""
+    """Says if the runs were made by different or uncommitted code."""
     made_by = {run.name: read(run, CONFIG) for run in runs}
     commits = sorted({str(config.get("commit")) for config in made_by.values()})
     if not all(same_code(a, b) for a, b in itertools.pairwise(commits)):
@@ -81,7 +81,7 @@ def _code_notes(runs: Sequence[Path]) -> Iterator[str]:
 
 
 def configuration(run: str) -> str:
-    """The configuration a run directory is a repeat of: its name without ``_r<k>``."""
+    """A run's name without its repeat, ``_r<k>``."""
     return re.sub(r"_r\d+$", "", run)
 
 
@@ -91,10 +91,8 @@ Summary = tuple[float, float, float, int]  # mean, min, max, over how many repea
 def summarize(
     runs: Mapping[str, RunMetrics],
 ) -> dict[str, tuple[int, dict[str, Summary]]]:
-    """Per configuration: the number of repeats and, per field of COLUMNS, the mean,
-    min and max over them (04-experiments §4.1: mean and min-max over repeats). A repeat
-    where a field is NaN (no short job done, say) is left out of that field, and the count
-    says so; NaN if no repeat has it."""
+    """Per configuration: the number of repeats and the summary of each field of COLUMNS, over the
+    repeats where it is not NaN."""
     groups: dict[str, list[RunMetrics]] = {}
     for name, metrics in runs.items():
         groups.setdefault(configuration(name), []).append(metrics)

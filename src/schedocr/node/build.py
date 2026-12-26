@@ -1,8 +1,4 @@
-"""A running node from its configuration: what ``parse``, ``serve`` and the bench all start.
-
-``start_node`` loads the catalog and profile, builds the planner, starts the worker and
-assembly processes and waits until both are warm, so a run's clock starts on a ready node.
-"""
+"""A running node from its configuration, for ``parse``, ``serve`` and the bench."""
 
 from __future__ import annotations
 
@@ -35,7 +31,7 @@ from schedocr.workflow.base import workflows
 
 log = logging.getLogger(__name__)
 
-# The policies a node runs with unless told otherwise: the planner's full set (04 §4.3).
+# The planner's full set of policies (04 §4.3).
 DEFAULT_POLICY = "P"
 
 
@@ -45,12 +41,12 @@ class NodeConfig:
     profile: Path
     budget_bytes: int  # per worker
     workers: int = 1
-    # policy switches (planner/policies.py: BASELINES, resolve_switches)
+    # policy switches, see planner/policies.py
     switches: Mapping[str, str] = field(default_factory=lambda: dict(BASELINES[DEFAULT_POLICY]))
     assembly_processes: int = 2
     device_index: int = 0
     model_dir: Path = defaults.MODEL_DIR
-    plugins: tuple[str, ...] = ()  # extra plugin modules (another runtime, adapters, workflow)
+    plugins: tuple[str, ...] = ()  # modules to import besides the built-in ones
 
 
 def make_planner(
@@ -61,8 +57,7 @@ def make_planner(
     overhead_bytes: int,
     switches: Mapping[str, str],
 ) -> Planner:
-    """The planner of a node whose workers each hold ``budget_bytes``, of which
-    ``overhead_bytes`` lie outside the allocator."""
+    """``overhead_bytes`` of each worker's ``budget_bytes`` lie outside its allocator."""
     return Planner(
         workflows.get(catalog.workflow)(),
         profiles,
@@ -73,7 +68,7 @@ def make_planner(
 
 
 class RunningNode:
-    """A started, warmed-up node. ``serve`` runs it once, until its job source is finished."""
+    """A started, warmed-up node, which serves once."""
 
     def __init__(
         self,
@@ -86,15 +81,15 @@ class RunningNode:
     ):
         self.catalog = catalog
         self.profiles = profiles
-        self.budget = budget  # each worker's, as applied
+        self.budget = budget
         self.workers = tuple(workers)
-        self.gpu = gpu  # the one it runs on; None if NVML cannot tell
+        self.gpu = gpu
         self._node: Node | None = node
 
     def serve(
         self, source: JobSource, sinks: Sequence[NodeSink], start_ns: int | None = None
     ) -> None:
-        """Until the source is finished; ``start_ns`` on ``time.monotonic_ns`` (default: now)."""
+        """Serve until the source is finished; ``start_ns`` is on ``time.monotonic_ns``."""
         node, self._node = self._node, None
         if node is None:
             raise RuntimeError("a node serves once; start another")
@@ -103,8 +98,9 @@ class RunningNode:
 
 @contextmanager
 def start_node(cfg: NodeConfig, read: Callable[[Page], Image]) -> Iterator[RunningNode]:
-    """Start the node's processes; ``read`` gives a page's image (it runs in threads)."""
-    # everything that can be wrong with the configuration is found before a process starts
+    """Start the node's processes and wait until they are warm, before the run's clock starts.
+    ``read`` gives a page's image and is called in several threads."""
+    # find configuration errors before any process starts
     load_plugins(cfg.plugins)
     catalog = load_catalog(cfg.catalog)
     runtime_of(catalog)
@@ -117,7 +113,7 @@ def start_node(cfg: NodeConfig, read: Callable[[Page], Image]) -> Iterator[Runni
             cfg.profile, profiles.gpu, gpu,
         )  # fmt: skip
     worker_ids = [WorkerId(f"w{i}") for i in range(cfg.workers)]
-    # the planner accounts for exactly what each worker's allocator limit leaves out
+    # the planner counts exactly what each worker's allocator limit leaves out
     overhead = outside_allocator(profiles.context_bytes)
     planner = make_planner(catalog, profiles, worker_ids, cfg.budget_bytes, overhead, cfg.switches)
     budget = BudgetSplit(cfg.budget_bytes, overhead)

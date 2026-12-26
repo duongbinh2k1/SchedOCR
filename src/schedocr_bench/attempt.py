@@ -1,10 +1,8 @@
-"""One run of an experiment (``schedocr-bench attempt``, 04-experiments §4.7): made once,
-kept if it is there already, and made again when it failed for a reason that says nothing
-about the system measured.
+"""One run of an experiment (``schedocr-bench attempt``, 04-experiments §4.7): made once, and made
+again if it crashed or was disturbed.
 
-A replay runs in a process of its own, its output beside the result directory (``<run>.log``).
-Nothing is deleted: a run that gives way to another moves, with its log, to
-``<experiment>/.<why>/<run>.<time>``, where no report looks.
+A replay is a process of its own that logs to ``<run>.log``, beside the result directory. A run
+that is replaced moves, with its log, to ``<experiment>/.<why>/<run>.<time>``.
 """
 
 from __future__ import annotations
@@ -28,15 +26,12 @@ from schedocr_bench.verdict import Outcome, outcome
 TRIES = 3
 BENCH = (sys.executable, "-m", "schedocr_bench.cli")
 INTERRUPTED = 130  # the exit status of a bench stopped by Ctrl-C
-STALE = "stale"  # made by other code or another command than would make it now
+STALE = "stale"  # made by other code or another command
 UNCOMMITTED = "uncommitted changes to the code: commit them, so each run names its code"
-# held while a run is made, whatever checkout it is made from
-LOCK = Path(tempfile.gettempdir()) / f"schedocr-bench-{os.getuid()}.lock"
+LOCK = Path(tempfile.gettempdir()) / f"schedocr-bench-{os.getuid()}.lock"  # for all checkouts
 
 
 class Rerun(StrEnum):
-    """Which finished runs to make again, on request."""
-
     UNREPORTED = "unreported"
     STALE = "stale"
 
@@ -47,9 +42,7 @@ class StopError(RuntimeError):
 
 @contextmanager
 def one_at_a_time(say: Callable[[str], None], path: Path = LOCK) -> Iterator[None]:
-    """A run has the machine to itself, so another ``attempt`` waits here until it is over
-    (and then finds the run done, if it was to make the same). The system lets go of the
-    lock when its holder ends, however it ends."""
+    """Wait until no other ``attempt`` is running, as a run needs the machine to itself."""
     with path.open("w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -72,12 +65,12 @@ def attempt(
     tries: int = TRIES,
     bench: Sequence[str] = BENCH,
 ) -> None:
-    """``replay``: a trace and the options of ``schedocr-bench replay``, but for ``--out`` and
-    ``--port``. Returns once ``out`` holds a finished run, reported or not (``must_pass``:
-    a reported one in which no job failed; StopError otherwise)."""
+    """Return once ``out`` holds a finished run. ``replay`` is a trace and the options of
+    ``schedocr-bench replay``, without ``--out`` and ``--port``. With ``must_pass``, StopError
+    unless the run is reported and no job failed."""
     command = [*bench, "replay", *replay, "--out", str(out), *(["--port", str(port)] * bool(port))]
     found: str | None = outcome(out) if out.exists() else None
-    # a run that broke off is no result, whatever made it
+    # a crashed run is made again, whatever made it
     if found not in (None, Outcome.CRASHED) and (other := _made_by_other(out, replay)):
         found = STALE
     done = found in (Outcome.REPORTED, Outcome.UNREPORTED) and found not in rerun
@@ -124,8 +117,7 @@ def _uncommitted() -> bool:
 
 
 def _made_by_other(out: Path, replay: Sequence[str]) -> str | None:
-    """What made the run in ``out``, unless ``replay`` on the code checked out now would make
-    the same."""
+    """What made the run in ``out``; None if ``replay`` on the current code would make the same."""
     config = rundir.read(out, rundir.CONFIG)
     if "argv" not in config:
         return "a command it has no record of"
@@ -142,7 +134,7 @@ def _run(command: Sequence[str], log: Path) -> None:
         bench = subprocess.Popen(command, stdout=f, stderr=subprocess.STDOUT)
         try:
             status = bench.wait()
-        except KeyboardInterrupt:  # it got the signal too: let it stop its server
+        except KeyboardInterrupt:  # the bench got it too and stops its server
             bench.wait()
             raise
     if status == INTERRUPTED:  # the signal reached the bench alone
@@ -171,7 +163,7 @@ def _aside(out: Path, why: str) -> Path:
     while kept.exists():
         kept = kept.with_name(f"{kept.name}+")
     kept.parent.mkdir(exist_ok=True)
-    out.mkdir(exist_ok=True)  # a replay that failed before it made one
+    out.mkdir(exist_ok=True)  # the replay may have failed before making it
     out.rename(kept)
     if (log := _log(out)).exists():
         log.rename(kept / "run.log")

@@ -1,4 +1,3 @@
-"""PaddleOCR single-model adapters. Importing this package registers them; it does not
-import Paddle (that happens in ``load``, after the runtime applied the budget)."""
+"""PaddleOCR adapters, registered on import. Paddle itself is imported only in ``load``."""
 
 from schedocr.models.paddle import adapters as adapters

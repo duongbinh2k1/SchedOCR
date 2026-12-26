@@ -1,5 +1,3 @@
-"""Placement of kinds on workers (03-design §3.10)."""
-
 from __future__ import annotations
 
 from schedocr.core.ids import WorkerId
@@ -39,6 +37,6 @@ def test_fixed_split_without_decoders_shares_everything() -> None:
 
 
 def test_a_decoder_every_page_starts_with_is_not_set_apart() -> None:
-    # a worker of its own would have each page's first step wait behind the other decoders
+    # each page's first step would wait behind the other decoders
     v = PlacementView(view(2).workers, ALL, frozenset({L, D}), frozenset({L, F}))
     assert FixedSplit().initial(v) == {WorkerId("w0"): frozenset({F}), WorkerId("w1"): ALL - {F}}

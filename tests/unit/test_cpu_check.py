@@ -1,5 +1,3 @@
-"""Whether other programs left the machine to a run (D-27)."""
-
 from __future__ import annotations
 
 import json
@@ -42,7 +40,7 @@ def test_a_run_s_check_is_written_when_it_ends_and_decides_whether_it_is_reporte
         found = write_verdict(tmp_path)
         assert any("cpu.json" in p for p in found) is disturbed is not check["ok"]
         assert (outcome(tmp_path) == Outcome.DISTURBED) is disturbed
-    (tmp_path / "cpu.json").write_text('{"ok": tr')  # cut short: not known to be undisturbed
+    (tmp_path / "cpu.json").write_text('{"ok": tr')
     assert any("cpu.json" in p for p in problems(tmp_path))
     (tmp_path / "cpu.json").unlink()  # the runs of E0-E3 have none
     assert not any("cpu.json" in p for p in problems(tmp_path))

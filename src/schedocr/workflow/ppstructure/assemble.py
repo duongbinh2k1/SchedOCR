@@ -1,22 +1,11 @@
-"""PP-StructureV3 page assembly, with PaddleX's own layout-parsing code (PaddleX 3.7.2).
+"""PP-StructureV3 page assembly with PaddleX's own layout-parsing code (PaddleX 3.7.2), so a page
+matches the reference pipeline given the same model outputs. Only pure-Python parts of PaddleX
+are imported (no Paddle); that takes seconds, so only the assembly processes load this module.
 
-Reading order (``xycut_enhanced``), grouping lines into blocks, title levels, filling table
-cells with OCR text and Markdown formatting are PaddleX's, so a page assembled here matches
-the reference pipeline given the same model outputs. This module only translates: the
-page's task outputs become the dicts PaddleX expects, and its result becomes a
-:class:`~schedocr.workflow.base.PageDocument`. Only pure-Python parts of PaddleX are
-imported (no Paddle); importing them takes seconds, so this module is loaded only in the
-assembly processes.
-
-PaddleX's assembly calls a text recognizer on crops of the page (a line straddling two
-blocks is read again per block; a block with no detected line is read whole). Here the
-recognizer answers from the page's ``assembly`` recognition tasks and notes every crop it
-cannot answer; the page then comes back as :class:`NeedsTasks` and is assembled again once
-the planner has run them.
-
-As in ``PPStructureV3.predict``, embedded images are gathered from the original page and
-everything else (including extra recognitions) sees the page with formula regions painted
-white.
+PaddleX calls a text recognizer on crops of the page, such as a line that straddles two blocks.
+Here it answers from the page's ``assembly`` tasks, and the crops it cannot answer become
+:class:`NeedsTasks`. As in ``PPStructureV3.predict``, embedded images come from the original page
+and everything else sees it with formula regions painted white.
 """
 
 from __future__ import annotations
@@ -62,7 +51,7 @@ from schedocr.workflow.base import (
 from schedocr.workflow.ppstructure.inputs import paint_white
 from schedocr.workflow.ppstructure.workflow import MASK_ATTR, TABLE_LABELS, clip
 
-# A recognition task assembly asked for carries this attribute.
+# Marks the recognition tasks that assembly asked for.
 ASSEMBLY_ATTR = "assembly"
 # paddlex/configs/pipelines/PP-StructureV3.yaml (3.7.2).
 MARKDOWN_IGNORE_LABELS = (
@@ -89,10 +78,10 @@ ROLES = {
     **dict.fromkeys(MARKDOWN_IGNORE_LABELS, Role.MARGIN),
 }
 TEXT_REC_SCORE_THRESH = 0.0
-JPEG_QUALITY = 90  # of the figures cut from a page
+JPEG_QUALITY = 90
 # ``SortQuadBoxes``: lines whose top-left corners are this close in y form one row.
 SAME_ROW_PX = 10
-# What an unanswered recognition returns: below any threshold, so PaddleX discards it.
+# Scored below any threshold, so PaddleX discards it.
 _UNANSWERED: dict[str, Any] = {"rec_text": "", "rec_score": -1.0}
 
 _MODEL_SETTINGS: dict[str, Any] = {
@@ -116,8 +105,6 @@ class _Line:
 
 @dataclass(frozen=True, slots=True)
 class _Parts:
-    """A page's outputs, sorted by what assembly does with them."""
-
     regions: tuple[Region, ...]
     lines: tuple[_Line, ...]
     tables: tuple[tuple[Box, TableOutput], ...]
@@ -137,8 +124,7 @@ class PaddleXAssembler:
             "boxes": [
                 {"label": r.label, "score": r.score, "coordinate": list(map(float, r.box))}
                 for r in parts.regions
-                # PaddleX gives the n-th table region the n-th table result: a table region
-                # that got no task (nothing of it inside the page) must not take a place
+                # PaddleX pairs the n-th table region and result: skip regions without a task
                 if r.label not in TABLE_LABELS or clip(r.box, page_box) is not None
             ]
         }
@@ -201,7 +187,7 @@ class PaddleXAssembler:
         )
         markdown = result.markdown
         text = str(markdown["markdown_texts"])
-        # PaddleX also hands over the crops of tables and formulas, which nothing links to
+        # PaddleX also returns crops of tables and formulas, which nothing links to
         images = {
             _name(path): _jpeg(img)
             for path, img in markdown["markdown_images"].items()
@@ -211,14 +197,12 @@ class PaddleXAssembler:
 
 
 def _jpeg(image: Any) -> bytes:
-    """A PIL image, encoded."""
     out = io.BytesIO()
     image.save(out, format="JPEG", quality=JPEG_QUALITY)
     return out.getvalue()
 
 
 def _name(path: str) -> str:
-    """The name of a figure PaddleX links at ``path``."""
     name = path.rpartition("/")[2]
     if path != figure_link(name):
         raise ValueError(f"PaddleX links a figure at {path}, not at {figure_link(name)}")
@@ -293,7 +277,7 @@ class _Recognizer:
         return {"rec_text": answer.text, "rec_score": answer.score}
 
     def _box_of(self, crop: np.ndarray) -> Box:
-        """The page box a crop was sliced from: PaddleX slices views of (a copy of) the page."""
+        """A crop's box, from its memory offset: PaddleX slices views of the page or a copy."""
         root = crop
         while isinstance(root.base, np.ndarray):
             root = root.base
@@ -320,7 +304,6 @@ def _row_sorted(lines: Sequence[_Line]) -> list[_Line]:
 
 
 def _ocr_result(lines: Sequence[_Line], image: Image) -> OCRResult:
-    """The page's OCR as PaddleX's OCR pipeline returns it (``text_type: general``)."""
     kept = [ln for ln in _row_sorted(lines) if ln.score >= TEXT_REC_SCORE_THRESH]
     polys = [np.asarray(ln.polygon, dtype=np.int32) for ln in kept]
     return OCRResult(
@@ -362,8 +345,7 @@ def _tables(
     formulas: Sequence[dict[str, Any]],
     imgs_in_doc: Sequence[dict[str, Any]],
 ) -> list[Any]:
-    """Cells filled with the page's OCR, formulas (as ``$...$``) and image placeholders,
-    as PP-StructureV3's table step with end-to-end structure models does."""
+    """Cells filled as PP-StructureV3's table step does with end-to-end structure models."""
     if not tables:
         return []
     contents = copy.deepcopy(ocr)

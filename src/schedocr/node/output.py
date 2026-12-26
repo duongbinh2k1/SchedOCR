@@ -1,4 +1,4 @@
-"""A node sink writing finished pages: Markdown and figures per page, a JSON line per page."""
+"""A node sink that writes finished pages: Markdown, figures and a JSON line per page."""
 
 from __future__ import annotations
 
@@ -17,20 +17,19 @@ INDEX = "documents.jsonl"
 
 
 def file_name(stem: str, ending: str = "") -> str:
-    """``stem`` and ``ending``; the stem is cut if a file name cannot be that long."""
+    """``stem`` plus ``ending``, the stem cut to the longest file name allowed."""
     room = MAX_NAME_BYTES - len(ending.encode())
     return stem.encode()[:room].decode(errors="ignore") + ending
 
 
 def markdown_name(ref: PageRef, added: str = "") -> str:
-    """The Markdown file of a page, named after its source (scoring tools match on it), with
-    ``added`` where another page has that name."""
+    """The Markdown file of a page, named after its source because scoring tools match on it."""
     number = f"_{ref.index}" if ref.path.suffix.lower() == ".pdf" else ""
     return file_name(ref.path.stem, f"{number}{added}.md")
 
 
 def relink(markdown: str, page: int, figures: Iterable[str]) -> str:
-    """The Markdown of page ``page``, its figures linked as in a document of several pages."""
+    """The page's Markdown with its figures linked as in a document of several pages."""
     for name in figures:
         markdown = markdown.replace(figure_link(name), figure_link(name, page))
     return markdown
@@ -38,27 +37,23 @@ def relink(markdown: str, page: int, figures: Iterable[str]) -> str:
 
 @dataclass(frozen=True, slots=True)
 class _Held:
-    file: str  # within the job
+    file: str
     index: int
     doc: PageDocument
     record: dict[str, object]
 
 
 class DocumentWriter:
-    """``out/pages/<job>/<source>.md``, its figures under ``out/pages/<job>/imgs/<page
-    index>/``, and ``out/documents.jsonl`` (every page, with its blocks), written when the
-    job is done; a failed job leaves nothing. Pages are named after their source file, within
-    their job; a second page of a job with the same name gets ``~<page index>`` added.
-
-    ``out`` must hold no documents yet: job ids start again with every server, so a second one
-    would write over the first one's."""
+    """Writes ``out/pages/<job>/<source>.md``, figures in ``imgs/<page index>/`` beside it, and
+    ``out/documents.jsonl`` when a job is done; a failed job leaves nothing. ``out`` must hold no
+    documents yet, as job ids start again with every server."""
 
     def __init__(self, out: Path, source: Callable[[Page], PageRef]) -> None:
         self._pages = out / "pages"
         self._source = source
         self._pages.mkdir(parents=True, exist_ok=True)
         self._index = (out / INDEX).open("x", encoding="utf-8")
-        self._held: dict[str, list[_Held]] = {}  # per job still running: its pages so far
+        self._held: dict[str, list[_Held]] = {}  # per running job: its pages so far
 
     def on_event(self, event: Event) -> None:
         if event.ev not in (Ev.JOB_DONE, Ev.JOB_FAILED):

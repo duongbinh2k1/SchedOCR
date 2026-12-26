@@ -36,7 +36,6 @@ class DatasetPage:
 
 
 def load_pages(root: Path) -> list[DatasetPage]:
-    """Every annotated page, in annotation order."""
     with (root / ANNOTATIONS).open(encoding="utf-8") as f:
         records = json.load(f)
     pages = []

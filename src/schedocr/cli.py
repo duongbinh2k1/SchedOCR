@@ -149,7 +149,7 @@ def profile(
     typer.echo(f"wrote {out}")
 
 
-# Options shared by parse and serve: what node to start.
+# Options shared by parse and serve.
 Budget = Annotated[float, typer.Option(help="VRAM budget per worker, GiB.")]
 Workers = Annotated[int, typer.Option(min=1, help="GPU worker processes, each with the budget.")]
 Policy = Annotated[str, typer.Option(help="Policy preset: P (default), B1 or B0.")]
@@ -159,7 +159,7 @@ Overrides = Annotated[
 
 
 def _new_output(out: Path | None) -> Path | None:
-    """Say at once, not after the models are loaded, that ``DocumentWriter`` will refuse it."""
+    """Refuse a used folder here, before the models are loaded."""
     from schedocr.node.output import INDEX
 
     if out is not None and (out / INDEX).exists():
@@ -180,7 +180,6 @@ def _node_config(
     model_dir: Path,
     plugins: list[str] | None,
 ) -> NodeConfig:
-    """What the options of ``parse`` and ``serve`` ask for."""
     from schedocr.node.build import NodeConfig
     from schedocr.planner.policies import resolve_switches
 
@@ -259,7 +258,7 @@ def parse(
                 page = Page(PageId(f"{job_id}-p{i}"), job_id, i, info.width, info.height)
                 refs[page.page_id] = info.ref
                 pages.append(page)
-            # in the order given: FIFO keeps jobs whole, not interleaved page by page
+            # arrival times in the order given, so that FIFO does not interleave the jobs
             arrivals.append(Arrival(0, Job.arrive(job_id, tuple(pages), n)))
         out.mkdir(parents=True, exist_ok=True)
         node = stack.enter_context(start_node(cfg, lambda page: reader.render(refs[page.page_id])))

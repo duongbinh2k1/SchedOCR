@@ -1,5 +1,3 @@
-"""``schedocr parse`` end to end on the fake runtime, and the options it refuses."""
-
 from __future__ import annotations
 
 import os
@@ -86,7 +84,7 @@ def test_a_document_with_the_longest_name_is_written(tmp_path: Path, good: Path)
 def test_a_folder_that_holds_documents_is_refused_at_once(tmp_path: Path, command: str) -> None:
     (tmp_path / INDEX).write_text("{}\n")
     files = ["a.png"] if command == "parse" else []
-    # without a catalog, so that nothing real is started if it is not refused
+    # without a catalog, nothing real starts if it is not refused
     args = [command, *files, "--out", str(tmp_path), "--catalog", str(tmp_path / "none.yaml")]
     r = CliRunner().invoke(app, args, env={"COLUMNS": "300"})
     assert r.exit_code == 2

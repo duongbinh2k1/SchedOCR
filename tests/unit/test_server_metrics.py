@@ -1,5 +1,3 @@
-"""The metrics of a server, and who reads them."""
-
 from __future__ import annotations
 
 import re
@@ -80,7 +78,7 @@ def test_prometheus_counts_what_the_events_say() -> None:
         "schedocr_pages_to_assemble 2.0",
         "schedocr_assembly_seconds_count 1.0",
         "schedocr_worker_restarts_total 1.0",
-        'schedocr_job_latency_seconds_count{size="long"} 0.0',  # there before any long job
+        'schedocr_job_latency_seconds_count{size="long"} 0.0',
     ]:
         assert line in text, line
 
@@ -107,7 +105,7 @@ def test_requests_are_counted_by_route_method_and_status() -> None:
     text = metrics.scrape()[0].decode()
     assert 'schedocr_http_requests_total{method="GET",route="/metrics",status="200"} 1.0' in text
     assert 'schedocr_http_requests_total{method="other",route="/jobs",status="405"} 1.0' in text
-    assert "_created" not in text  # no series beside each counter that nothing reads
+    assert "_created" not in text  # no unused series beside each counter
 
 
 def test_device_memory_and_utilisation_come_from_nvml_when_scraped() -> None:
@@ -115,7 +113,7 @@ def test_device_memory_and_utilisation_come_from_nvml_when_scraped() -> None:
         nvmlDeviceGetMemoryInfo=lambda h: SimpleNamespace(used=3, total=16),
         nvmlDeviceGetUtilizationRates=lambda h: SimpleNamespace(gpu=37),
     )
-    device = _DeviceMemory(99)  # no such GPU: then given a fake one
+    device = _DeviceMemory(99)
     device._nvml, device._handle = nvml, object()
     got = {f.name: f.samples[0].value for f in device.collect()}
     assert got == {
