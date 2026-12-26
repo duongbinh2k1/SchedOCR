@@ -40,7 +40,8 @@ MAX_RESTARTS = 3  # per worker, within any RESTART_WINDOW_NS
 RESTART_WINDOW_NS = 3600 * NS_PER_S
 # Work pending and nothing happening this long: the run stops with an error, not a hang.
 STALL_NS = 300_000_000_000
-# The same while a worker runs a command: one batch may take minutes, a hung one never ends.
+# The same while a worker runs a command, which may take minutes; one that hangs ends its
+# process before that (worker/process.py), so this is for a process that cannot even end.
 RUN_STALL_NS = 1_800_000_000_000
 # Queue lengths are reported (a ``queues`` event) when they change, at most this often.
 QUEUES_EVERY_NS = NS_PER_S
@@ -289,7 +290,9 @@ class Node:
                 self._assembly_crashed.add(page.page_id)
                 self._suspects.append((item.page, item.attempt))
                 return
-            self._fail(page.job_id, f"assembly of {page.page_id}: {e!r}")
+            # a crash says nothing of its cause here: the process's last words are in the log
+            why = "its process died twice (see the server log)" if crashed(e) else repr(e)
+            self._fail(page.job_id, f"assembly of {page.page_id}: {why}")
             return
         if item.alone:  # assembled alone without killing its process: cleared
             self._assembly_crashed.discard(page.page_id)

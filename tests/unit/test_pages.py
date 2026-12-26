@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import struct
 from pathlib import Path
 
 import cv2
 import numpy as np
 import pymupdf
 import pytest
+from PIL import Image as PILImage
 
 from schedocr.core.ids import JobId, PageId
 from schedocr.core.jobs import Page
@@ -155,3 +157,77 @@ def test_a_page_that_cannot_be_read_is_named_without_its_folder(tmp_path: Path) 
     (tmp_path / "bad.png").write_bytes(b"not a PNG")
     with pytest.raises(ValueError, match=r"^cannot read bad\.png$"):
         render(PageRef(tmp_path / "bad.png"))
+
+
+def tiff(path: Path, *more: dict[int, int], end: int = 0) -> Path:
+    """A 50 x 30 page, then a directory with each of ``more`` (tag -> value), whose images
+    nobody could decode; the last one points to ``end`` as the next."""
+    PILImage.new("RGB", (50, 30)).save(path)
+    data = bytearray(path.read_bytes())
+    [at] = struct.unpack_from("<I", data, 4)
+    for tags in more:
+        link = at + 2 + 12 * struct.unpack_from("<H", data, at)[0]
+        at = len(data)
+        struct.pack_into("<I", data, link, at)
+        data += struct.pack("<H", len(tags))
+        for tag, value in sorted(tags.items()):
+            data += struct.pack("<HHII", tag, 4, 1, value)
+        data += bytes(4)
+    end = struct.unpack_from("<I", data, 4)[0] if end == FIRST else end
+    struct.pack_into("<I", data, at + 2 + 12 * struct.unpack_from("<H", data, at)[0], end)
+    path.write_bytes(data)
+    return path
+
+
+SIZE = {256: 50, 257: 30}
+FIRST = -1  # ``end``: the first directory
+
+
+@pytest.mark.parametrize(
+    "more",
+    [
+        [SIZE],
+        [{**SIZE, 254: 2}],  # said to be a page
+        [{**SIZE, 259: 34712}],  # in a compression PIL does not know
+        [{**SIZE, 254: 1}, SIZE],  # after a smaller copy of the first
+    ],
+)
+def test_a_tiff_of_several_pages_is_refused_not_cut_to_its_first(
+    tmp_path: Path, more: list[dict[int, int]]
+) -> None:
+    with pytest.raises(ValueError, match="a TIFF of several pages"):
+        describe(tiff(tmp_path / "a.tif", *more))
+
+
+@pytest.mark.parametrize(
+    ("more", "end"),
+    [
+        ([], 0),
+        ([{**SIZE, 254: 1, 259: 34712}], 0),  # a smaller copy, however it is packed
+        ([{**SIZE, 254: 4}, {**SIZE, 254: 5}], 0),  # masks
+        ([{**SIZE, 255: 2}], 0),  # a smaller copy, by the tag of old
+        ([], 10**6),  # the next page would be past the end of the file
+        ([], 9),  # or in the middle of something else
+        ([], FIRST),  # or the first again
+        ([{**SIZE, 254: 1}], FIRST),
+    ],
+)
+def test_a_tiff_of_one_page_is_read_whatever_comes_with_it(
+    tmp_path: Path, more: list[dict[int, int]], end: int
+) -> None:
+    [info] = describe(tiff(tmp_path / "a.tif", *more, end=end))
+    assert (info.width, info.height) == (50, 30)
+    assert render(info.ref).shape == (30, 50, 3)
+
+
+def test_a_tiff_written_by_pil_and_a_long_one_are_told_quickly(tmp_path: Path) -> None:
+    first, second = PILImage.new("RGB", (50, 30)), PILImage.new("RGB", (40, 30))
+    for big in (False, True):
+        path = tmp_path / f"{big}.tif"
+        first.save(path, save_all=True, append_images=[second], big_tiff=big)
+        with pytest.raises(ValueError, match="a TIFF of several pages"):
+            describe(path)
+        first.save(path, big_tiff=big)
+        assert len(describe(path)) == 1
+    with pytest.raises(ValueError, match="a TIFF of several pages"):
+        describe(tiff(tmp_path / "copies.tif", *[{**SIZE, 254: 1}] * 101))

@@ -203,6 +203,54 @@ def test_a_job_that_kills_workers_fails_alone_and_the_workers_come_back(tmp_path
     assert len(died) >= 2 and len(restarted) == len(died)
 
 
+def test_a_job_that_hangs_a_worker_fails_alone(tmp_path: Path) -> None:
+    # nothing in Python could interrupt it: the process ends itself, and is replaced
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml", hang_on="j1")
+    p = ProcessPool(
+        [
+            WorkerConfig(WorkerId(n), catalog, None, runtime="fake", plugins=("fakes",),
+                         command_timeout_s=0.5)
+            for n in ("w0", "w1")
+        ]
+    )  # fmt: skip
+    log = tmp_path / "events.jsonl"
+    try:
+        finished = run(p, catalog, log)
+    finally:
+        p.close()
+    assert {str(o.page.job_id) for o, _ in finished} == {"j0", "j2"}
+    assert [e["job"] for e in read_events(log, Ev.JOB_FAILED)] == ["j1"]
+    assert all("exited with 1" in e["reason"] for e in read_events(log, Ev.WORKER_DIED))
+
+
+def test_a_load_may_take_longer_than_a_batch(tmp_path: Path) -> None:
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml", load_s=0.6)
+    p = ProcessPool([WorkerConfig(WorkerId("w0"), catalog, None, runtime="fake",
+                                  plugins=("fakes",), command_timeout_s=0.3)])  # fmt: skip
+    log = tmp_path / "events.jsonl"
+    try:
+        finished = run(p, catalog, log, jobs=1)
+    finally:
+        p.close()
+    assert len(finished) == 2 and not list(read_events(log, Ev.WORKER_DIED))
+
+
+def test_a_page_that_hangs_its_assembly_fails_its_job_alone(tmp_path: Path) -> None:
+    catalog = fakes.fake_catalog(tmp_path / "models.yaml", workflow="ppstructure-fake")
+    p = pool(catalog, ["w0"])
+    assembly = ProcessAssembly(
+        "ppstructure-hang-j1", processes=2, plugins=("fakes", "hanging_assembly"), timeout_s=0.5
+    )
+    log = tmp_path / "events.jsonl"
+    try:
+        finished = run(p, catalog, log, assembly=assembly)
+    finally:
+        p.close()
+    assert sorted(str(o.page.job_id) for o, _ in finished) == ["j0", "j0", "j2", "j2"]
+    [failed] = read_events(log, Ev.JOB_FAILED)
+    assert failed["job"] == "j1" and "its process died twice" in failed["reason"]
+
+
 def test_a_run_with_no_worker_left_stops_with_an_error(tmp_path: Path) -> None:
     import pytest
 

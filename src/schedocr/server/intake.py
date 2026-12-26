@@ -25,8 +25,13 @@ SUFFIXES = frozenset({".pdf", *IMAGE_SUFFIXES})
 MAX_NAME_BYTES = 255  # the file system's limit (names are kept in the spool)
 MAX_PAGES = 1000  # per job
 # A page is decoded whole in memory (3 bytes a pixel). OmniDocBench's largest page is 145 M
-# pixels (a 10142 x 14342 scan); an A4 PDF page at the rendering dpi is about 4 M.
+# pixels (a 10142 x 14342 scan); an A4 PDF page at the rendering dpi is about 2 M.
 MAX_PAGE_PIXELS = 200_000_000
+# A job's pages may all be in memory at once, in the node and again in each worker: under
+# earliest deadline first a job's pages all go through one model before the next is loaded
+# (03-design §3.4). So this is about 500 A4 pages, and 3 GB of host memory in the node and in
+# each worker. It is per job: large jobs with close deadlines add up.
+MAX_JOB_PIXELS = 1_000_000_000
 
 
 class RejectedError(ValueError):
@@ -107,6 +112,7 @@ class Intake:
     ) -> tuple[list[Page], dict[PageId, PageRef]]:
         pages: list[Page] = []
         refs: dict[PageId, PageRef] = {}
+        pixels = 0
         for n, upload in enumerate(uploads):
             name = Path(upload.name).name  # no directories from the client
             if not name or Path(name).suffix.lower() not in SUFFIXES:
@@ -131,6 +137,14 @@ class Intake:
                 index = len(pages)
                 if index >= MAX_PAGES:
                     raise RejectedError(413, f"a job is at most {MAX_PAGES} pages")
+                pixels += info.width * info.height
+                if pixels > MAX_JOB_PIXELS:
+                    raise RejectedError(
+                        413,
+                        f"a job is at most {MAX_JOB_PIXELS // 10**6} megapixels, all pages "
+                        f"together (page {index + 1} is past it): split it, and send each part "
+                        "once the one before is done",
+                    )
                 page = Page(PageId(f"{job_id}-p{index}"), job_id, index, info.width, info.height)
                 pages.append(page)
                 refs[page.page_id] = info.ref

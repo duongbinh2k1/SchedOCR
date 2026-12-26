@@ -277,6 +277,15 @@ def test_sizes_are_capped_before_the_node_sees_a_job(
     monkeypatch.setattr(intake, "MAX_PAGE_PIXELS", 10**9)
     monkeypatch.setattr(intake, "MAX_PAGES", 1)
     assert s.post("a.png", "b.png", job="many").status_code == 413  # type: ignore[attr-defined]
+    monkeypatch.setattr(intake, "MAX_PAGES", 1000)
+    # each page (30 x 20) is small enough; two of them together are not
+    monkeypatch.setattr(intake, "MAX_JOB_PIXELS", 900)
+    assert s.post("a.png", job="light").status_code == 202  # type: ignore[attr-defined]
+    s.queue.poll(0)
+    s.event(Ev.JOB_FAILED, job="light", latency_ns=1, reason="x")
+    s.store.forget("light")
+    r: Any = s.post("a.png", "b.png", job="heavy")
+    assert r.status_code == 413 and "page 2 is past it" in r.json()["error"]
     # a body of unknown size is refused before it is read
     r = s.http.post("/jobs", content=iter([b"x"]), headers={"content-type": "multipart/form-data"})
     assert r.status_code == 411
@@ -733,9 +742,10 @@ def test_page_views_are_drawn_in_another_process_and_outlive_its_death(tmp_path:
             with pytest.raises(ValueError, match="cannot read"):  # the page's own fault
                 await views.draw(PageRef(tmp_path / "none.png"), 15)
             assert views._pool is not None
-            [process] = processes_of(views._pool)
-            assert process.pid not in (None, os.getpid())
-            os.kill(process.pid or 0, signal.SIGKILL)
+            pids = [p.pid for p in processes_of(views._pool)]  # one, or two if it was slow
+            assert pids and os.getpid() not in pids
+            for pid in pids:
+                os.kill(pid or 0, signal.SIGKILL)
             with pytest.raises(BrokenProcessPool):
                 while True:  # until its death is noticed
                     await views.draw(page, 15)

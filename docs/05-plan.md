@@ -84,6 +84,7 @@ Kept here so that none of it is mistaken for done.
 
 - Formula quality by CDM (rendered formulas): only edit distance was scored (04 §4.8, D-28).
 - Fixed batches without the recovery policy, all else as P: the E2 cell mixes the two effects (04 §4.8).
+- A bound on the work the preference for a resident model may put first (03-design §3.4): without one, all pages of a job are in memory at once, and an urgent job may wait for a long one's whole work on a model.
 - More than one trace per experiment, and more than one run per cell in E1.
 - The stock pipeline as a baseline: B0 and B1 already batch across pages.
 - Recovery from a dead worker under load: covered by tests only, no worker died in an experiment.

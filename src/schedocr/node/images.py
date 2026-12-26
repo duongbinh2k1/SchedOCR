@@ -4,7 +4,9 @@ Decoding happens in a small thread pool: pages are
 read ahead in arrival order, at most ``READ_AHEAD`` of them not yet asked for, and a page a
 worker needs that is not decoding yet is decoded in threads of its own, not queued behind
 the read-ahead; the loop only waits if it is not decoded yet. Images are
-released when their page is done, so memory follows the pages in flight, not the backlog.
+released when their page is done, so memory follows the pages in flight, not the backlog;
+but under earliest deadline first those can be all the pages of a job, or of several with
+close deadlines (03-design §3.4), which is why the server's intake limits a job's pixels.
 """
 
 from __future__ import annotations

@@ -36,3 +36,9 @@ def test_fixed_split_without_decoders_shares_everything() -> None:
     v = view(2)
     v = PlacementView(v.workers, v.kinds, v.head_kinds, frozenset())
     assert FixedSplit().initial(v) == Shared().initial(v)
+
+
+def test_a_decoder_every_page_starts_with_is_not_set_apart() -> None:
+    # a worker of its own would have each page's first step wait behind the other decoders
+    v = PlacementView(view(2).workers, ALL, frozenset({L, D}), frozenset({L, F}))
+    assert FixedSplit().initial(v) == {WorkerId("w0"): frozenset({F}), WorkerId("w1"): ALL - {F}}

@@ -7,13 +7,17 @@ Ctrl-C to it.
 
 from __future__ import annotations
 
+import faulthandler
 import logging
 import multiprocessing
 import os
 import signal
+import sys
 import threading
 import time
+from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager, nullcontext
 from multiprocessing.process import BaseProcess
 
 CHECK_EVERY_S = 1.0
@@ -48,6 +52,21 @@ def exit_with_parent(check_every_s: float = CHECK_EVERY_S) -> None:
         os._exit(1)
 
     threading.Thread(target=watch, name="exit-with-parent", daemon=True).start()
+
+
+@contextmanager
+def time_limit(seconds: float) -> Iterator[None]:
+    """For a call in a child process that may hang in a library, where no Python code could
+    interrupt it: past ``seconds`` the process ends at once (status 1), with every thread's
+    traceback on stderr, and whoever started it deals with a dead process as after any
+    crash. One at a time per process."""
+    # a process started with its stderr closed has none
+    with open(os.devnull, "w") if sys.stderr is None else nullcontext(sys.stderr) as out:
+        faulthandler.dump_traceback_later(seconds, exit=True, file=out)
+        try:
+            yield
+        finally:
+            faulthandler.cancel_dump_traceback_later()
 
 
 def stop_pool(pool: ProcessPoolExecutor, timeout_s: float) -> None:
