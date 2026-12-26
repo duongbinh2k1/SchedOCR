@@ -2,39 +2,28 @@
 
 ``ProcessAssembly`` assembles pages in CPU processes (the assembler may take seconds per page
 and import heavy libraries; it must not stall the GPU loop). ``InlineAssembly`` assembles in
-the calling thread (tests, debugging). Both return futures the loop polls. A future fails
-with an error for which :func:`crashed` is true when the process holding its page died; the
-page itself may not be the one that killed it. An assembly that hangs ends its process
-(``ASSEMBLY_TIMEOUT_S``), so it counts as such a death.
+the calling thread (tests, debugging). Both return futures the loop polls.
 """
 
 from __future__ import annotations
 
-import importlib
-import logging
-import multiprocessing as mp
-import os
 import time
 from collections.abc import Sequence
-from concurrent.futures import Future, ProcessPoolExecutor
-from concurrent.futures.process import BrokenProcessPool
+from concurrent.futures import Future
 from dataclasses import dataclass
+from functools import partial
 from typing import Protocol
 
+from schedocr import timeouts
 from schedocr.core.contracts import Image
-from schedocr.lifecycle import start_child, stop_pool, time_limit
+from schedocr.processes import Processes
 from schedocr.workflow.base import Assembler, NeedsTasks, PageDocument, PageOutputs
 
-log = logging.getLogger(__name__)
 _assembler: Assembler | None = None  # one per assembly process
-_timeout_s = 0.0  # the same for every page of the process
 
-# for one page: seconds are usual (8 s at most in E0-E3); well below the node's stall limits
-# (loop.py), which see only that nothing at all happens
-ASSEMBLY_TIMEOUT_S = 120.0
-STOP_TIMEOUT_S = 5.0  # for idle processes to exit when closing, before they are terminated
-WARM_UP_TIMEOUT_S = 300.0  # each process loads its workflow's assembler (seconds)
-PING_S = 0.2
+# a page whose process dies is assembled once more, in a new one: it may have been killed
+TRIES = 2
+STOP_TIMEOUT_S = 5.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,11 +40,6 @@ class Assembly(Protocol):
     def submit(self, page: PageOutputs, image: Image, final: bool) -> Future[Assembled]: ...
 
     def close(self) -> None: ...
-
-
-def crashed(error: BaseException) -> bool:
-    """The page's assembly failed because its process died, not because of the page alone."""
-    return isinstance(error, BrokenProcessPool)
 
 
 class InlineAssembly:
@@ -83,74 +67,38 @@ class ProcessAssembly:
         workflow: str,
         processes: int = 2,
         plugins: Sequence[str] = (),
-        timeout_s: float = ASSEMBLY_TIMEOUT_S,
+        timeout_s: float = timeouts.ASSEMBLY_S,
     ) -> None:
-        self._processes = processes
-        self._args = (workflow, tuple(plugins), timeout_s)
-        self._pool = self._new_pool()
-
-    def _new_pool(self) -> ProcessPoolExecutor:
-        return ProcessPoolExecutor(
-            self._processes,
-            mp_context=mp.get_context("spawn"),
-            initializer=_init,
-            initargs=self._args,
+        self._processes = Processes(
+            "assembly",
+            processes,
+            timeout_s=timeout_s,
+            tries=TRIES,
+            init=partial(_init, workflow, tuple(plugins)),
         )
 
     def warm_up(self) -> None:
-        """Start every process (each loads its workflow's assembler) before the clock does."""
-        pids: set[int] = set()
-        give_up = time.monotonic() + WARM_UP_TIMEOUT_S
-        while len(pids) < self._processes:
-            if time.monotonic() > give_up:
-                raise RuntimeError(
-                    f"only {len(pids)} of {self._processes} assembly processes started"
-                )
-            # slow pings, as many as processes: one that has started takes one, so a process
-            # still loading its assembler answers in a later round
-            pings = [self._pool.submit(_ping) for _ in range(self._processes)]
-            try:
-                pids |= {f.result(timeout=max(0.0, give_up - time.monotonic())) for f in pings}
-            except TimeoutError:
-                continue  # reported above
+        self._processes.warm_up(timeouts.ASSEMBLY_START_S)
 
     def submit(self, page: PageOutputs, image: Image, final: bool) -> Future[Assembled]:
-        try:
-            return self._pool.submit(_assemble, page, image, final)
-        except BrokenProcessPool:
-            # a process died (killed, or crashed on a page): the pages it held failed with
-            # it; later pages go to fresh processes
-            log.warning("an assembly process died; starting the assembly processes again")
-            stop_pool(self._pool, STOP_TIMEOUT_S)
-            self._pool = self._new_pool()
-            return self._pool.submit(_assemble, page, image, final)
+        return self._processes.submit(_assemble, page, image, final)
 
     def close(self) -> None:
-        stop_pool(self._pool, STOP_TIMEOUT_S)
+        self._processes.close(STOP_TIMEOUT_S)
 
 
-def _ping() -> int:
-    time.sleep(PING_S)
-    return os.getpid()
-
-
-def _init(workflow: str, plugins: tuple[str, ...], timeout_s: float) -> None:
-    global _assembler, _timeout_s
-    from schedocr.plugins import load_builtin
+def _init(workflow: str, plugins: tuple[str, ...]) -> None:
+    global _assembler
+    from schedocr.plugins import load_plugins
     from schedocr.workflow.base import workflows
 
-    start_child()
-    load_builtin()
-    for module in plugins:
-        importlib.import_module(module)
+    load_plugins(plugins)
     _assembler = workflows.get(workflow)().assembler()
-    _timeout_s = timeout_s
 
 
 def _assemble(page: PageOutputs, image: Image, final: bool) -> Assembled:
     assert _assembler is not None, "assembly process not initialised"
-    with time_limit(_timeout_s):
-        return _timed(_assembler, page, image, final)
+    return _timed(_assembler, page, image, final)
 
 
 def _timed(assembler: Assembler, page: PageOutputs, image: Image, final: bool) -> Assembled:

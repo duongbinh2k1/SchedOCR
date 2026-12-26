@@ -3,7 +3,6 @@ uses, on inputs taken from real pages, and the result is saved as a profile."""
 
 from __future__ import annotations
 
-import importlib
 import json
 import logging
 from collections.abc import Iterable, Mapping, Sequence
@@ -18,6 +17,8 @@ from schedocr.core.jobs import Task
 from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ModelProfile, ProfileSet
 from schedocr.core.units import GIB, MIB
+from schedocr.models.base import runtime_of
+from schedocr.plugins import load_plugins
 from schedocr.profiling.build import ModelReport, profile_model
 from schedocr.profiling.inputs import collect_tasks, page_paths
 from schedocr.profiling.measure import Profiler, load_model
@@ -47,7 +48,6 @@ class SessionConfig:
     seed: int = 0
     device_index: int = 0
     model_dir: Path = defaults.MODEL_DIR
-    runtime: str = "paddle"
     plugins: tuple[str, ...] = ()  # extra plugin modules (another runtime or adapters)
     kinds: tuple[TaskKind, ...] = ()  # empty: every kind the workflow has
 
@@ -153,14 +153,10 @@ def _update(
 
 def _start(cfg: SessionConfig) -> tuple[Catalog, Workflow, Runtime]:
     """The catalog, its workflow and a configured runtime, as a worker process has them."""
-    from schedocr.plugins import load_builtin
-
-    load_builtin()
-    for module in cfg.plugins:
-        importlib.import_module(module)
+    load_plugins(cfg.plugins)
     catalog = load_catalog(cfg.catalog)
     workflow = workflows.get(catalog.workflow)()
-    runtime = runtimes.get(cfg.runtime)(
+    runtime = runtimes.get(runtime_of(catalog))(
         device_index=cfg.device_index, model_dir=cfg.model_dir.resolve()
     )
     runtime.configure(BudgetSplit(PROFILE_BUDGET_BYTES, CONTEXT_ESTIMATE_BYTES))

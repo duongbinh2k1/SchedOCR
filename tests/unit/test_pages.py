@@ -95,9 +95,9 @@ def test_a_page_whose_decoding_hangs_fails_instead_of_holding_up_the_node(
     import threading
     import time
 
-    from schedocr.node import images as module
+    from schedocr import timeouts
 
-    monkeypatch.setattr(module, "READ_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(timeouts, "PAGE_READ_S", 0.2)
     stuck = threading.Event()
 
     def read(page: Page) -> np.ndarray:

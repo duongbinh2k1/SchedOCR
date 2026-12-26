@@ -15,18 +15,20 @@ from collections.abc import Iterable, Sequence
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 
+from schedocr import timeouts
 from schedocr.core.commands import Command, Run, WorkerDied
 from schedocr.core.contracts import Image
 from schedocr.core.events import Ev, Event
 from schedocr.core.ids import JobId, PageId, WorkerId
 from schedocr.core.jobs import Job, Page
 from schedocr.core.units import NS_PER_S, Clock
-from schedocr.node.assembly import Assembled, Assembly, crashed
+from schedocr.node.assembly import Assembled, Assembly
 from schedocr.node.images import PageImages
-from schedocr.node.pool import WorkerPool
+from schedocr.node.pool import News, StartFailed, WorkerPool, WorkerStarted
 from schedocr.node.sinks import NodeSink
 from schedocr.node.sources import JobSource
 from schedocr.planner.planner import Planner
+from schedocr.processes import ProcessDiedError
 from schedocr.worker.protocol import Request
 from schedocr.workflow.base import NeedsTasks, PageOutputs
 
@@ -35,14 +37,6 @@ IDLE_WAIT_MS = 50
 # While pages are being assembled, the loop looks at them this often.
 ASSEMBLY_POLL_MS = 5
 MAX_ASSEMBLY_ATTEMPTS = 3
-# A worker that dies is replaced at most this many times (02-architecture §2.5).
-MAX_RESTARTS = 3  # per worker, within any RESTART_WINDOW_NS
-RESTART_WINDOW_NS = 3600 * NS_PER_S
-# Work pending and nothing happening this long: the run stops with an error, not a hang.
-STALL_NS = 300_000_000_000
-# The same while a worker runs a command, which may take minutes; one that hangs ends its
-# process before that (worker/process.py), so this is for a process that cannot even end.
-RUN_STALL_NS = 1_800_000_000_000
 # Queue lengths are reported (a ``queues`` event) when they change, at most this often.
 QUEUES_EVERY_NS = NS_PER_S
 
@@ -81,7 +75,6 @@ class _Assembling:
     page: PageOutputs
     attempt: int
     future: Future[Assembled]
-    alone: bool = False  # its process died once: nothing else is assembled meanwhile
 
 
 class Node:
@@ -105,11 +98,6 @@ class Node:
         self._assembling: list[_Assembling] = []
         self._queues: dict[str, object] = {}  # last reported (QUEUES)
         self._queues_at = -QUEUES_EVERY_NS
-        # pages whose assembly process died once: assembled again alone, and a second
-        # death fails their job
-        self._assembly_crashed: set[PageId] = set()
-        self._to_assemble: list[tuple[PageOutputs, int]] = []  # ready, with their attempt
-        self._suspects: list[tuple[PageOutputs, int]] = []  # to assemble again, one by one
         self._start = 0
         self._restarts: dict[WorkerId, list[int]] = {}  # when each worker was restarted
         self._progress_ns = 0  # when something last happened
@@ -144,41 +132,41 @@ class Node:
             # a worker that is running a command, or warming up after a restart, may be
             # silent for minutes
             busy = self._planner.running or self._pool.starting
-            limit = RUN_STALL_NS if busy else STALL_NS
-            if not self._planner.idle and now - self._progress_ns > limit:
+            limit_s = timeouts.BUSY_STALL_S if busy else timeouts.STALL_S
+            if not self._planner.idle and now - self._progress_ns > limit_s * NS_PER_S:
                 self._flush()
                 state = self._planner.describe()
                 self._record(Event(Ev.STALLED, now, {"state": state}))
-                raise RuntimeError(f"no progress for {limit // 10**9} s: {state}")
-            results = self._pool.receive(self._wait_ms(source, now))
-            # restarts first: a worker that died again right after its start is then dead
-            # to the planner as well, and restarted again
-            for worker, failure in self._pool.started():
-                if failure is None:
-                    self._planner.worker_restarted(worker, self._now())
-                else:
-                    # still dead to the planner; seen in the event log and the metrics, and
-                    # tried again while the worker has restarts left
-                    reason = f"did not start: {failure}"
-                    self._record(
-                        Event(Ev.WORKER_DIED, self._now(), {"worker": worker, "reason": reason})
-                    )
-                    self._restart(worker)
-                self._progress_ns = self._now()
-            for result in results:
-                self._planner.on_result(result, self._now())
-                if isinstance(result, WorkerDied):
-                    self._restart(result.worker)  # the others go on while it warms up
-                self._progress_ns = self._now()
+                raise RuntimeError(f"no progress for {limit_s} s: {state}")
+            for news in self._pool.receive(self._wait_ms(source, now)):
+                self._heard(news)
         self._flush()
         self._report_queues(self._now(), force=True)
         self._record(Event(Ev.RUN_END, self._now()))
 
+    def _heard(self, news: News) -> None:
+        now = self._now()
+        self._progress_ns = now
+        match news:
+            case WorkerStarted():
+                self._planner.worker_restarted(news.worker, now)
+            case StartFailed():
+                # still dead to the planner; seen in the event log and the metrics, and tried
+                # again while the worker has restarts left
+                reason = f"did not start: {news.reason}"
+                self._record(Event(Ev.WORKER_DIED, now, {"worker": news.worker, "reason": reason}))
+                self._restart(news.worker)
+            case WorkerDied():
+                self._planner.on_result(news, now)
+                self._restart(news.worker)  # the others go on while it warms up
+            case _:
+                self._planner.on_result(news, now)
+
     def _restart(self, worker: WorkerId) -> None:
         self._shipping.lost(worker)
-        now = self._now()
-        recent = [t for t in self._restarts.get(worker, []) if now - t < RESTART_WINDOW_NS]
-        if len(recent) >= MAX_RESTARTS:
+        now, window = self._now(), timeouts.RESTART_WINDOW_S * NS_PER_S
+        recent = [t for t in self._restarts.get(worker, []) if now - t < window]
+        if len(recent) >= timeouts.MAX_RESTARTS:
             return  # it keeps dying: left down (a server stays up on its other workers)
         self._restarts[worker] = [*recent, now]
         self._pool.restart(worker)
@@ -240,31 +228,11 @@ class Node:
                 continue  # its job failed
             attempt = self._attempts.get(page.page.page_id, 0) + 1
             self._attempts[page.page.page_id] = attempt
-            self._to_assemble.append((page, attempt))
-        self._start_assemblies()
-
-    def _start_assemblies(self) -> None:
-        """Hand ready pages to assembly. A page whose process died is assembled again alone,
-        once the others in flight have finished, and nothing else starts until it is done:
-        if it kills its process again, no other page dies with it (as for workers, §2.5)."""
-        if any(item.alone for item in self._assembling):
-            return
-        while self._suspects and not self._assembling:
-            self._start_assembly(*self._suspects.pop(0), alone=True)
-        if self._suspects or any(item.alone for item in self._assembling):
-            return
-        ready, self._to_assemble = self._to_assemble, []
-        for page, attempt in ready:
-            self._start_assembly(page, attempt, alone=False)
-
-    def _start_assembly(self, page: PageOutputs, attempt: int, *, alone: bool) -> None:
-        if not self._live(page.page):
-            return  # its job failed while the page waited
-        image = self._image(page.page)
-        if image is None:
-            return
-        future = self._assembly.submit(page, image, final=attempt >= MAX_ASSEMBLY_ATTEMPTS)
-        self._assembling.append(_Assembling(page, attempt, future, alone))
+            image = self._image(page.page)
+            if image is None:
+                continue  # and with it its job
+            future = self._assembly.submit(page, image, final=attempt >= MAX_ASSEMBLY_ATTEMPTS)
+            self._assembling.append(_Assembling(page, attempt, future))
 
     def _collect_assembled(self) -> None:
         done: list[_Assembling] = []
@@ -285,17 +253,9 @@ class Node:
         try:
             done = item.future.result()
         except Exception as e:
-            if crashed(e) and page.page_id not in self._assembly_crashed:
-                # its process died, maybe over another page: once more, alone
-                self._assembly_crashed.add(page.page_id)
-                self._suspects.append((item.page, item.attempt))
-                return
-            # a crash says nothing of its cause here: the process's last words are in the log
-            why = "its process died twice (see the server log)" if crashed(e) else repr(e)
+            why = str(e) if isinstance(e, ProcessDiedError) else repr(e)
             self._fail(page.job_id, f"assembly of {page.page_id}: {why}")
             return
-        if item.alone:  # assembled alone without killing its process: cleared
-            self._assembly_crashed.discard(page.page_id)
         more = len(done.result.requests) if isinstance(done.result, NeedsTasks) else 0
         self._record(
             Event(
@@ -332,21 +292,20 @@ class Node:
     def _release(self, page_id: PageId) -> None:
         self._pages.pop(page_id, None)
         self._attempts.pop(page_id, None)
-        self._assembly_crashed.discard(page_id)
         self._images.release(page_id)
         self._shipping.finished(page_id)
 
     def _report_queues(self, now: int, *, force: bool = False) -> None:
-        """What waits where: tasks per kind for the GPU; pages handed to assembly (being
-        assembled, or queued for a free process) and pages held back from it (one assembled
-        alone after its process died). Only when it changed, and at most once per
+        """What waits where: tasks per kind for the GPU, pages being assembled and pages that
+        wait for a free assembly process. Only when it changed, and at most once per
         ``QUEUES_EVERY_NS``."""
         if not force and now - self._queues_at < QUEUES_EVERY_NS:
             return
+        taken = sum(a.future.running() or a.future.done() for a in self._assembling)
         queues = {
             "tasks": {str(k): n for k, n in self._planner.queued().items()},
-            "assembling": len(self._assembling),
-            "to_assemble": len(self._to_assemble) + len(self._suspects),
+            "assembling": taken,
+            "to_assemble": len(self._assembling) - taken,
         }
         if queues == self._queues:
             return

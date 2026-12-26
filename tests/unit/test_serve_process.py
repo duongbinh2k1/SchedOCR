@@ -88,7 +88,7 @@ def test_ctrl_c_drains_without_killing_the_workers(
     cv2.imwrite(str(image), np.full((200, 300, 3), 255, np.uint8))
     events = tmp_path / "events.jsonl"
     # its page takes 2 s to assemble: the job is still in flight when the signal comes
-    args = ("--events", str(events), "--out", str(tmp_path / "o"), "--plugin", "slow_assembly")
+    args = ("--events", str(events), "--out", str(tmp_path / "o"), "--plugin", "failing_assembly")
     proc, url = _start(tmp_path, monkeypatch, *args, workflow="ppstructure-slow")
     try:
         origin = httpx.get(f"{url}/info").json()["clock_origin_ns"]

@@ -473,6 +473,23 @@ def test_an_input_that_fails_alone_is_retried_under_p() -> None:
     assert Ev.OOM in evs and Ev.JOB_DONE in evs and Ev.JOB_FAILED not in evs
 
 
+@pytest.mark.parametrize("batch", ["fixed", "memory"])
+def test_an_input_that_failed_alone_joins_no_batch(batch: str) -> None:
+    # a failure of its batch would teach the model's cap and scale, not the input's floor (§3.5)
+    policies = make_policies(PROFILES, **{**BASELINES["P"], "batch": batch})
+    p = Planner(PPStructureV3(), PROFILES, USE, [WorkerSpec(W0, 1000, 50)], policies)
+    p.submit(job("a", arrival_ns=5, size=10), 5)
+    [load] = p.step(5)
+    p.on_result(execute(load), 6)
+    [run] = p.step(6)
+    assert isinstance(run, Run) and run.model.kind is TaskKind.LAYOUT
+    p.on_result(RunOom(run.worker, run.model, run.tasks), 7)
+    for name, arrival in (("b", 0), ("c", 1), ("d", 8)):  # due before and after a
+        p.submit(job(name, arrival_ns=arrival, size=10), 8)
+    layouts = [c for c in drive(p) if isinstance(c, Run) and c.model.kind is TaskKind.LAYOUT]
+    assert [[t.job_id for t in c.tasks] for c in layouts] == [["b", "c", "d"], ["a"]]
+
+
 def test_edf_lets_a_short_job_pass_a_long_one() -> None:
     p = planner("P")
     p.submit(job("long", pages=6, arrival_ns=0, size=10), 0)

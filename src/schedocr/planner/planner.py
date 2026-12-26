@@ -31,7 +31,7 @@ from schedocr.core.commands import (
 from schedocr.core.errors import ConfigError
 from schedocr.core.events import Ev, Event
 from schedocr.core.ids import JobId, PageId, TaskId, WorkerId
-from schedocr.core.jobs import Job
+from schedocr.core.jobs import Job, Task
 from schedocr.core.kinds import ModelKey, TaskKind
 from schedocr.core.profile import ProfileSet
 from schedocr.planner.coverage import Coverage
@@ -98,18 +98,9 @@ class Planner:
         self._book = JobBook(workflow, policies.ordering, self._emit, self._forget)
         self._coverage = Coverage(workflow.kinds)
         self._stats = KindStats()
-        # Free memory when each worker's current batch was sent (for OOM floors).
-        self._room: dict[WorkerId, int] = {}
         # tasks that were running when a worker died: run alone after that; a second death
         # fails their job (02-architecture §2.5)
         self._crashed: set[TaskId] = set()
-        # per worker, the free memory at which loading a model ran out of memory: it is
-        # loaded there again only with more room; an OOM with the most room the worker can
-        # get may be transient and is retried once (§3.7). Forgotten when the model loads
-        # there or the worker restarts.
-        self._load_floor: dict[tuple[WorkerId, ModelKey], int] = {}
-        # the most room at which a load was granted its one more try
-        self._tried_at: dict[tuple[WorkerId, ModelKey], int] = {}
         self._place(policies.placement.initial(self._placement_view()), 0)
 
     # --- inputs -------------------------------------------------------------------------
@@ -128,8 +119,8 @@ class Planner:
                 worker.resident[result.model] = self._profiles[result.model].weights_bytes
                 worker.last_used_ns[result.model] = now_ns
                 # it loaded: an earlier load OOM here says nothing about the next load
-                self._load_floor.pop((worker.worker_id, result.model), None)
-                self._tried_at.pop((worker.worker_id, result.model), None)
+                worker.load_floor.pop(result.model, None)
+                worker.load_tried_at.pop(result.model, None)
                 self._emit(
                     Ev.LOAD,
                     now_ns,
@@ -164,7 +155,6 @@ class Planner:
         if worker.running is None:
             raise ValueError(f"{worker_id} runs nothing")
         worker.running = None
-        self._room.pop(worker_id, None)
 
     def worker_restarted(self, worker_id: WorkerId, now_ns: int) -> None:
         """The node replaced a dead worker's process: it runs its former kinds again, empty."""
@@ -174,8 +164,8 @@ class Planner:
         worker.alive = True
         worker.running = None
         # a new process: what failed to load in the old one says nothing about it
-        self._load_floor = {k: v for k, v in self._load_floor.items() if k[0] != worker_id}
-        self._tried_at = {k: v for k, v in self._tried_at.items() if k[0] != worker_id}
+        worker.load_floor.clear()
+        worker.load_tried_at.clear()
         self._emit(Ev.WORKER_RESTARTED, now_ns, worker=worker_id)
         self._place(self._coverage.restarted(worker_id, self._workers), now_ns)
 
@@ -253,22 +243,17 @@ class Planner:
         oom = self._policies.oom
         room = worker.free_bytes()
         window = self._book.peek(kind, self._policies.batching.window(model, oom.cap(model)))
-        if window[0].task_id in self._crashed:
-            window = window[:1]  # it was running when a worker died: alone, to isolate it
-        else:
-            window = [t for t in window if t.task_id not in self._crashed]
+        window = window[:1] if self._alone(window[0]) else [t for t in window if not self._alone(t)]
         tasks = self._policies.batching.select(model, window, room, oom)
         if not tasks or oom.floor(window[0].task_id) >= room:
             # the head alone is expected not to fit (by the batching's estimate, or because
             # it already ran out of memory with this much room, whatever the batching): make
-            # room, else try it alone anyway (OOM handling decides what a failure means;
-            # every batching runs a head with a floor alone)
+            # room, else try it alone anyway (OOM handling decides what a failure means)
             victim = self._policies.residency.victim(worker, model, self._next_use)
             if victim is not None:
                 return Evict(worker.worker_id, victim)
             tasks = tasks or window[:1]
         self._book.take(kind, tasks)
-        self._room[worker.worker_id] = room
         worker.last_used_ns[model] = now_ns
         self._emit(
             Ev.BATCH_START,
@@ -279,6 +264,12 @@ class Planner:
             room_bytes=room,
         )
         return Run(worker.worker_id, model, tuple(tasks))
+
+    def _alone(self, task: Task) -> bool:
+        """A task that failed before runs in no batch with others: one that was running when
+        a worker died, to find out which it was; one that ran out of memory alone (it has a
+        floor), as it would again with company."""
+        return task.task_id in self._crashed or self._policies.oom.floor(task.task_id) > 0
 
     def _next_kind(self, worker: WorkerState) -> TaskKind | None:
         """The ordering's choice among the kinds with work that the worker may run."""
@@ -321,7 +312,7 @@ class Planner:
 
     def _cannot_load(self, worker: WorkerState, model: ModelKey) -> bool:
         """Loading ``model`` ran out of memory twice with the most room the worker can get."""
-        return self._load_floor.get((worker.worker_id, model), -1) >= self._most_room(worker)
+        return worker.load_floor.get(model, -1) >= self._most_room(worker)
 
     def _left_to_others(self, worker: WorkerState, kind: TaskKind) -> bool:
         """The kind's model cannot load here, but another live worker of the kind may load
@@ -336,8 +327,7 @@ class Planner:
 
     def _fits(self, worker: WorkerState, model: ModelKey) -> bool:
         free = worker.free_bytes()
-        floor = self._load_floor.get((worker.worker_id, model), -1)
-        return self._profiles[model].weights_bytes <= free and free > floor
+        return self._profiles[model].weights_bytes <= free > worker.load_floor.get(model, -1)
 
     def _models_of(self, worker: WorkerState) -> list[ModelKey]:
         return [self._use[k] for k in sorted(worker.kinds)]
@@ -369,7 +359,6 @@ class Planner:
     # --- results ------------------------------------------------------------------------
 
     def _run_done(self, worker: WorkerState, result: RunDone, now_ns: int) -> None:
-        self._room.pop(worker.worker_id, None)
         self._emit(
             Ev.BATCH_DONE,
             now_ns,
@@ -393,7 +382,7 @@ class Planner:
     def _run_oom(self, worker: WorkerState, result: RunOom, now_ns: int) -> None:
         """A batch is requeued with a smaller cap; an input alone is retried or fails its job,
         as the OOM handling decides (§3.7)."""
-        room = self._room.pop(worker.worker_id)  # set when its Run was sent
+        room = worker.free_bytes()  # as when its Run was sent: a busy worker loads nothing
         self._emit(
             Ev.OOM,
             now_ns,
@@ -422,13 +411,11 @@ class Planner:
         be transient: it is tried once more; a second such OOM means the model cannot load
         on this worker (§3.7)."""
         room = worker.free_bytes()
-        key = (worker.worker_id, result.model)
-        if room < self._most_room(worker):
-            self._load_floor[key] = room  # a load is sent only above its floor: never lower
-        elif self._tried_at.get(key, -1) >= room:
-            self._load_floor[key] = room
+        model = result.model
+        if room < self._most_room(worker) or worker.load_tried_at.get(model, -1) >= room:
+            worker.load_floor[model] = room  # a load is sent only above its floor: never lower
         else:
-            self._tried_at[key] = room  # once more; again if the most room grows later
+            worker.load_tried_at[model] = room  # once more; again if the most room grows later
         self._emit(
             Ev.OOM, now_ns, worker=worker.worker_id, model=str(result.model), size=0,
             room_bytes=room,
@@ -440,7 +427,6 @@ class Planner:
         worker.alive = False
         worker.resident.clear()
         worker.last_used_ns.clear()
-        self._room.pop(worker.worker_id, None)
         self._emit(Ev.WORKER_DIED, now_ns, worker=worker.worker_id, reason=died.reason)
         if isinstance(command, Run):
             again = []
@@ -503,13 +489,15 @@ class Planner:
                     "kinds": sorted(str(k) for k in w.kinds),
                     "resident": sorted(str(m) for m in w.resident),
                     "running": repr(w.running)[:200],
-                    "load_floors": {
-                        str(m): floor
-                        for (wid, m), floor in self._load_floor.items()
-                        if wid == w.worker_id
-                    },
+                    "load_floors": {str(m): f for m, f in w.load_floor.items()},
                 }
                 for w in self._workers.values()
             },
+            "batch_caps": {
+                str(m): cap
+                for m in self._use.values()
+                if (cap := self._policies.oom.cap(m)) is not None
+            },
+            "crash_suspects": sorted(self._crashed),
             **self._book.describe(),
         }

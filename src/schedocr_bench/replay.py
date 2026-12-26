@@ -36,7 +36,7 @@ from schedocr_bench.verdict import write_verdict
 log = logging.getLogger(__name__)
 
 READY_TIMEOUT_S = 900  # workers load and warm up a model each
-STOP_TIMEOUT_S = 300  # the workers stop one by one (up to a minute each)
+STOP_TIMEOUT_S = 300  # it finishes its jobs (none is left), then stops its workers
 SCRAPE_EVERY_S = 5.0
 
 
@@ -180,7 +180,6 @@ def serve_command(cfg: RunConfig, port: int) -> list[str]:
         "--assembly-processes", str(node.assembly_processes),
         "--device", str(node.device_index),
         "--model-dir", str(node.model_dir),
-        "--runtime", node.runtime,
         "--out", str(cfg.out),
         "--events", str(cfg.out / rundir.EVENTS),
         "--run-id", cfg.run_id,

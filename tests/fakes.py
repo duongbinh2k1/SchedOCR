@@ -183,6 +183,7 @@ def fake_catalog(
     hang_on: str | None = None,
     load_s: float = 0.0,
     workflow: str = "ppstructure-v3",
+    runtime: str = "fake",
 ) -> Path:
     """A catalog of fake models, one per kind, for the PP-StructureV3 workflow."""
     import yaml
@@ -190,7 +191,7 @@ def fake_catalog(
     models = {
         f"{k}/fake": {
             "adapter": "fake-model",
-            "runtime": "fake",
+            "runtime": runtime,
             "options": {
                 "kind": str(k),
                 **({"die_on": die_on} if die_on else {}),

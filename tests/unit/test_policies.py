@@ -15,7 +15,6 @@ from schedocr.planner.policies import (
     BasicOom,
     Edf,
     Fifo,
-    FixedBatch,
     Lookahead,
     Lru,
     MemoryAwareBatch,
@@ -116,15 +115,6 @@ def test_an_input_that_keeps_failing_alone_fails_its_job_after_a_bound() -> None
     assert results == [False] * (MAX_INPUT_OOMS - 1) + [True]
 
 
-def test_a_floored_input_runs_alone_and_only_with_more_room() -> None:
-    batching = MemoryAwareBatch(PROFILES)
-    oom = RecoverOom(PROFILES)
-    oom.input_failed(TaskId(1), room=500, most_room=1000)
-    assert batching.select(REC, [task(1), task(2)], room=500, oom=oom) == []
-    assert [t.task_id for t in batching.select(REC, [task(1), task(2)], 600, oom)] == [1]
-    assert [t.task_id for t in batching.select(REC, [task(2), task(1)], 600, oom)] == [2]
-
-
 def test_lookahead_evicts_the_model_needed_last() -> None:
     w = WorkerState(WorkerId("w0"), 1000, 0, frozenset(TaskKind))
     layout, det, formula, rec = (ModelKey(k, "m") for k in (L, D, F, R))
@@ -170,19 +160,6 @@ def test_recover_oom_forgets_finished_tasks() -> None:
     assert oom.floor(TaskId(1)) == 100
     oom.forget([TaskId(1)])
     assert oom.floor(TaskId(1)) == 0 and not oom.failures
-
-
-def test_fixed_batches_run_an_input_with_a_floor_alone() -> None:
-    # as memory-aware batching does (§3.5): a failure of its batch would teach the model's cap
-    # and scale, not the input's floor
-    p = profile()
-    profiles = ProfileSet("g", 0, [p])
-    oom = RecoverOom(profiles)
-    tasks = [Task(TaskId(i), TaskKind.TEXT_REC, PageId("p"), JobId("j"), 10, 10) for i in range(3)]
-    oom.input_failed(TaskId(1), room=500, most_room=900)  # task 1: floor 500
-    for room in (300, 600):
-        assert [t.task_id for t in FixedBatch(profiles).select(p.model, tasks, room, oom)] == [0, 2]
-    assert [t.task_id for t in FixedBatch(profiles).select(p.model, tasks[1:], 600, oom)] == [1]
 
 
 @pytest.mark.parametrize("make", [BasicOom, lambda: RecoverOom(PROFILES)])

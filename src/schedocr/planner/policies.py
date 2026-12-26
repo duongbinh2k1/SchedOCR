@@ -236,7 +236,8 @@ class Batching(Protocol):
         self, model: ModelKey, candidates: Sequence[Task], room: int, oom: OomHandling
     ) -> list[Task]:
         """The batch to run, always led by ``candidates[0]`` (the head); empty when the head
-        alone is not expected to fit in ``room`` free bytes."""
+        alone is not expected to fit in ``room`` free bytes. A task that must run alone is
+        never offered with others (the planner sees to it)."""
         ...
 
 
@@ -246,9 +247,7 @@ def _limit(profile: ModelProfile, cap: int | None) -> int:
 
 @dataclass(frozen=True, slots=True)
 class FixedBatch:
-    """The profile's batch size in queue order, whatever the free memory (B0, B1). An input
-    with an OOM floor (§3.7, only under ``oom=recover``) runs alone, as with memory-aware
-    batching: it is never a mate, and a head with one takes none."""
+    """The profile's batch size in queue order, whatever the free memory (B0, B1)."""
 
     profiles: ProfileSet
 
@@ -258,10 +257,7 @@ class FixedBatch:
     def select(
         self, model: ModelKey, candidates: Sequence[Task], room: int, oom: OomHandling
     ) -> list[Task]:
-        head, *mates = candidates[: self.window(model, oom.cap(model))]
-        if oom.floor(head.task_id):
-            return [head]
-        return [head, *(t for t in mates if not oom.floor(t.task_id))]
+        return list(candidates[: self.window(model, oom.cap(model))])
 
 
 WINDOW_BATCHES = 4  # memory-aware batching chooses mates among this many batches' worth
@@ -285,9 +281,7 @@ class MemoryAwareBatch:
 
         def need(batch: Sequence[Task]) -> int:
             px = resize.batch_px([(t.width, t.height) for t in batch])
-            estimate = math.ceil(profile.activation_bytes(len(batch), px) * oom.scale(model))
-            floors = [oom.floor(t.task_id) for t in batch]
-            return max(estimate, max(floors) + 1) if any(floors) else estimate
+            return math.ceil(profile.activation_bytes(len(batch), px) * oom.scale(model))
 
         def likeness(t: Task) -> float:
             w, h = resize.resized(t.width, t.height)
@@ -296,8 +290,6 @@ class MemoryAwareBatch:
         head = candidates[0]
         if need([head]) > room:
             return []
-        if oom.floor(head.task_id):
-            return [head]  # an input with a floor runs alone
         target = likeness(head)
         position = {t.task_id: i for i, t in enumerate(candidates)}
         mates = sorted(
@@ -308,8 +300,7 @@ class MemoryAwareBatch:
         for mate in mates:
             if len(batch) >= limit:
                 break
-            # an input with a floor runs alone
-            if not oom.floor(mate.task_id) and need([*batch, mate]) <= room:
+            if need([*batch, mate]) <= room:
                 batch.append(mate)
         return batch
 

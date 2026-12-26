@@ -79,7 +79,6 @@ def test_a_profiling_session_loads_its_plugins_and_builds_their_runtime(
         pages=tmp_path,
         out=tmp_path / "p.yaml",
         gpu="none",
-        runtime="fake",
         plugins=("fakes",),
     )
     _, _, runtime = session._start(cfg)
@@ -117,7 +116,6 @@ def test_profiling_some_kinds_needs_a_profile_to_update(tmp_path: Path) -> None:
         pages=tmp_path,
         out=tmp_path / "missing.yaml",
         gpu="none",
-        runtime="fake",
         kinds=(TaskKind.FORMULA,),
     )
     with pytest.raises(FileNotFoundError, match="updates an existing profile"):
@@ -135,7 +133,6 @@ def test_profiling_some_kinds_keeps_to_the_profile_s_gpu(tmp_path: Path) -> None
         pages=tmp_path,
         out=out,
         gpu="gpu B",
-        runtime="fake",
         kinds=(TaskKind.FORMULA,),
     )
     with pytest.raises(ValueError, match="labelled 'gpu A', not --gpu 'gpu B'"):
@@ -184,7 +181,6 @@ def test_a_session_stops_on_a_kind_with_no_input_before_measuring_anything(
         pages=tmp_path,
         out=tmp_path / "p.yaml",
         gpu="none",
-        runtime="fake",
     )
     with pytest.raises(ValueError, match=r"no input for .*layout.* in 3 pages"):
         session.run_session(cfg)
