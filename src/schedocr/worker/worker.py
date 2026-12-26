@@ -94,10 +94,6 @@ class Worker:
             raise ValueError(f"{cmd.model} is already loaded on {self.worker_id}")
         entry = self._models[cmd.model]
         adapter = build_adapter(entry.adapter, entry.options)
-        if adapter.runtime != self._runtime.name:
-            raise ValueError(
-                f"{cmd.model} needs runtime {adapter.runtime}, not {self._runtime.name}"
-            )
         start, before = self._clock(), self._runtime.memory_stats().used_bytes
         try:
             adapter.load(self._runtime)

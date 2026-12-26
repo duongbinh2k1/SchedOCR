@@ -1,5 +1,5 @@
-"""Child processes (workers, assembly, page views) end with the node that started them, and leave
-Ctrl-C to it.
+"""What every child process (worker, assembly, page view) does: it ends with the node that
+started it, leaves Ctrl-C to it, and does not hang forever in a library.
 
 ``daemon=True`` only cleans up children when the node exits normally; a node killed at once
 (SIGKILL, a crash) would leave workers holding their VRAM and waiting for commands forever.
@@ -16,9 +16,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
-from concurrent.futures import ProcessPoolExecutor
 from contextlib import contextmanager, nullcontext
-from multiprocessing.process import BaseProcess
 
 CHECK_EVERY_S = 1.0
 
@@ -67,24 +65,3 @@ def time_limit(seconds: float) -> Iterator[None]:
             yield
         finally:
             faulthandler.cancel_dump_traceback_later()
-
-
-def stop_pool(pool: ProcessPoolExecutor, timeout_s: float) -> None:
-    """Stop the processes without waiting on one that is stuck in a page: closing after an
-    error (a hung assembler stalls the run) must not hang in turn. Idle ones have
-    ``timeout_s`` to exit before they are terminated."""
-    processes = processes_of(pool)
-    pool.shutdown(wait=False, cancel_futures=True)
-    give_up = time.monotonic() + timeout_s
-    for proc in processes:
-        proc.join(timeout=max(0.0, give_up - time.monotonic()))
-        if proc.is_alive():
-            proc.terminate()
-            proc.join(timeout=5)
-
-
-def processes_of(pool: ProcessPoolExecutor) -> list[BaseProcess]:
-    """The executor's processes. It does not expose them: this reads CPython's private
-    ``_processes`` (a dict by pid; None once shut down), which tests/unit/test_process_pool.py
-    checks, so a Python that changes it fails there and not in a run's cleanup."""
-    return list((getattr(pool, "_processes", None) or {}).values())

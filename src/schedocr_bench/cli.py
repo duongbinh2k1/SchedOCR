@@ -142,22 +142,24 @@ def _run_config(
     port: int = 0,
 ) -> RunConfig:
     """A run's configuration: a preset's policy switches, with ``--set`` overrides."""
+    from schedocr.core.units import gib_to_bytes
     from schedocr.node.build import NodeConfig
+    from schedocr.planner.policies import resolve_switches
     from schedocr_bench.replay import RunConfig
 
     try:
-        node = NodeConfig.from_policy(
-            policy,
-            set_ or (),
-            catalog=catalog,
-            profile=profile,
-            budget_gib=budget_gib,
-            workers=workers,
-            assembly_processes=assembly_processes,
-            device_index=device,
-        )
+        switches = resolve_switches(policy, set_ or ())
     except ValueError as e:
         raise typer.BadParameter(str(e)) from None
+    node = NodeConfig(
+        catalog=catalog,
+        profile=profile,
+        budget_bytes=gib_to_bytes(budget_gib),
+        workers=workers,
+        switches=switches,
+        assembly_processes=assembly_processes,
+        device_index=device,
+    )
     return RunConfig(
         node=node,
         out=out,

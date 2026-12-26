@@ -42,16 +42,11 @@ class Ready:
 
 @dataclass(frozen=True, slots=True)
 class Stop:
-    """Exit; the reply is ``Stopped``. The process frees its device memory as it ends."""
-
-
-@dataclass(frozen=True, slots=True)
-class Stopped:
-    pass
+    """Exit, without a reply. The process frees its device memory as it ends."""
 
 
 Message = Request | Ping | Stop
-Reply = Result | Ready | Stopped
+Reply = Result | Ready
 
 
 def encode(message: Message | Reply) -> bytes:
@@ -59,7 +54,7 @@ def encode(message: Message | Reply) -> bytes:
 
 
 _MESSAGE_TYPES = (Request, Ping, Stop)
-_REPLY_TYPES = (*get_args(Result), Ready, Stopped)
+_REPLY_TYPES = (*get_args(Result), Ready)
 
 
 def decode_message(data: bytes) -> Message:

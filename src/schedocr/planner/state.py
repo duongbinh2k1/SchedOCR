@@ -39,6 +39,11 @@ class WorkerState:
     kinds: frozenset[TaskKind]  # the kinds it may run (placement)
     resident: dict[ModelKey, int] = field(default_factory=dict)  # model → weights bytes
     last_used_ns: dict[ModelKey, int] = field(default_factory=dict)
+    # the free memory at which loading a model ran out of memory: it is loaded here again
+    # only with more room. An OOM with the most room the worker can get may be transient and
+    # is retried once (§3.7). Both forgotten when the model loads or the worker restarts.
+    load_floor: dict[ModelKey, int] = field(default_factory=dict)
+    load_tried_at: dict[ModelKey, int] = field(default_factory=dict)  # its one more try
     running: Command | None = None
     alive: bool = True
 

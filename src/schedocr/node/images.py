@@ -1,9 +1,9 @@
 """Page images for the node: decoded (``schedocr.pages``) and read ahead off the loop.
 
-Decoding happens in a small thread pool: pages are
-read ahead in arrival order, at most ``READ_AHEAD`` of them not yet asked for, and a page a
-worker needs that is not decoding yet is decoded in threads of its own, not queued behind
-the read-ahead; the loop only waits if it is not decoded yet. Images are
+Decoding happens in a small thread pool: pages are read ahead in arrival order, at most
+``READ_AHEAD`` of them not yet asked for, and a page a worker needs that is not decoding yet
+is decoded in threads of its own, not queued behind the read-ahead; the loop waits only if it
+is not decoded yet, and at most ``timeouts.PAGE_READ_S``. Images are
 released when their page is done, so memory follows the pages in flight, not the backlog;
 but under earliest deadline first those can be all the pages of a job, or of several with
 close deadlines (03-design §3.4), which is why the server's intake limits a job's pixels.
@@ -17,15 +17,13 @@ from collections.abc import Callable
 from concurrent.futures import Future
 from functools import partial
 
+from schedocr import timeouts
 from schedocr.core.contracts import Image
 from schedocr.core.ids import PageId
 from schedocr.core.jobs import Page
 
 READ_THREADS = 4
 READ_AHEAD = 16  # pages decoded before a worker needs them
-# a page not decoded by then fails its job: the loop waits for it, and a decoder that hangs
-# would hold up every worker (the loop's stall check cannot run meanwhile)
-READ_TIMEOUT_S = 300.0
 
 
 class _Decoders:
@@ -103,7 +101,7 @@ class PageImages:
             self._images[page.page_id] = self._now.submit(partial(self._checked, page))
         self._ahead.discard(page.page_id)
         self._fill()
-        return self._images[page.page_id].result(timeout=READ_TIMEOUT_S)
+        return self._images[page.page_id].result(timeout=timeouts.PAGE_READ_S)
 
     def release(self, page_id: PageId) -> None:
         self._waiting.pop(page_id, None)

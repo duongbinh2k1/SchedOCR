@@ -24,9 +24,9 @@ def _page() -> np.ndarray:
 
 
 def _parse() -> list[str]:
-    from schedocr.plugins import load_builtin
+    from schedocr.plugins import load_plugins
 
-    load_builtin()
+    load_plugins()
     from schedocr.config.loader import load_catalog
     from schedocr.core.commands import Load, Run, RunDone
     from schedocr.core.contracts import LayoutOutput, TextRecOutput

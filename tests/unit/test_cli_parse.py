@@ -29,8 +29,7 @@ def _parse(
     cmd = [
         sys.executable, "-m", "schedocr.cli", "parse", *map(str, files),
         "--out", str(tmp_path / "o"), "--catalog", str(catalog), "--profile", str(profiles),
-        "--budget-gib", "1", "--assembly-processes", "1", "--runtime", "fake",
-        "--plugin", "fakes", *extra,
+        "--budget-gib", "1", "--assembly-processes", "1", "--plugin", "fakes", *extra,
     ]  # fmt: skip
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(path), "NO_COLOR": "1", "COLUMNS": "200"}
     return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120)
@@ -63,7 +62,7 @@ def test_parse_says_which_document_failed_and_exits_1(tmp_path: Path, good: Path
 def test_a_model_for_another_runtime_is_refused(tmp_path: Path, good: Path) -> None:
     r = _parse(tmp_path, [good], catalog_runtime="other")
     assert r.returncode != 0
-    assert "needs runtime other, not fake" in r.stderr
+    assert "on runtime other: adapter fake-model is for" in r.stderr
 
 
 def test_no_workers_is_refused(tmp_path: Path, good: Path) -> None:

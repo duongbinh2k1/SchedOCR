@@ -722,13 +722,11 @@ def test_a_job_has_ended_for_clients_only_once_every_other_sink_is_done_with_it(
     assert order[-2:] == ["Spool", "JobStore"] and len(order) == 6
 
 
-def test_page_views_are_drawn_in_another_process_and_outlive_its_death(tmp_path: Path) -> None:
+def test_page_views_are_drawn_in_another_process(tmp_path: Path) -> None:
     import asyncio
     import os
-    import signal
-    from concurrent.futures.process import BrokenProcessPool
 
-    from schedocr.lifecycle import processes_of
+    from schedocr.processes import ProcessDiedError
     from schedocr.server.views import PageViews
 
     (tmp_path / "a.png").write_bytes(png())
@@ -736,28 +734,23 @@ def test_page_views_are_drawn_in_another_process_and_outlive_its_death(tmp_path:
 
     async def look() -> None:
         views = PageViews()
+        assert views._processes.children() == []  # a server nobody looks at has none
         try:
             data = await views.draw(page, 15)
             assert PILImage.open(io.BytesIO(data)).size == (15, 10)
+            assert os.getpid() not in {p.pid for p in views._processes.children()}
             with pytest.raises(ValueError, match="cannot read"):  # the page's own fault
                 await views.draw(PageRef(tmp_path / "none.png"), 15)
-            assert views._pool is not None
-            pids = [p.pid for p in processes_of(views._pool)]  # one, or two if it was slow
-            assert pids and os.getpid() not in pids
-            for pid in pids:
-                os.kill(pid or 0, signal.SIGKILL)
-            with pytest.raises(BrokenProcessPool):
-                while True:  # until its death is noticed
-                    await views.draw(page, 15)
-            assert await views.draw(page, 15) == data
-            assert views._pool is not None
-            last = processes_of(views._pool)
         finally:
             views.close()
-        give_up = time.monotonic() + 5  # the executor's thread reaps them, a moment later
-        while any(p.is_alive() for p in last):
-            assert time.monotonic() < give_up
-            time.sleep(0.01)
-        assert last
+
+    async def look_at_one_that_takes_forever() -> None:
+        views = PageViews(timeout_s=1e-6)
+        try:
+            with pytest.raises(ProcessDiedError):
+                await views.draw(page, 15)
+        finally:
+            views.close()
 
     asyncio.run(look())
+    asyncio.run(look_at_one_that_takes_forever())

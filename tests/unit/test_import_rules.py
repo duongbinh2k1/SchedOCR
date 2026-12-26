@@ -84,7 +84,7 @@ def test_loading_the_builtin_plugins_imports_no_framework() -> None:
     import sys
 
     code = (
-        "import sys; from schedocr.plugins import load_builtin; load_builtin(); "
+        "import sys; from schedocr.plugins import load_plugins; load_plugins(); "
         "print(sorted(m for m in ('paddle', 'paddleocr', 'paddlex', 'cv2') if m in sys.modules))"
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)

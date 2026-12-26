@@ -12,7 +12,8 @@ if TYPE_CHECKING:
 
 from schedocr import __version__
 from schedocr.config import defaults
-from schedocr.core.units import MIB, gib_to_bytes
+from schedocr.core.jobs import DEFAULT_SLO, Slo
+from schedocr.core.units import MIB, NS_PER_S, gib_to_bytes
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
@@ -84,14 +85,15 @@ def profile(
     out: Annotated[Path, typer.Argument(help="Profile YAML to write.")],
     pages: Annotated[Path, typer.Option(help="Page images to take model inputs from.")],
     catalog: Path = defaults.CATALOG,
-    gpu: Annotated[str, typer.Option(help="Recorded in the profile.")] = "RTX 5060 Ti 16GB",
+    gpu: Annotated[
+        str | None, typer.Option(help="The GPU's name in the profile (default: as NVML has it).")
+    ] = None,
     min_pages: Annotated[int, typer.Option(help="Pages to take inputs from, at least.")] = 30,
     min_per_kind: Annotated[int, typer.Option(help="Inputs per kind, at least.")] = 24,
     kind: Annotated[list[str] | None, typer.Option(help="Only these kinds.")] = None,
     seed: int = 0,
     device: int = 0,
     model_dir: Path = defaults.MODEL_DIR,
-    runtime: Annotated[str, typer.Option(hidden=True)] = "paddle",
     plugin: Annotated[list[str] | None, typer.Option(hidden=True)] = None,
     context_only: Annotated[
         bool, typer.Option(help="Only re-measure the worker's fixed cost of an existing profile.")
@@ -110,6 +112,7 @@ def profile(
         run_session,
         set_context,
     )
+    from schedocr.runtime.device import gpu_label
 
     try:
         kinds = tuple(dict.fromkeys(TaskKind(k) for k in kind or ()))
@@ -118,6 +121,8 @@ def profile(
         raise typer.BadParameter(f"{e} (known: {known})", param_hint="--kind") from None
     if context_only:
         check_context_target(out)  # before any GPU work
+    if (gpu := gpu or gpu_label(device)) is None:
+        raise typer.BadParameter("NVML does not name the GPU: give its name", param_hint="--gpu")
     log_to()
     cfg = SessionConfig(
         catalog=catalog,
@@ -129,7 +134,6 @@ def profile(
         seed=seed,
         device_index=device,
         model_dir=model_dir,
-        runtime=runtime,
         plugins=tuple(plugin or ()),
         kinds=kinds,
     )
@@ -176,27 +180,27 @@ def _node_config(
     assembly_processes: int,
     device: int,
     model_dir: Path,
-    runtime: str,
     plugins: list[str] | None,
 ) -> NodeConfig:
+    """What the options of ``parse`` and ``serve`` ask for."""
     from schedocr.node.build import NodeConfig
+    from schedocr.planner.policies import resolve_switches
 
     try:
-        return NodeConfig.from_policy(
-            policy,
-            overrides or (),
-            catalog=catalog,
-            profile=profile,
-            budget_gib=budget_gib,
-            workers=workers,
-            assembly_processes=assembly_processes,
-            device_index=device,
-            model_dir=model_dir,
-            runtime=runtime,
-            plugins=plugins or (),
-        )
+        switches = resolve_switches(policy, overrides or ())
     except ValueError as e:
         raise typer.BadParameter(str(e)) from None
+    return NodeConfig(
+        catalog=catalog,
+        profile=profile,
+        budget_bytes=gib_to_bytes(budget_gib),
+        workers=workers,
+        switches=switches,
+        assembly_processes=assembly_processes,
+        device_index=device,
+        model_dir=model_dir,
+        plugins=tuple(plugins or ()),
+    )
 
 
 @app.command()
@@ -213,7 +217,6 @@ def parse(
     assembly_processes: int = 2,
     device: int = 0,
     model_dir: Path = defaults.MODEL_DIR,
-    runtime: Annotated[str, typer.Option(hidden=True)] = "paddle",
     plugin: Annotated[list[str] | None, typer.Option(hidden=True)] = None,
 ) -> None:
     """Parse documents into Markdown, then exit (1 if any document failed)."""
@@ -251,7 +254,6 @@ def parse(
         assembly_processes=assembly_processes,
         device=device,
         model_dir=model_dir,
-        runtime=runtime,
         plugins=plugin,
     )
     out.mkdir(parents=True, exist_ok=True)
@@ -289,28 +291,26 @@ def serve(
     assembly_processes: int = 2,
     device: int = 0,
     model_dir: Path = defaults.MODEL_DIR,
-    runtime: Annotated[str, typer.Option(hidden=True)] = "paddle",
     plugin: Annotated[list[str] | None, typer.Option(hidden=True)] = None,
     exit_with_parent: Annotated[
         bool, typer.Option(help="Exit when the process that started this one is gone.")
     ] = False,
     slo_base_s: Annotated[
         float, typer.Option(help="A job's deadline: arrival + this + --slo-per-page-s x pages.")
-    ] = 10.0,
-    slo_per_page_s: Annotated[float, typer.Option(help="Deadline allowance per page.")] = 5.0,
+    ] = DEFAULT_SLO.base_ns / NS_PER_S,
+    slo_per_page_s: Annotated[
+        float, typer.Option(help="Deadline allowance per page.")
+    ] = DEFAULT_SLO.per_page_ns / NS_PER_S,
 ) -> None:
     """Serve parsing jobs over HTTP until interrupted (see server/app.py for the API)."""
-
     import math
 
-    from schedocr.core.jobs import Slo
-    from schedocr.core.units import NS_PER_S
     from schedocr.lifecycle import exit_with_parent as watch_parent
     from schedocr.server.run import ServeConfig, setup_logging
+    from schedocr.server.run import serve as run_server
 
     if exit_with_parent:
         watch_parent()
-    from schedocr.server.run import serve as run_server
 
     setup_logging()
     node = _node_config(
@@ -323,7 +323,6 @@ def serve(
         assembly_processes=assembly_processes,
         device=device,
         model_dir=model_dir,
-        runtime=runtime,
         plugins=plugin,
     )
     if not (0 <= slo_base_s < math.inf and 0 < slo_per_page_s < math.inf):

@@ -63,7 +63,6 @@ def test_a_trace_is_replayed_into_a_result_directory(
         budget_bytes=GIB,
         workers=2,
         switches=BASELINES["B1"],
-        runtime="fake",
         plugins=("fakes",),
         assembly_processes=1,
     )
@@ -112,7 +111,6 @@ def test_every_node_setting_reaches_the_server(tmp_path: Path) -> None:
         assembly_processes=5,
         device_index=7,
         model_dir=Path("mdir"),
-        runtime="rt",
         plugins=("plug",),
     )
     cmd = serve_command(RunConfig(node, out=tmp_path, pages_root=tmp_path), 1)
@@ -126,7 +124,6 @@ def test_every_node_setting_reaches_the_server(tmp_path: Path) -> None:
         "assembly_processes": args["--assembly-processes"] == "5",
         "device_index": args["--device"] == "7",
         "model_dir": args["--model-dir"] == "mdir",
-        "runtime": args["--runtime"] == "rt",
         "plugins": args["--plugin"] == "plug",
     }
     assert passed == {f.name: True for f in fields(NodeConfig)}
