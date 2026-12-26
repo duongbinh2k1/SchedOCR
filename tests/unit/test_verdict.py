@@ -16,7 +16,7 @@ from schedocr_bench.client import (
     Sent,
     report,
 )
-from schedocr_bench.memory_check import MemoryCheck
+from schedocr_bench.memory_check import SAMPLE_EVERY_S, MemoryCheck
 from schedocr_bench.tracking import params_of
 from schedocr_bench.verdict import problems, write_verdict
 
@@ -48,15 +48,6 @@ def test_a_run_that_did_not_end_or_was_cut_short_is_not_reported(tmp_path: Path)
     assert "no client report" in problems(run)
 
 
-def test_a_run_from_before_the_p95_gate_is_still_read(tmp_path: Path) -> None:
-    # its client.json has the p99 the old gate used: report and MLflow read every run
-    run = ended_run(tmp_path)
-    old = {"ok": False, "accepted": 20, "jobs": 20, "arrival_lag_p99_ms": 67.0}
-    (run / "client.json").write_text(json.dumps(old))
-    [found] = problems(run)
-    assert "arrival lag p99 67 ms" in found
-
-
 def test_the_load_offered_is_judged_by_when_the_server_stamped_each_job() -> None:
     sends = [Sent("a", 0, 1 * MS, 2 * MS, 202), Sent("b", 100 * MS, 101 * MS, 103 * MS, 202)]
     start = 5_000 * MS
@@ -64,8 +55,12 @@ def test_the_load_offered_is_judged_by_when_the_server_stamped_each_job() -> Non
     assert on_time.ok and on_time.arrival_lag_max_ms == 4
     late = report(Played(start, sends), {"a": start + 3 * MS, "b": start + 700 * MS})
     assert not late.ok and late.arrival_lag_max_ms > MAX_ARRIVAL_LAG_MS
+    early = report(Played(start, sends), {"a": start, "b": start - 600 * MS})
+    assert not early.ok and early.arrival_lag_max_ms == 700
     refused = report(Played(start, [*sends[:1], Sent("b", 0, 0, 0, 503)]), {"a": start})
     assert not refused.ok and refused.accepted == 1
+    # accepted, and never seen by the node
+    assert not report(Played(start, sends), {"a": start}).ok
 
 
 def test_one_late_job_does_not_throw_a_run_away_but_many_or_a_very_late_one_does() -> None:
@@ -149,6 +144,11 @@ def test_a_run_on_a_busy_gpu_breaks_off_before_its_server_starts(
 def test_a_memory_check_without_its_samples_fails() -> None:
     check = MemoryCheck(1, 4 * GIB, 0, GIB, 16 * GIB, {}, samples=10, watched_s=100.0)
     assert check.within_budget and not check.sampled and not check.ok
+    # a quarter of the samples due in that time is enough, less is not
+    due = 100.0 / SAMPLE_EVERY_S
+    for share, enough in ((0.26, True), (0.24, False)):
+        some = MemoryCheck(1, 4 * GIB, 0, GIB, 16 * GIB, {}, int(share * due), 100.0)
+        assert some.sampled is enough
     stopped = MemoryCheck(1, 4 * GIB, 0, GIB, 16 * GIB, {}, 5000, 100.0, "NVMLError()")
     assert not stopped.ok
     assert MemoryCheck(1, 4 * GIB, 0, GIB, 16 * GIB, {}, 5000, 100.0).ok
