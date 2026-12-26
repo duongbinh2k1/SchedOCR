@@ -18,7 +18,7 @@ from schedocr_bench.client import (
 )
 from schedocr_bench.memory_check import SAMPLE_EVERY_S, MemoryCheck
 from schedocr_bench.tracking import params_of
-from schedocr_bench.verdict import problems, write_verdict
+from schedocr_bench.verdict import DISTURBED, Outcome, outcome, problems, write_verdict
 
 MS = 1_000_000
 
@@ -36,6 +36,21 @@ def test_a_problem_known_only_during_the_run_stays_with_it(tmp_path: Path) -> No
     assert write_verdict(run, ["the server exited with 1"]) == ["the server exited with 1"]
     assert problems(run) == ["the server exited with 1"]  # as report and MLflow see it
     assert json.loads((run / "verdict.json").read_text())["ok"] is False
+
+
+def test_a_run_turns_out_reported_or_not_and_the_first_two_reasons_ask_for_another_try(
+    tmp_path: Path,
+) -> None:
+    run = ended_run(tmp_path)
+    assert outcome(run) == Outcome.CRASHED  # no verdict: it never came to its end
+    write_verdict(run)
+    assert outcome(run) == Outcome.REPORTED
+    write_verdict(run, ["the server exited with 1"])
+    assert outcome(run) == Outcome.UNREPORTED
+    (run / "cpu.json").write_text('{"ok": false}')
+    assert write_verdict(run) == [DISTURBED] and outcome(run) == Outcome.DISTURBED
+    write_verdict(run, ["the run broke off: x"], broke_off=True)
+    assert outcome(run) == Outcome.CRASHED
 
 
 def test_a_run_that_did_not_end_or_was_cut_short_is_not_reported(tmp_path: Path) -> None:
@@ -110,8 +125,8 @@ def test_a_run_that_breaks_off_still_gets_a_verdict(
     monkeypatch.setattr(replay_module, "_start_run", lambda trace, cfg: cfg.out.mkdir())
     cfg = SimpleNamespace(out=tmp_path / "run", watch_memory=False)
     found = replay_module.replay(None, cfg)  # type: ignore[arg-type]
-    assert found[0].startswith("CRASHED: RuntimeError('the server was not ready')")
-    assert json.loads((tmp_path / "run" / "verdict.json").read_text())["ok"] is False
+    assert found[0] == "the run broke off: RuntimeError('the server was not ready')"
+    assert outcome(tmp_path / "run") == Outcome.CRASHED
 
 
 def test_a_run_on_a_busy_gpu_breaks_off_before_its_server_starts(
@@ -137,7 +152,9 @@ def test_a_run_on_a_busy_gpu_breaks_off_before_its_server_starts(
         out=tmp_path / "run", watch_memory=True, node=SimpleNamespace(device_index=0)
     )
     found = replay_module.replay(None, cfg)  # type: ignore[arg-type]
-    assert found[0].startswith("CRASHED: GpuBusyError('the GPU is busy: processes use 2048 MiB")
+    assert found[0].startswith(
+        "the run broke off: GpuBusyError('the GPU is busy: processes use 2048 MiB"
+    )
     assert not served  # no server was started on it
 
 
@@ -167,4 +184,4 @@ def test_a_taken_port_breaks_the_run_off_before_any_server_starts(
         port = taken.getsockname()[1]
         cfg = SimpleNamespace(out=tmp_path / "run", watch_memory=False, port=port)
         found = replay_module.replay(None, cfg)  # type: ignore[arg-type]
-    assert found[0].startswith("CRASHED") and f"port {port} is taken" in found[0]
+    assert outcome(tmp_path / "run") == Outcome.CRASHED and f"port {port} is taken" in found[0]

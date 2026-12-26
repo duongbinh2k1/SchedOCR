@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from schedocr_bench import rundir
 from schedocr_bench.provenance import provenance
 from schedocr_bench.verdict import problems
 
@@ -33,14 +34,13 @@ WORKERS = 3
 
 def pages_of(run: Path) -> dict[str, Path]:
     """The Markdown file of each distinct image of the run, by the image's file name."""
-    argv = json.loads((run / "config.json").read_text(encoding="utf-8"))["argv"]
-    trace = Path(argv[argv.index("replay") + 1])
+    trace = Path(str(rundir.trace_of(rundir.read(run, rundir.CONFIG))))
     pages: dict[str, Path] = {}
     for line in trace.read_text(encoding="utf-8").splitlines():
         job = json.loads(line)
         for page in job.get("pages", []):
             image = Path(page["path"])
-            pages.setdefault(image.name, run / "pages" / job["job"] / f"{image.stem}.md")
+            pages.setdefault(image.name, run / rundir.PAGES / job["job"] / f"{image.stem}.md")
     return pages
 
 

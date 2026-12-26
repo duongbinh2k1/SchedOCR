@@ -1,23 +1,19 @@
 """One run of the bench: a trace replayed against a fresh server, into a result directory.
-
-``out/`` gets ``config.json`` (the resolved run configuration), ``events.jsonl`` (every
-decision and outcome, written by the server), ``pages/<job>/*.md`` and ``documents.jsonl``,
-``client.jsonl`` and ``client.json`` (every send, and their summary), ``memory.json`` (the
-memory check), ``server.log`` and ``verdict.json`` (whether the run is reported).
+What the directory then holds: ``rundir``.
 """
 
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -29,21 +25,19 @@ from schedocr.core.events import Ev
 from schedocr.core.units import GIB
 from schedocr.eventlog import read_events
 from schedocr.node.build import NodeConfig
-from schedocr_bench import client
+from schedocr_bench import client, rundir
+from schedocr_bench.cpu_check import CpuWatch
 from schedocr_bench.memory_check import DeviceWatch, nvml_watch
 from schedocr_bench.metrics import compute
 from schedocr_bench.provenance import provenance
 from schedocr_bench.trace import Trace
-from schedocr_bench.verdict import VERDICT_FILE, write_verdict
+from schedocr_bench.verdict import write_verdict
 
 log = logging.getLogger(__name__)
 
-PROFILE_COPY = "profile.yaml"
-EVENTS = "events.jsonl"
-SERVER_LOG = "server.log"
 READY_TIMEOUT_S = 900  # workers load and warm up a model each
 STOP_TIMEOUT_S = 300  # the workers stop one by one (up to a minute each)
-CRASHED = "CRASHED"  # a run that broke off: a verdict problem starting with it
+SCRAPE_EVERY_S = 5.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,13 +57,13 @@ class RunConfig:
 def replay(trace: Trace, cfg: RunConfig) -> list[str]:
     """One run: a fresh ``schedocr serve`` with ``cfg.node``, sent ``trace`` over HTTP by an
     open-loop client; results into ``cfg.out``. Returns why the run is not reported (empty
-    if it is). Every run that started gets a verdict; one that broke off has a problem
-    starting with ``CRASHED`` (the scripts run it again)."""
+    if it is). Every run that started gets a verdict, also one that broke off."""
     _start_run(trace, cfg)
     more: list[str] = []
+    broke_off = False
     watch: DeviceWatch | None = None
     try:
-        with ExitStack() as stack:
+        with CpuWatch(cfg.out), ExitStack() as stack:
             # device memory is watched from before the server starts its workers, so the
             # baseline is the GPU without them (04-experiments §4.1)
             watch = _watch(stack, cfg)
@@ -77,8 +71,9 @@ def replay(trace: Trace, cfg: RunConfig) -> list[str]:
         _check_memory(watch, cfg)
     except Exception as e:
         log.exception("%s: the run broke off", cfg.out)
-        more.append(f"{CRASHED}: {e!r}")
-    return write_verdict(cfg.out, more)
+        more.append(f"the run broke off: {e!r}")
+        broke_off = True
+    return write_verdict(cfg.out, more, broke_off)
 
 
 def _serve_and_play(stack: ExitStack, trace: Trace, cfg: RunConfig) -> list[str]:
@@ -87,63 +82,63 @@ def _serve_and_play(stack: ExitStack, trace: Trace, cfg: RunConfig) -> list[str]
     port = cfg.port or _free_port()
     server = stack.enter_context(_server(cfg, port))
     base_url = f"http://127.0.0.1:{port}"
-    _wait_ready(server, base_url, cfg.out / SERVER_LOG)
+    _wait_ready(server, base_url, cfg.out / rundir.SERVER_LOG)
     info = httpx.get(f"{base_url}/info", timeout=10).json()
-    _record(cfg.out, {"server": info})  # what the server says it runs, budget split included
+    rundir.record(cfg.out, {"server": info})  # what the server says it runs, budget split included
     try:
-        played = asyncio.run(
-            client.play(trace, cfg.pages_root, base_url, lambda: server.poll() is None)
-        )
+        with _monitored(base_url):
+            played = asyncio.run(
+                client.play(trace, cfg.pages_root, base_url, lambda: server.poll() is None)
+            )
     except client.ServerGoneError:
-        return [f"the server exited with {server.wait()} during the run ({SERVER_LOG})"]
+        return [f"the server exited with {server.wait()} during the run ({rundir.SERVER_LOG})"]
     except client.ServerStuckError as e:
         server.kill()
         server.wait()
-        return [f"{e} ({SERVER_LOG})"]
-    # whether something (Prometheus, with PORT=8000) scraped the server during the run: it
-    # costs the server a little CPU, so latencies are compared between runs alike in this
-    _record(cfg.out, {"metrics_scrapes": _scrapes(base_url)})
+        return [f"{e} ({rundir.SERVER_LOG})"]
     more = []
     server.terminate()  # the server finishes its jobs (none left) and exits
     try:
         code = server.wait(STOP_TIMEOUT_S)
         if code != 0:
-            more.append(f"the server exited with {code} ({SERVER_LOG})")
+            more.append(f"the server exited with {code} ({rundir.SERVER_LOG})")
     except subprocess.TimeoutExpired:
         server.kill()
         server.wait()
-        more.append(f"the server did not stop within {STOP_TIMEOUT_S:.0f} s ({SERVER_LOG})")
+        more.append(f"the server did not stop within {STOP_TIMEOUT_S:.0f} s ({rundir.SERVER_LOG})")
     # each job's arrival as the server stamped it, on the same host clock (the event log
     # is complete once the server has exited)
     arrivals = {
         e["job"]: info["clock_origin_ns"] + e["arrival_ns"]
-        for e in read_events(cfg.out / EVENTS, Ev.JOB_ARRIVED)
+        for e in read_events(cfg.out / rundir.EVENTS, Ev.JOB_ARRIVED)
     }
     client.write(played, arrivals, cfg.out)
     return more
 
 
-def _scrapes(base_url: str) -> int | None:
-    """How many times /metrics was answered so far (this request is counted once answered,
-    so not here); None if the server would not say."""
+@contextmanager
+def _monitored(base_url: str) -> Iterator[None]:
+    """Reads /metrics as often as Prometheus does (deploy/prometheus): it costs the server a
+    little CPU, and so costs every run the same, whether `make monitoring` is up or not."""
+    stop = threading.Event()
+
+    def read() -> None:
+        while not stop.wait(SCRAPE_EVERY_S):
+            with suppress(httpx.HTTPError):
+                httpx.get(f"{base_url}/metrics", timeout=10)
+
+    thread = threading.Thread(target=read, name="scrape", daemon=True)
+    thread.start()
     try:
-        text = httpx.get(f"{base_url}/metrics", timeout=10).text
-    except httpx.HTTPError:
-        return None
-    return scrapes_in(text)
-
-
-def scrapes_in(metrics_text: str) -> int:
-    total = 0.0
-    for line in metrics_text.splitlines():
-        if line.startswith("schedocr_http_requests_total{") and 'route="/metrics"' in line:
-            total += float(line.rsplit(" ", 1)[1])
-    return int(total)
+        yield
+    finally:
+        stop.set()
+        thread.join()
 
 
 def _start_run(trace: Trace, cfg: RunConfig) -> None:
     profiles = load_profiles(cfg.node.profile)
-    prepare_out(cfg.out, cfg.overwrite)
+    rundir.prepare(cfg.out, cfg.overwrite)
     resolved = {
         **_jsonable(asdict(cfg.node)),
         **_jsonable({k: v for k, v in asdict(cfg).items() if k != "node"}),
@@ -152,18 +147,9 @@ def _start_run(trace: Trace, cfg: RunConfig) -> None:
         "gpu": profiles.gpu,
         "context_bytes": profiles.context_bytes,
     }
-    (cfg.out / "config.json").write_text(json.dumps(resolved, indent=2), encoding="utf-8")
+    rundir.write(cfg.out, rundir.CONFIG, resolved)
     # the profile as it was, so a run stays readable if the profile is re-measured
-    shutil.copyfile(cfg.node.profile, cfg.out / PROFILE_COPY)
-
-
-def _record(out: Path, more: dict[str, Any]) -> None:
-    """Add to the run's config.json."""
-    path = out / "config.json"
-    path.write_text(
-        json.dumps({**json.loads(path.read_text(encoding="utf-8")), **more}, indent=2),
-        encoding="utf-8",
-    )
+    shutil.copyfile(cfg.node.profile, cfg.out / rundir.PROFILE)
 
 
 def _watch(stack: ExitStack, cfg: RunConfig) -> DeviceWatch | None:
@@ -175,7 +161,7 @@ def _watch(stack: ExitStack, cfg: RunConfig) -> DeviceWatch | None:
 def _check_memory(watch: DeviceWatch | None, cfg: RunConfig) -> None:
     if watch is None:
         return
-    reserved = compute(read_events(cfg.out / EVENTS)).reserved_peak_bytes
+    reserved = compute(read_events(cfg.out / rundir.EVENTS)).reserved_peak_bytes
     check = watch.check(cfg.node.workers, cfg.node.budget_bytes, reserved)
     if not check.ok:
         log.warning("%s fails the memory check: %s", cfg.out, check.as_dict())
@@ -196,7 +182,7 @@ def serve_command(cfg: RunConfig, port: int) -> list[str]:
         "--model-dir", str(node.model_dir),
         "--runtime", node.runtime,
         "--out", str(cfg.out),
-        "--events", str(cfg.out / EVENTS),
+        "--events", str(cfg.out / rundir.EVENTS),
         "--run-id", cfg.run_id,
         "--exit-with-parent",
     ]  # fmt: skip
@@ -209,7 +195,7 @@ def serve_command(cfg: RunConfig, port: int) -> list[str]:
 
 @contextmanager
 def _server(cfg: RunConfig, port: int) -> Iterator[subprocess.Popen[bytes]]:
-    with (cfg.out / SERVER_LOG).open("wb") as out:
+    with (cfg.out / rundir.SERVER_LOG).open("wb") as out:
         # a session of its own: a Ctrl-C at the bench reaches it once, from the bench
         proc = subprocess.Popen(
             serve_command(cfg, port), stdout=out, stderr=subprocess.STDOUT, start_new_session=True
@@ -253,35 +239,6 @@ def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return int(s.getsockname()[1])
-
-
-# everything a run writes at the top of its directory, so that an overwrite leaves nothing of
-# the run before (an old memory.json would decide whether the new run is reported)
-RESULT_FILES = (
-    "config.json",
-    "events.jsonl",
-    "documents.jsonl",
-    "metrics.json",
-    "memory.json",
-    "nvidia-smi.before.txt",
-    "nvidia-smi.after.txt",
-    "client.jsonl",
-    "client.json",
-    SERVER_LOG,
-    VERDICT_FILE,
-    PROFILE_COPY,
-)
-
-
-def prepare_out(out: Path, overwrite: bool) -> None:
-    """A result directory holds one run: refuse to mix runs, or clear the old one."""
-    existing = [out / name for name in RESULT_FILES if (out / name).exists()]
-    if existing and not overwrite:
-        raise FileExistsError(f"{out} already holds a run; choose another directory or overwrite")
-    for path in existing:
-        path.unlink()
-    shutil.rmtree(out / "pages", ignore_errors=True)
-    out.mkdir(parents=True, exist_ok=True)
 
 
 def _jsonable(value: Any) -> Any:

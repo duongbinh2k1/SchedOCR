@@ -3,8 +3,8 @@
 Before the run, the GPU must be free (memory used by processes <= BUSY_BYTES, the
 driver's reservation apart, as ``env-check`` reads it, two readings in a row): memory still
 held by an earlier run, or by another process, would count in the baseline and loosen the
-check. A run waits up to FREE_WAIT_S for it, else breaks off (GpuBusyError: CRASHED, run
-again) before its server starts; the check records what processes used then and how long
+check. A run waits up to FREE_WAIT_S for it, else breaks off (GpuBusyError) before its
+server starts; the check records what processes used then and how long
 it waited.
 
 A thread then samples device memory through the whole run, so the peak is the run's peak
@@ -20,7 +20,6 @@ A run that fails is kept on disk but marked, and ``report`` leaves it out.
 
 from __future__ import annotations
 
-import json
 import shutil
 import subprocess
 import threading
@@ -33,6 +32,7 @@ from typing import Any
 
 from schedocr.core.units import MIB
 from schedocr.runtime.checks import BUDGET_TOLERANCE_BYTES, BUSY_BYTES, HEADROOM_BYTES
+from schedocr_bench import rundir
 
 SAMPLE_EVERY_S = 0.02
 # Before a run, wait this long at most for the GPU to be free: the previous run's processes
@@ -42,7 +42,6 @@ FREE_POLL_S = 0.5
 # A watch that took fewer samples than this share of what its duration allows saw too little
 # of the run to bound its peak (the sampler stopped, or was starved).
 MIN_SAMPLED_SHARE = 0.25
-MEMORY_FILE = "memory.json"
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,7 +123,7 @@ class DeviceWatch:
 
     def __enter__(self) -> DeviceWatch:
         self._wait_free()
-        _smi(self._out / "nvidia-smi.before.txt")
+        _smi(self._out / rundir.SMI_BEFORE)
         self.baseline_bytes = self.peak_bytes = self._read()
         self._started = time.monotonic()
         self._thread.start()
@@ -156,7 +155,7 @@ class DeviceWatch:
         self._stop.set()
         self._thread.join()
         self._watched_s = time.monotonic() - self._started
-        _smi(self._out / "nvidia-smi.after.txt")
+        _smi(self._out / rundir.SMI_AFTER)
 
     def _sample(self) -> None:
         try:
@@ -182,9 +181,7 @@ class DeviceWatch:
             self.busy_at_start_bytes,
             self.waited_free_s,
         )
-        (self._out / MEMORY_FILE).write_text(
-            json.dumps(result.as_dict(), indent=2), encoding="utf-8"
-        )
+        rundir.write(self._out, rundir.MEMORY, result.as_dict())
         return result
 
 

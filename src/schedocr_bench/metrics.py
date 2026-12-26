@@ -6,9 +6,7 @@ Rates are over the run's span: from the first arrival to the last job finishing.
 
 from __future__ import annotations
 
-import json
 import math
-import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
@@ -19,6 +17,7 @@ from schedocr.core.events import Ev
 from schedocr.core.jobs import SHORT_JOB_PAGES
 from schedocr.core.units import NS_PER_S
 from schedocr.eventlog import read_events
+from schedocr_bench import rundir
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,64 +134,8 @@ def compute(events: Iterable[Mapping[str, Any]]) -> RunMetrics:
     )
 
 
-SUMMARY_FIELDS = (
-    "on_time_rate", "short_on_time_rate", "long_on_time_rate", "jobs_failed", "goodput_pages_s",
-    "throughput_pages_s", "page_p95_s", "short_job_p95_s", "ooms", "load_ooms", "loads",
-)  # fmt: skip
-
-
-def configuration(run: str) -> str:
-    """The configuration a run directory is a repeat of: its name without ``_r<k>``."""
-    return re.sub(r"_r\d+$", "", run)
-
-
-Summary = tuple[float, float, float, int]  # mean, min, max, over how many repeats
-
-
-def summarize(
-    runs: Mapping[str, RunMetrics],
-) -> dict[str, tuple[int, dict[str, Summary]]]:
-    """Per configuration: the number of repeats and, per field of SUMMARY_FIELDS, the mean,
-    min and max over them (04-experiments §4.1: mean and min-max over repeats). A repeat
-    where a field is NaN (no short job done, say) is left out of that field, and the count
-    says so; NaN if no repeat has it."""
-    groups: dict[str, list[RunMetrics]] = {}
-    for name, metrics in runs.items():
-        groups.setdefault(configuration(name), []).append(metrics)
-    out = {}
-    for config, ms in groups.items():
-        fields = {}
-        for f in SUMMARY_FIELDS:
-            values = [v for m in ms if not math.isnan(v := float(getattr(m, f)))]
-            if values:
-                fields[f] = (sum(values) / len(values), min(values), max(values), len(values))
-            else:
-                fields[f] = (math.nan, math.nan, math.nan, 0)
-        out[config] = (len(ms), fields)
-    return out
-
-
-def on_time_jobs(events: Iterable[Mapping[str, Any]]) -> dict[str, bool]:
-    """Every job that arrived, and whether it was done on time (a failed job was not)."""
-    jobs: dict[str, bool] = {}
-    for e in events:
-        if e["ev"] == Ev.JOB_ARRIVED:
-            jobs[e["job"]] = False
-        elif e["ev"] == Ev.JOB_DONE:
-            jobs[e["job"]] = bool(e["on_time"])
-    return jobs
-
-
-def sign_test(only_a: int, only_b: int) -> float:
-    """Two-sided exact sign test on the jobs that only one of two systems finished on time
-    (jobs both or neither did say nothing about which is better and are left out)."""
-    n = only_a + only_b
-    tail = sum(math.comb(n, k) for k in range(min(only_a, only_b) + 1)) / 2**n
-    return float(min(1.0, 2 * tail))
-
-
 def run_metrics(run: Path) -> RunMetrics:
-    """Metrics of a result directory; also written to ``run/metrics.json``."""
-    metrics = compute(read_events(run / "events.jsonl"))
-    (run / "metrics.json").write_text(json.dumps(metrics.as_dict(), indent=2), encoding="utf-8")
+    """Metrics of a result directory; also written into it."""
+    metrics = compute(read_events(run / rundir.EVENTS))
+    rundir.write(run, rundir.METRICS, metrics.as_dict())
     return metrics

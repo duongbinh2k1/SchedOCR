@@ -70,6 +70,16 @@ def test_a_trace_survives_a_round_trip(tmp_path: Path) -> None:
     assert all(abs(a.at_ns - b.at_ns) <= 1 for a, b in zip(back.jobs, t.jobs, strict=True))
 
 
+def test_a_trace_is_never_replaced_by_another(tmp_path: Path) -> None:
+    t = poisson(POOL, jobs=5, pages_per_s=1.0, seed=3)
+    write_trace(t, tmp_path / "t.jsonl")
+    write_trace(t, tmp_path / "t.jsonl")  # made again, the same
+    before = (tmp_path / "t.jsonl").read_text()
+    with pytest.raises(FileExistsError, match="another trace"):
+        write_trace(poisson(POOL, jobs=5, pages_per_s=1.0, seed=4), tmp_path / "t.jsonl")
+    assert (tmp_path / "t.jsonl").read_text() == before
+
+
 def test_bad_traces_are_refused(tmp_path: Path) -> None:
     path = tmp_path / "t.jsonl"
     path.write_text('{"job": "a", "at_s": 0, "pages": []}\n')

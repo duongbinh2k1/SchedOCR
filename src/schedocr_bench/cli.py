@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
 import typer
 
 from schedocr.config import defaults
+from schedocr_bench.attempt import Rerun
 
 if TYPE_CHECKING:
     from schedocr_bench.replay import RunConfig
@@ -50,7 +52,11 @@ def trace(
         t = traces.each_page_once(pages, pages_per_s, seed, meta)
     else:
         t = traces.poisson(pages, jobs, pages_per_s, seed, meta=meta)
-    traces.write_trace(t, out)
+    try:
+        traces.write_trace(t, out)
+    except FileExistsError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from None
     last = t.jobs[-1].at_ns / 1e9
     typer.echo(f"wrote {out}: {len(t.jobs)} jobs, {t.pages} pages, last arrival {last:.1f} s")
 
@@ -82,6 +88,7 @@ def replay(
     from schedocr.core.events import Ev
     from schedocr.eventlog import read_events
     from schedocr.logs import log_to
+    from schedocr_bench import rundir
     from schedocr_bench.metrics import compute
     from schedocr_bench.replay import replay
     from schedocr_bench.trace import read_trace
@@ -103,7 +110,7 @@ def replay(
         port=port,
     )
     problems = replay(read_trace(trace_file), cfg)
-    events = out / "events.jsonl"
+    events = out / rundir.EVENTS
     if not events.exists():
         typer.echo(f"no event log: {'; '.join(problems)}", err=True)
         raise typer.Exit(1)
@@ -163,52 +170,63 @@ def _run_config(
 
 
 @app.command()
+def attempt(
+    out: Annotated[Path, typer.Argument(help="Result directory of the run.")],
+    replay: Annotated[
+        list[str], typer.Argument(help="After --: a trace, and options of `replay`.")
+    ],
+    port: Annotated[int, typer.Option(envvar="PORT", help="As for `replay`.")] = 0,
+    rerun: Annotated[
+        list[Rerun] | None,
+        typer.Option(envvar="RERUN", help="Make a finished run again if it is ..."),
+    ] = None,
+    dry: Annotated[bool, typer.Option(envvar="DRY", help="Only say what would be done.")] = False,
+    must_pass: Annotated[
+        bool, typer.Option(envvar="MUST_PASS", help="Fail unless reported, with no failed job.")
+    ] = False,
+) -> None:
+    """One run of an experiment, unless it is there already: waits until other programs leave
+    the machine to it, and tries again if it breaks off or is disturbed."""
+    from schedocr.runtime.checks import BUSY_BYTES, gpu_state
+    from schedocr_bench import attempt as attempts
+    from schedocr_bench.cpu_check import wait_until_quiet
+
+    def say(text: str) -> None:
+        typer.echo(f"[{datetime.now():%H:%M:%S}] {text}")
+
+    device = int(replay[replay.index("--device") + 1]) if "--device" in replay else 0
+    try:
+        attempts.attempt(
+            out,
+            replay,
+            wait_until_quiet=lambda: wait_until_quiet(
+                lambda: gpu_state(device).used_bytes, BUSY_BYTES, say
+            ),
+            say=say,
+            port=port,
+            rerun=rerun or (),
+            dry=dry,
+            must_pass=must_pass,
+        )
+    except attempts.StopError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from None
+
+
+@app.command()
 def report(
     runs: Annotated[list[Path], typer.Argument(help="Result directories.")],
 ) -> None:
     """Metrics of runs (on-time rate, goodput, latency, memory); writes metrics.json."""
-    from schedocr.core.units import MIB
-    from schedocr_bench.metrics import RunMetrics, run_metrics, summarize
-    from schedocr_bench.verdict import problems
+    from schedocr_bench import report as reports
 
     runs = list({run.resolve(): run for run in runs}.values())  # one directory, however named
     names = [run.name for run in runs]
     if twice := sorted({name for name in names if names.count(name) > 1}):
         # repeats are grouped by name: two runs of one name would be one in the summary
         raise typer.BadParameter(f"runs named alike: {', '.join(twice)}", param_hint="RUNS")
-    typer.echo(
-        f"{'run':32} {'jobs':>4} {'fail':>4} {'on time':>7} {'short':>5} {'long':>5} "
-        f"{'good/s':>6} "
-        f"{'pages/s':>7} {'p50 s':>6} {'p95 s':>6} {'short95':>7} {'OOM':>4} {'ld OOM':>6} "
-        f"{'loads':>5} {'held MiB':>8}"
-    )
-    discarded = []
-    reported: dict[str, RunMetrics] = {}
-    for run in runs:
-        found = problems(run)
-        if found:  # 04-experiments §4.1: discarded, not reported
-            discarded.append(f"{run.name} ({'; '.join(found)})")
-            continue
-        m = reported[run.name] = run_metrics(run)
-        peak = max(m.reserved_peak_bytes.values(), default=0) // MIB
-        typer.echo(
-            f"{run.name:32} {m.jobs:4d} {m.jobs_failed:4d} "
-            f"{m.on_time_rate:7.2f} {m.short_on_time_rate:5.2f} {m.long_on_time_rate:5.2f} "
-            f"{m.goodput_pages_s:6.3f} {m.throughput_pages_s:7.3f} {m.page_p50_s:6.1f} "
-            f"{m.page_p95_s:6.1f} {m.short_job_p95_s:7.1f} {m.ooms:4d} {m.load_ooms:6d} "
-            f"{m.loads:5d} {peak:8d}"
-        )
-    for line in discarded:
-        typer.echo(f"discarded: {line}")
-    summary = summarize(reported)
-    if any(n > 1 for n, _ in summary.values()):
-        typer.echo("\nmean (min-max) over repeats")
-        for config, (n, fields) in summary.items():
-            cells = ", ".join(
-                f"{name} {mean:.3g} ({low:.3g}-{high:.3g}{'' if k == n else f', of {k}'})"
-                for name, (mean, low, high, k) in fields.items()
-            )
-            typer.echo(f"{config} x{n}: {cells}")
+    for line in reports.report(runs):
+        typer.echo(line)
 
 
 @app.command()
@@ -217,39 +235,21 @@ def compare(
 ) -> None:
     """Jobs on time in B and not in A, and the reverse, per pair on one trace and pooled over
     traces. Every A is one system and every B another, all with one budget."""
-    import json
+    from schedocr_bench import compare as comparison
 
-    from schedocr.eventlog import read_events
-    from schedocr_bench.compare import unlike
-    from schedocr_bench.metrics import on_time_jobs, sign_test
-    from schedocr_bench.verdict import problems
-
-    if len(runs) % 2:
-        raise typer.BadParameter("give runs in pairs", param_hint="RUNS")
-    for run in runs:
-        if found := problems(run):
-            raise typer.BadParameter(f"{run} is not reported: {found[0]}", param_hint="RUNS")
-    configs = [json.loads((run / "config.json").read_text(encoding="utf-8")) for run in runs]
-    if why := unlike(configs):
-        raise typer.BadParameter(why, param_hint="RUNS")
-    read = [bool(c.get("metrics_scrapes")) for c in configs]
-    for i in range(0, len(runs), 2):
-        if read[i] != read[i + 1]:
-            names = f"{runs[i].name}, {runs[i + 1].name}"
-            typer.echo(f"note: /metrics was read during only one of {names}")
-    total_a = total_b = 0
-    for run_a, run_b in zip(runs[::2], runs[1::2], strict=True):
-        a, b = (on_time_jobs(read_events(r / "events.jsonl")) for r in (run_a, run_b))
-        only_a = sum(a[j] and not b[j] for j in a)
-        only_b = sum(b[j] and not a[j] for j in a)
-        total_a, total_b = total_a + only_a, total_b + only_b
+    try:
+        pairs = comparison.compare(runs)
+    except ValueError as e:
+        raise typer.BadParameter(str(e), param_hint="RUNS") from None
+    for run_a, run_b, pair in zip(runs[::2], runs[1::2], pairs, strict=True):
         typer.echo(
-            f"{run_a.name} {sum(a.values())}, {run_b.name} {sum(b.values())} of {len(a)} on time; "
-            f"only one of them: {only_a} against {only_b} (p = {sign_test(only_a, only_b):.3f})"
+            f"{run_a.name} {pair.on_time_a}, {run_b.name} {pair.on_time_b} of {pair.jobs} on time; "
+            f"only one of them: {pair.only_a} against {pair.only_b} (p = {pair.p:.3f})"
         )
-    if len(runs) > 2:
-        p = sign_test(total_a, total_b)
-        typer.echo(f"all pairs: {total_a} against {total_b} (p = {p:.3f}, two-sided sign test)")
+    if len(pairs) > 1:
+        a, b = sum(p.only_a for p in pairs), sum(p.only_b for p in pairs)
+        p = comparison.sign_test(a, b)
+        typer.echo(f"all pairs: {a} against {b} (p = {p:.3f}, two-sided sign test)")
 
 
 @app.command("log-mlflow")
@@ -257,12 +257,15 @@ def log_mlflow(
     runs: Annotated[list[Path], typer.Argument(help="Result directories.")],
     tracking_uri: str = "sqlite:///results/mlflow.db",
     artifacts: Path = Path("results/mlartifacts"),
+    again: Annotated[
+        bool, typer.Option(help="Also those logged already (the metrics have changed).")
+    ] = False,
 ) -> None:
     """Log finished runs to MLflow (run it where MLflow is installed: make mlflow-log)."""
     from schedocr_bench.tracking import log_runs
 
-    logged = log_runs(runs, tracking_uri, artifacts)
-    typer.echo(f"logged {len(logged)} new runs to {tracking_uri}")
+    logged = log_runs(runs, tracking_uri, artifacts, again)
+    typer.echo(f"logged {len(logged)} runs to {tracking_uri}")
 
 
 if __name__ == "__main__":
