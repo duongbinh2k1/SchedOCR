@@ -31,4 +31,4 @@ There is no login: keep it on this machine or a trusted network. Jobs live as lo
 
 ## Status
 
-Built and tested. Experiments E0–E3 are done: under load SchedOCR finishes more jobs on time than the simple baselines and fails none, but does not keep every deadline (E1 on two more traces, D-27, is still to run; results: [docs/04-experiments.md](docs/04-experiments.md) §4.8; plan: [docs/05-plan.md](docs/05-plan.md)). Documentation: [docs/README.md](docs/README.md).
+Built and tested. Experiments E0–E3 are done: under load SchedOCR finishes more jobs on time than the simple baselines and fails none, but does not keep every deadline (results: [docs/04-experiments.md](docs/04-experiments.md) §4.8; plan: [docs/05-plan.md](docs/05-plan.md)). Documentation: [docs/README.md](docs/README.md).
