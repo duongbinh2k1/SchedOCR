@@ -12,6 +12,7 @@ from subprocess import CompletedProcess
 import pytest
 
 import schedocr_bench
+from bench_support import finished_run
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "quality.py"
 
@@ -48,16 +49,11 @@ def root(tmp_path: Path) -> Path:
 
 
 def make_run(root: Path, name: str, text: str) -> Path:
-    run = root / name
+    run = finished_run(root / name, argv=["cli.py", "replay", "trace.jsonl"])
     for page in ("j0/a", "j1/b", "j1/a"):
         md = run / "pages" / f"{page}.md"
         md.parent.mkdir(parents=True, exist_ok=True)
         md.write_text(text)
-    (run / "config.json").write_text(
-        json.dumps({"watch_memory": False, "argv": ["cli.py", "replay", "trace.jsonl"]})
-    )
-    (run / "events.jsonl").write_text('{"ev": "run_end", "ts_ns": 1, "run_id": "r"}\n')
-    (run / "client.json").write_text('{"ok": true}')
     return run
 
 

@@ -20,14 +20,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from schedocr import __version__
+from schedocr import __version__, timeouts
 from schedocr.core.jobs import DEFAULT_SLO, Slo
 from schedocr.core.units import GIB
 from schedocr.eventlog import EventLog
 from schedocr.node.build import NodeConfig, RunningNode, start_node
 from schedocr.node.output import DocumentWriter
 from schedocr.node.sinks import LogSink, NodeSink
-from schedocr.pages import render
+from schedocr.pages import PageReader
 from schedocr.server.app import Answered, make_app
 from schedocr.server.http import STOP_SIGNALS, Server
 from schedocr.server.intake import Intake
@@ -76,10 +76,13 @@ def _serve(cfg: ServeConfig) -> None:
         folder = tempfile.TemporaryDirectory(prefix="schedocr-spool-", dir=cfg.spool)
         spool = Spool(Path(stack.enter_context(folder)), cfg.keep_files_bytes)
         views = stack.enter_context(closing(PageViews()))
-        node = stack.enter_context(start_node(cfg.node, lambda page: render(spool.source(page))))
+        reader = stack.enter_context(closing(PageReader()))
+        node = stack.enter_context(
+            start_node(cfg.node, lambda page: reader.render(spool.source(page)))
+        )
         queue = QueuedJobs()
         store = JobStore(cfg.keep_ended, on_drop=spool.drop)
-        intake = Intake(spool, queue, store, cfg.slo)
+        intake = Intake(spool, queue, store, cfg.slo, reader.describe)
         sinks: list[NodeSink] = []
         if cfg.out is not None:
             sinks.append(stack.enter_context(DocumentWriter(cfg.out, spool.source)))
@@ -131,7 +134,9 @@ def _serve(cfg: ServeConfig) -> None:
                 queue.close()  # if it failed: nobody would do what is accepted from now on
                 if not failure and cfg.out is None:
                     _wait_for_claims(store, server, cfg.result_wait_s)
-                server.should_exit = True  # HTTP stays up until the node has drained
+                # HTTP stays up until the node has drained; if it failed, no request still
+                # open (an upload that stalls, say) keeps the error from whoever runs us
+                server.stop(timeouts.LAST_ANSWERS_S if failure else None)
 
         thread = threading.Thread(target=loop, name="schedocr-node", daemon=True)
         thread.start()

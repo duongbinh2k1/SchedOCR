@@ -25,4 +25,5 @@ def finished_run(run: Path, *events: dict[str, object], **config: object) -> Pat
     (run / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in [*events, ended]))
     (run / "config.json").write_text(json.dumps({"watch_memory": False, **config}))
     (run / "client.json").write_text('{"ok": true}')
+    (run / "verdict.json").write_text('{"ok": true, "problems": [], "recorded": []}')
     return run

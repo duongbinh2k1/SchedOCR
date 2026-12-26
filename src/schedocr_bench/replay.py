@@ -118,8 +118,8 @@ def _serve_and_play(stack: ExitStack, trace: Trace, cfg: RunConfig) -> list[str]
 
 @contextmanager
 def _monitored(base_url: str) -> Iterator[None]:
-    """Reads /metrics as often as Prometheus does (deploy/prometheus): it costs the server a
-    little CPU, and so costs every run the same, whether `make monitoring` is up or not."""
+    """Reads /metrics as often as Prometheus does (deploy/prometheus): a served system is
+    watched, and that costs the server a little CPU."""
     stop = threading.Event()
 
     def read() -> None:

@@ -220,7 +220,7 @@ def parse(
     plugin: Annotated[list[str] | None, typer.Option(hidden=True)] = None,
 ) -> None:
     """Parse documents into Markdown, then exit (1 if any document failed)."""
-    from contextlib import ExitStack
+    from contextlib import ExitStack, closing
 
     from schedocr.core.ids import JobId, PageId
     from schedocr.core.jobs import Job, Page
@@ -230,20 +230,9 @@ def parse(
     from schedocr.node.output import DocumentWriter
     from schedocr.node.sinks import Failures, LogSink, NodeSink
     from schedocr.node.sources import Arrival, ScheduledJobs
-    from schedocr.pages import PageRef, describe, render
+    from schedocr.pages import PageReader, PageRef
 
     log_to()
-    arrivals = []
-    refs: dict[PageId, PageRef] = {}
-    for n, path in enumerate(files):
-        job_id = JobId(f"{n}-{path.stem}")
-        pages = []
-        for i, info in enumerate(describe(path)):
-            page = Page(PageId(f"{job_id}-p{i}"), job_id, i, info.width, info.height)
-            refs[page.page_id] = info.ref
-            pages.append(page)
-        # in the order given: FIFO keeps jobs whole, not interleaved page by page
-        arrivals.append(Arrival(0, Job.arrive(job_id, tuple(pages), n)))
     cfg = _node_config(
         catalog=catalog,
         profile=profile,
@@ -256,9 +245,21 @@ def parse(
         model_dir=model_dir,
         plugins=plugin,
     )
-    out.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
-        node = stack.enter_context(start_node(cfg, lambda page: render(refs[page.page_id])))
+        reader = stack.enter_context(closing(PageReader()))
+        arrivals = []
+        refs: dict[PageId, PageRef] = {}
+        for n, path in enumerate(files):
+            job_id = JobId(f"{n}-{path.stem}")
+            pages = []
+            for i, info in enumerate(reader.describe(path)):
+                page = Page(PageId(f"{job_id}-p{i}"), job_id, i, info.width, info.height)
+                refs[page.page_id] = info.ref
+                pages.append(page)
+            # in the order given: FIFO keeps jobs whole, not interleaved page by page
+            arrivals.append(Arrival(0, Job.arrive(job_id, tuple(pages), n)))
+        out.mkdir(parents=True, exist_ok=True)
+        node = stack.enter_context(start_node(cfg, lambda page: reader.render(refs[page.page_id])))
         failures = Failures()
         sinks: list[NodeSink] = [
             stack.enter_context(DocumentWriter(out, lambda page: refs[page.page_id])),

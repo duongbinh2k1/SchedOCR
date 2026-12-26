@@ -9,10 +9,14 @@ Nothing is deleted: a run that gives way to another moves, with its log, to
 
 from __future__ import annotations
 
+import fcntl
+import os
 import subprocess
 import sys
+import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from enum import StrEnum
 from pathlib import Path
 
@@ -25,6 +29,9 @@ TRIES = 3
 BENCH = (sys.executable, "-m", "schedocr_bench.cli")
 INTERRUPTED = 130  # the exit status of a bench stopped by Ctrl-C
 STALE = "stale"  # made by other code or another command than would make it now
+UNCOMMITTED = "uncommitted changes to the code: commit them, so each run names its code"
+# held while a run is made, whatever checkout it is made from
+LOCK = Path(tempfile.gettempdir()) / f"schedocr-bench-{os.getuid()}.lock"
 
 
 class Rerun(StrEnum):
@@ -36,6 +43,20 @@ class Rerun(StrEnum):
 
 class StopError(RuntimeError):
     """The experiment cannot go on; the message says what to do."""
+
+
+@contextmanager
+def one_at_a_time(say: Callable[[str], None], path: Path = LOCK) -> Iterator[None]:
+    """A run has the machine to itself, so another ``attempt`` waits here until it is over
+    (and then finds the run done, if it was to make the same). The system lets go of the
+    lock when its holder ends, however it ends."""
+    with path.open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            say("waiting for another run to end")
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 def attempt(
@@ -66,8 +87,8 @@ def attempt(
             f"{out} was made by {other}. RERUN=stale makes it again; to go on with an "
             "experiment while the code changes, run it from a checkout of its own (git worktree)"
         )
-    elif not done and provenance()["dirty"] is not False:
-        stop = "uncommitted changes to the code: commit them, so each run names its code"
+    elif not done and _uncommitted():
+        stop = UNCOMMITTED
     if dry:
         say(f"{out}: done already ({found})" if done else stop or " ".join(command))
         return
@@ -82,6 +103,8 @@ def attempt(
     for n in range(1, tries + 1):
         say(f"{out}: waiting until the machine is quiet")
         wait_until_quiet()
+        if _uncommitted():  # edited while it waited
+            raise StopError(UNCOMMITTED)
         say(f"{out}: running" + (f" (try {n} of {tries})" if n > 1 else ""))
         _run(command, _log(out))
         turned_out, said = outcome(out), _said(out)
@@ -96,10 +119,16 @@ def attempt(
     )
 
 
+def _uncommitted() -> bool:
+    return provenance()["dirty"] is not False
+
+
 def _made_by_other(out: Path, replay: Sequence[str]) -> str | None:
     """What made the run in ``out``, unless ``replay`` on the code checked out now would make
     the same."""
     config = rundir.read(out, rundir.CONFIG)
+    if "argv" not in config:
+        return "a command it has no record of"
     if (made_by := rundir.replayed(config["argv"])) != list(replay):
         return f"another command: replay {' '.join(made_by)}"
     if config["dirty"] is not False:

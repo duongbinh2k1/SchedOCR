@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import struct
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 
 import cv2
@@ -9,10 +13,12 @@ import pymupdf
 import pytest
 from PIL import Image as PILImage
 
+from schedocr import timeouts
 from schedocr.core.ids import JobId, PageId
 from schedocr.core.jobs import Page
 from schedocr.node.images import PageImages
-from schedocr.pages import PageRef, describe, render, view
+from schedocr.pages import PDF_PROCESSES, PageReader, PageRef, describe, render, view
+from schedocr.processes import ProcessDiedError
 
 
 def test_an_image_is_described_from_its_header_and_rendered_as_bgr(tmp_path: Path) -> None:
@@ -39,6 +45,61 @@ def test_pdf_pages_have_the_size_they_render_at(tmp_path: Path) -> None:
         assert render(info.ref).shape == (info.height, info.width, 3)
     with pytest.raises(ValueError, match="not a PDF"):
         describe(tmp_path / "x.txt")
+
+
+def a_pdf(path: Path, pages: int = 1) -> Path:
+    doc = pymupdf.open()
+    for _ in range(pages):
+        doc.new_page(width=100, height=50)
+    doc.save(path)
+    return path
+
+
+def test_a_node_reads_pdfs_in_other_processes_and_images_in_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cv2.imwrite(str(tmp_path / "i.png"), np.full((20, 30, 3), 7, np.uint8))
+    (tmp_path / "broken.pdf").write_bytes(b"%PDF-1.7 and no more")
+    pdf = a_pdf(tmp_path / "d.pdf", pages=2)
+    with closing(PageReader()) as reader:
+        [info] = reader.describe(tmp_path / "i.png")
+        assert reader.render(info.ref).shape == (20, 30, 3)
+        assert reader._sizes.children() == reader._pages.children() == []  # none without a PDF
+        assert reader.describe(pdf) == describe(pdf)  # read here, so in any case
+        assert np.array_equal(reader.render(PageRef(pdf, 1)), render(PageRef(pdf, 1)))
+        with pytest.raises(ValueError, match="broken"):
+            reader.describe(tmp_path / "broken.pdf")
+        # from here on this process can read no PDF
+        monkeypatch.setitem(sys.modules, "pymupdf", None)
+        with pytest.raises(ImportError):
+            describe(pdf)
+        assert len(reader.describe(pdf)) == 2 and reader.render(PageRef(pdf)).shape == (100, 200, 3)
+
+
+def test_a_page_that_takes_too_long_to_draw_fails_and_nothing_stands_still_meanwhile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    crowded = pymupdf.open()
+    page = crowded.new_page(width=600, height=800)
+    page.insert_text((10, 10), "x")
+    lines = (b"%d 0 m %d 800 l S\n" % (i % 600, i * 7 % 600) for i in range(30_000))
+    crowded.update_stream(page.get_contents()[0], b"".join(lines))  # some 20 s to draw
+    crowded.save(tmp_path / "crowded.pdf")
+    monkeypatch.setattr(timeouts, "DRAW_S", 3)
+    with closing(PageReader()) as reader, ThreadPoolExecutor(PDF_PROCESSES) as others:
+        assert len(reader.describe(tmp_path / "crowded.pdf")) == 1
+        ref = PageRef(tmp_path / "crowded.pdf")
+        drawn, _ = [others.submit(reader.render, ref) for _ in range(PDF_PROCESSES)]
+        # nor does an upload wait for pages that hang
+        assert len(reader.describe(a_pdf(tmp_path / "d.pdf"))) == 1 and not drawn.done()
+        still_s, last = 0.0, time.monotonic()
+        while not drawn.done():
+            time.sleep(0.01)
+            still_s, last = max(still_s, time.monotonic() - last), time.monotonic()
+        assert still_s < 1
+        with pytest.raises(ProcessDiedError, match=r"crowded\.pdf: its PDF page process died"):
+            drawn.result()
+        assert reader.render(PageRef(tmp_path / "d.pdf")).shape == (100, 200, 3)  # the next one
 
 
 def test_page_images_are_read_once_and_checked_against_the_page() -> None:
@@ -93,9 +154,6 @@ def test_a_page_whose_decoding_hangs_fails_instead_of_holding_up_the_node(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import threading
-    import time
-
-    from schedocr import timeouts
 
     monkeypatch.setattr(timeouts, "PAGE_READ_S", 0.2)
     stuck = threading.Event()
@@ -116,8 +174,6 @@ def test_a_page_whose_decoding_hangs_fails_instead_of_holding_up_the_node(
 
 def test_a_hung_decode_does_not_keep_the_process_from_exiting() -> None:
     import subprocess
-    import sys
-    import time
 
     code = (
         "import threading, numpy as np\n"

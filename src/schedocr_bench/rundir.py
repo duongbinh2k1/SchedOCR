@@ -42,9 +42,11 @@ def prepare(out: Path, overwrite: bool) -> None:
 
 
 def read(run: Path, name: str) -> dict[str, Any]:
-    """A JSON file of the run; empty if it has none."""
-    path = run / name
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    """A JSON file of the run; empty if it has none, or one that was cut short."""
+    try:
+        return dict(json.loads((run / name).read_text(encoding="utf-8")))
+    except (FileNotFoundError, ValueError):
+        return {}
 
 
 def write(run: Path, name: str, value: Mapping[str, Any]) -> None:

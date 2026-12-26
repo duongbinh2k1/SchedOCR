@@ -244,6 +244,6 @@ Kept in one place, so that none is mistaken for a promise. The first two are the
 - Lookahead sees one level of creation (§3.6): text recognition, two below layout, is evicted early.
 - A model's activation scale never comes down (§3.7): an OOM that was transient makes its later batches smaller for good. A model that runs one input at a time (text detection) learns no scale, only floors per input, so the next large page is underestimated again.
 - Whether a model fits counts its weights, not the warm-up input that runs right after a load (§3.7); no run so far had a load OOM.
-- The node loop waits while it reads a page image a worker needs (120 s at most) and while a dead worker's process is stopped (about 15 s at most); nothing else moves meanwhile.
+- The node loop waits for each page image a worker needs, one after another (150 s at most each; seconds in all for a batch of crowded PDF pages), and while a dead worker's process is stopped (about 15 s at most); nothing else moves meanwhile.
 - With one worker, two jobs that hang a batch within an hour stop the server (02-architecture §2.5).
 - Under WSL2 the memory of one process cannot be read: budgets are enforced by the allocator, and what lies outside it is measured once, by the profile (07-environment §7.2).

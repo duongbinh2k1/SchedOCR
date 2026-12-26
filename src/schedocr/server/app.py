@@ -11,7 +11,8 @@
                               also "jobs": the states of the N jobs accepted last, newest first
     GET    /jobs/{id}         a job's state, latency, on time, seconds to its deadline
     GET    /jobs/{id}/result  its documents once done (409 not yet; 410 it failed)
-    GET    /jobs/{id}/archive the same as one ZIP file: Markdown and its figures
+    GET    /jobs/{id}/archive the same as one ZIP file: Markdown and its figures (once the
+                              job's files are gone, the Markdown alone)
     GET    /jobs/{id}/pages/{n}/image        page n (from 0) as the models saw it, to look at;
                               with ``px``, its longest side at most that
     GET    /jobs/{id}/pages/{n}/imgs/{name}  a figure of page n, as its Markdown links it
@@ -43,7 +44,7 @@ from urllib.parse import quote
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -103,7 +104,10 @@ def make_app(
             intake.check_id(job_id)
         except RejectedError as e:
             return _error(e.status, str(e))
-        form = await request.form(max_files=MAX_FILES)  # file parts spill to disk
+        try:
+            form = await request.form(max_files=MAX_FILES)  # file parts spill to disk
+        except ClientDisconnect:  # nobody reads the answer: it is for the log and the metrics
+            return _error(400, "the upload broke off")
         try:
             uploads = []
             for part in form.getlist(FILE_FIELD):

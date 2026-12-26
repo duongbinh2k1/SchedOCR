@@ -22,13 +22,17 @@ class Outcome(StrEnum):
     UNREPORTED = "unreported"
 
 
-DISTURBED = "disturbed by other programs, or not watched to the end (cpu.json)"
-
-
 def problems(run: Path) -> list[str]:
     """Why the run is not reported; empty if it is. Problems recorded when the run ended
     (e.g. the server's exit) come first; the rest are read from the run's files."""
-    found = list(rundir.read(run, rundir.VERDICT).get("recorded", []))
+    verdict = rundir.read(run, rundir.VERDICT)
+    if not verdict:
+        return ["it broke off: it left no verdict"]
+    return [*verdict["recorded"], *_checks(run)]
+
+
+def _checks(run: Path) -> list[str]:
+    found = []
     events = run / rundir.EVENTS
     if not events.exists() or not any(True for _ in read_events(events, Ev.RUN_END)):
         found.append("the run did not end")
@@ -48,16 +52,19 @@ def problems(run: Path) -> list[str]:
             f"{client['jobs']} jobs accepted, arrival lag p95 "
             f"{client['arrival_lag_p95_ms']:.0f} ms, max {client['arrival_lag_max_ms']:.0f} ms"
         )
-    # not kept by the runs before this check was there (E0-E3, 3aa96b9)
-    if not rundir.read(run, rundir.CPU).get("ok", True):
-        found.append(DISTURBED)
+    if _disturbed(run):
+        found.append("disturbed by other programs, or not watched to the end (cpu.json)")
     return found
+
+
+def _disturbed(run: Path) -> bool:
+    """The runs made before this check was there have no cpu.json (E0-E3, 3aa96b9)."""
+    return (run / rundir.CPU).exists() and not rundir.read(run, rundir.CPU).get("ok")
 
 
 def write_verdict(run: Path, more: Sequence[str] = (), broke_off: bool = False) -> list[str]:
     """``more``: problems only known while the run went (they are kept in the verdict)."""
-    (run / rundir.VERDICT).unlink(missing_ok=True)
-    found = [*more, *problems(run)]
+    found = [*more, *_checks(run)]
     verdict = {"ok": not found, "problems": found, "recorded": list(more), "broke_off": broke_off}
     rundir.write(run, rundir.VERDICT, verdict)
     return found
@@ -70,4 +77,4 @@ def outcome(run: Path) -> Outcome:
         return Outcome.CRASHED
     if verdict["ok"]:
         return Outcome.REPORTED
-    return Outcome.DISTURBED if DISTURBED in verdict["problems"] else Outcome.UNREPORTED
+    return Outcome.DISTURBED if _disturbed(run) else Outcome.UNREPORTED

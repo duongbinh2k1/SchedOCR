@@ -9,6 +9,7 @@ import os
 import re
 import signal
 import socket
+import threading
 import time
 from contextlib import nullcontext
 from datetime import datetime
@@ -20,6 +21,7 @@ from PIL import Image as PILImage
 from starlette.applications import Starlette
 
 from helpers import job
+from schedocr import timeouts
 from schedocr.core.events import Ev, Event
 from schedocr.node.build import NodeConfig
 from schedocr.pages import PageRef
@@ -60,12 +62,14 @@ class FakeNode:
             raise self.error
 
 
-def serve_with(node: FakeNode, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def serve_with(
+    node: FakeNode, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, port: int = 0
+) -> None:
     monkeypatch.setattr(run, "start_node", lambda cfg, read: nullcontext(node))
     monkeypatch.setattr(run, "_info", lambda cfg, node: {})
     none = tmp_path / "none.yaml"
     out, events = tmp_path / "out", tmp_path / "events.jsonl"
-    run.serve(run.ServeConfig(NodeConfig(none, none, 1), port=0, out=out, events=events))
+    run.serve(run.ServeConfig(NodeConfig(none, none, 1), port=port, out=out, events=events))
 
 
 def test_a_job_has_ended_for_clients_only_once_every_other_sink_is_done_with_it(
@@ -90,13 +94,16 @@ def test_once_the_node_has_failed_no_job_is_accepted(
     class Http:
         """In place of the HTTP server: until it is told to stop, it takes jobs."""
 
-        should_exit = False
+        stopped = False
 
         def __init__(self, app: object, stop_taking_jobs: object) -> None: ...
 
+        def stop(self, grace_s: int | None = None) -> None:
+            self.stopped = True
+
         def run(self, sockets: object) -> None:
             give_up = time.monotonic() + 10
-            while not self.should_exit and time.monotonic() < give_up:
+            while not self.stopped and time.monotonic() < give_up:
                 time.sleep(0.01)
             with pytest.raises(ShuttingDownError):
                 queues[0].put(job("late"))
@@ -105,6 +112,36 @@ def test_once_the_node_has_failed_no_job_is_accepted(
     monkeypatch.setattr(run, "Server", Http)
     with pytest.raises(RuntimeError, match="no live worker left"):
         serve_with(FakeNode(RuntimeError("no live worker left")), tmp_path, monkeypatch)
+
+
+def test_a_request_that_never_ends_does_not_hide_that_the_node_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(timeouts, "LAST_ANSWERS_S", 1)
+    with socket.create_server(("127.0.0.1", 0)) as free:
+        port = free.getsockname()[1]
+    uploading = threading.Event()
+
+    class Fails(FakeNode):
+        def serve(self, queue: QueuedJobs, sinks: list[object], start_ns: int) -> None:
+            assert uploading.wait(20)
+            time.sleep(0.3)  # the request is in the server's hands
+            raise RuntimeError("no live worker left")
+
+    def upload() -> None:  # and stall
+        client.connect(("127.0.0.1", port))
+        client.sendall(
+            b"POST /jobs HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n"
+            b"Content-Type: multipart/form-data; boundary=b\r\n\r\n--b\r\n"
+        )
+        uploading.set()
+
+    with socket.socket() as client:
+        threading.Timer(1.0, upload).start()
+        started = time.monotonic()
+        with pytest.raises(RuntimeError, match="no live worker"):
+            serve_with(Fails(), tmp_path, monkeypatch, port=port)
+        assert uploading.is_set() and time.monotonic() - started < 15
 
 
 def test_a_stop_signal_is_only_noted_in_the_handler_and_acted_on_at_the_next_tick() -> None:

@@ -36,6 +36,12 @@ class Server(uvicorn.Server):
         self._signalled = False
         self._draining = False
 
+    def stop(self, grace_s: int | None = None) -> None:
+        """Stop taking requests, and exit once those still open are answered, or after
+        ``grace_s``."""
+        self.config.timeout_graceful_shutdown = grace_s
+        self.should_exit = True
+
     def handle_exit(self, sig: int, frame: FrameType | None) -> None:
         if self.should_exit:  # a third: uvicorn stops waiting for open connections
             self.force_exit = True

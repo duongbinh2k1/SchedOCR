@@ -5,18 +5,19 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-from collections.abc import Sequence
+import threading
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
 
 from schedocr_bench import provenance
-from schedocr_bench.attempt import Rerun, StopError, attempt
-from schedocr_bench.verdict import DISTURBED
+from schedocr_bench.attempt import Rerun, StopError, attempt, one_at_a_time
 
 REPLAY = ["results/traces/t.jsonl", "--policy", "P", "--budget-gib", "4"]
 CRASHED = "the run broke off: RuntimeError('the server died')"
 UNREPORTED = "failed the memory check (memory.json)"
+DISTURBED = "disturbed by other programs"
 
 # in place of `schedocr-bench`: each call does the next line of $PLAN
 BENCH = """
@@ -38,6 +39,7 @@ config = {"argv": ["cli.py", *argv], "commit": commit.name, "dirty": False}
 problems = [] if now == "ok" else [now]
 verdict = {"ok": not problems, "problems": problems, "broke_off": "broke off" in now}
 (out / "verdict.json").write_text(json.dumps(verdict))
+(out / "cpu.json").write_text(json.dumps({"ok": "disturbed" not in now}))
 print("the last line of its log")
 """
 
@@ -55,6 +57,7 @@ class Bench:
         self.out = tmp_path / "runs" / "e9" / "c_r1"
         self.said: list[str] = []
         self.waits = 0
+        self.meanwhile: Callable[[], object] = lambda: None  # what happens while it waits
 
     def commit(self, path: str, text: str) -> None:
         (self.repo / path).parent.mkdir(exist_ok=True)
@@ -67,6 +70,7 @@ class Bench:
 
     def _wait(self) -> None:
         self.waits += 1
+        self.meanwhile()
 
     def attempt(
         self,
@@ -196,6 +200,48 @@ def test_no_run_starts_on_uncommitted_code(bench: Bench) -> None:
     with pytest.raises(StopError, match="uncommitted changes"):
         bench.attempt("ok")
     assert bench.tries == 1
+
+
+def test_code_edited_while_the_run_waits_stops_it_too(bench: Bench) -> None:
+    bench.meanwhile = lambda: (bench.repo / "src" / "a.py").write_text("x = 3\n")
+    with pytest.raises(StopError, match="uncommitted changes"):
+        bench.attempt("ok")
+    assert bench.waits == 1 and bench.tries == 0
+
+
+@pytest.mark.parametrize("broken", ["", '{"ok": tr'])
+def test_a_run_whose_files_were_cut_short_can_be_made_again(bench: Bench, broken: str) -> None:
+    bench.attempt("ok")
+    (bench.out / "config.json").write_text(broken)
+    with pytest.raises(StopError, match="no record of"):
+        bench.attempt("ok")
+    bench.attempt("ok", rerun=[Rerun.STALE])
+    assert bench.tries == 2
+    (bench.out / "verdict.json").write_text(broken)  # it never ended
+    bench.attempt("ok")
+    assert bench.tries == 3 and len(bench.kept("crashed")) == 1
+
+
+def test_two_experiments_take_turns(tmp_path: Path) -> None:
+    said: list[str] = []
+    order: list[str] = []
+    waits = threading.Event()
+
+    def say(text: str) -> None:
+        said.append(text)
+        waits.set()
+
+    def second() -> None:
+        with one_at_a_time(say, tmp_path / "lock"):
+            order.append("second")
+
+    other = threading.Thread(target=second)
+    with one_at_a_time(said.append, tmp_path / "lock"):
+        other.start()
+        assert waits.wait(10)
+        order.append("first")
+    other.join(10)
+    assert order == ["first", "second"] and said == ["waiting for another run to end"]
 
 
 def test_a_run_left_half_done_is_moved_away(bench: Bench) -> None:

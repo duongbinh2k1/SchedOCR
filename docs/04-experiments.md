@@ -16,13 +16,13 @@
 | The machine was undisturbed | other programs used more than 2 CPU cores for at most 60 s in all, and at least 90 % of the run was watched. Under WSL2 this sees the Linux side only | `cpu.json` (since D-31; the runs of §4.8 have none) |
 | It ended | `run_end` is in the event log, which is not cut short, and the server stopped cleanly | `events.jsonl` |
 
-- `verdict.json` holds the outcome of every run that started: *reported*, *unreported* (it failed a check), *disturbed*, or *crashed* (it broke off). The last two say nothing about the system measured, so such a run is made again at once, up to 3 tries. `schedocr-bench report` leaves out all but the reported ones, and names them with the reason.
+- Every run that started gets a `verdict.json`, and has one of four outcomes: *reported*, *unreported* (it failed a check), *disturbed*, or *crashed* (it broke off, or left no verdict). The last two say nothing about the system measured, so such a run is made again at once, up to 3 tries. `schedocr-bench report` leaves out all but the reported ones, and names them with the reason.
 - A stored trace must be byte for byte what the generator makes now, or the script stops.
 - A result directory (`rundir.py` has the names) holds:
 
 | File | What |
 |---|---|
-| `config.json` | the resolved configuration, the trace's header, the command line, the server's `/info`, how often `/metrics` was read (`metrics_scrapes`), the versions of Paddle, PaddleOCR, PaddleX, NumPy and OpenCV (`packages`), and the git commit; `dirty` if `src/`, `configs/` or `pyproject.toml` differ from it or hold new files |
+| `config.json` | the resolved configuration, the trace's header, the command line, the server's `/info`, the versions of Paddle, PaddleOCR, PaddleX, NumPy and OpenCV (`packages`), and the git commit; `dirty` if `src/`, `configs/` or `pyproject.toml` differ from it or hold new files |
 | `profile.yaml` | a copy of the profile used |
 | `events.jsonl` | every decision and outcome (03-design §3.13); every reported number is computed from it |
 | `documents.jsonl`, `pages/<job>/*.md` | what was read, with the figures under `imgs/<page index>/` |
@@ -92,15 +92,17 @@ One script per experiment, `scripts/e0.sh` … `scripts/e3.sh`, and `scripts/e1_
 - a run that is there already, finished, is not made again;
 - one made by other code or another command stops the script: `RERUN=stale` makes such runs again. Other code is a commit that differs in `src/`, `configs/` or `pyproject.toml` (`provenance.CODE`), or uncommitted changes to those; documents change nothing. To go on with an experiment while the code changes, run it from a checkout of its own (`git worktree`; it may share the environment, `scripts/lib.sh` has it run its own code);
 - `RERUN=unreported` makes again the runs that ended without being reported (`RERUN="unreported stale"`: both);
-- before each run it waits until the machine has been quiet for two minutes;
+- before each run it waits until the machine has been quiet for two minutes, and first for the run another script is making, if any (a script started while a run holds the GPU stops at its budget check);
 - nothing is deleted: a run that gives way to another moves to `results/runs/<experiment>/.<why>/<run>.<time>`, so why it was left out can still be checked;
 - it refuses to start a run while the code has uncommitted changes, and it stops the script when three tries in a row broke off or were disturbed: the cause will not go away by itself.
+
+The runs of §4.8 were made at `3aa96b9`. The scripts ask for the same runs still, but from later code they stop at the first (*other code*), and `RERUN=stale` would make all of them again, some 40 GPU hours. To print their summary again, use the report alone: `schedocr-bench report results/runs/e1/*_r*/`.
 
 So a script that stopped, or was stopped with Ctrl-C (which kills the run's server; that run is made again), is simply started again. Results go to `results/runs/<experiment>/<configuration>_r<k>`, the summary to `results/<experiment>.txt`. From the environment:
 
 - `DRY=1` prints what would be done;
 - `REPEATS=n` (E1–E3) runs each configuration n times, repeat by repeat, so drift spreads over all of them. By default E0 and E1 run once, E2 and E3 three times;
-- `PORT=8000` has every run's server listen where `make monitoring` looks. Prometheus then reads `/metrics` every 5 s, a little CPU in the server being measured: compare latencies only between runs alike in this (`metrics_scrapes`).
+- `PORT=8000` has every run's server listen where `make monitoring` looks. The bench reads `/metrics` every 5 s in every run, as a server in use would be watched, and Prometheus then does so as well, which costs the server a little more CPU: compare latencies only between runs made with the same `PORT` (`port` in `config.json`). The runs of §4.8 were made with `PORT=8000` before the bench read them too, so they had one reader, as a run without `PORT` has now.
 
 E0 prints the capacity that the others take as an argument. `scripts/e2.sh` takes several budgets in one call (`scripts/e2.sh capacity 4 3`), so `results/e2.txt` reports them all.
 

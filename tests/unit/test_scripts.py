@@ -125,6 +125,10 @@ def test_a_run_or_trace_that_cannot_be_made_stops_the_script(checkout: Path) -> 
 def test_a_dry_run_asks_the_bench_what_it_would_do_and_nothing_else(checkout: Path) -> None:
     status, made = calls(checkout, "e1.sh", "0.275", DRY="1")
     assert status == 0 and len(made) == len(runs(made)) == 18  # attempt reads DRY itself
+    for off in ("", "0", "false"):
+        status, made = calls(checkout, "e1.sh", "0.275", DRY=off)
+        assert status == 0 and made[-1].startswith("bench report")
+        assert "make check-budget BUDGET_GIB=4" in made
 
 
 def test_a_script_runs_the_code_of_its_own_checkout(checkout: Path) -> None:

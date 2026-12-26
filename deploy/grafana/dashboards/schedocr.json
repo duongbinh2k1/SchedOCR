@@ -529,7 +529,7 @@
     {
       "type": "timeseries",
       "title": "Pages for assembly (CPU)",
-      "description": "Pages whose GPU work is done, handed to the assembly processes (being assembled or queued for one). Staying above the number of processes: assembly (CPU) is the bottleneck.",
+      "description": "Pages whose GPU work is done: being assembled, one per process, or waiting for a free process. Pages that wait for long: assembly (CPU) is the bottleneck.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -538,7 +538,7 @@
         {
           "refId": "A",
           "expr": "schedocr_pages_assembling",
-          "legendFormat": "handed to assembly",
+          "legendFormat": "being assembled",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -556,7 +556,7 @@
         {
           "refId": "C",
           "expr": "schedocr_pages_to_assemble",
-          "legendFormat": "held back (after a crash)",
+          "legendFormat": "waiting for a free process",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"

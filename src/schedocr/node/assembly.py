@@ -23,7 +23,6 @@ _assembler: Assembler | None = None  # one per assembly process
 
 # a page whose process dies is assembled once more, in a new one: it may have been killed
 TRIES = 2
-STOP_TIMEOUT_S = 5.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,7 +83,7 @@ class ProcessAssembly:
         return self._processes.submit(_assemble, page, image, final)
 
     def close(self) -> None:
-        self._processes.close(STOP_TIMEOUT_S)
+        self._processes.close()
 
 
 def _init(workflow: str, plugins: tuple[str, ...]) -> None:
