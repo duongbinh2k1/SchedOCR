@@ -24,7 +24,7 @@ Clockwork keeps model weights in GPU pages and evicts the least recently used mo
 - *What is known of the future.* RT-Swap's tasks are periodic, with known worst-case times and memory. In SchedOCR documents arrive at any time, and the next use of a model is known only from tasks already waiting, one stage ahead.
 - *Batches.* RT-Swap runs one inference per job. Here the planner also chooses how many inputs to run together.
 
-This may explain why lookahead brings no gain here: evictions are rare at 4 GiB, and at 3 GiB the view of the future is short and the reloaded models are small. No experiment isolates this.
+This may explain why lookahead brings no gain here: evictions are rare at 4 GiB, and at 3 GiB, where loads and evictions take 9–17 % of a run, the view of the future is short. No experiment isolates this.
 
 **EdgeServing** [8] schedules several models on one edge GPU under deadlines. Its batch size follows the queue length; the part read does not treat memory limits.
 

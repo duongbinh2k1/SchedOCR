@@ -137,7 +137,8 @@ On-time rate, one run per cell; failed jobs in brackets. The trace has 11 short 
 
 - One long job pays for the gain: a 40-page job takes 263–288 s with P at 4–12 GiB against 126–140 s with B1, and misses its deadline with P only. At 12 GiB the other 8 long jobs finish sooner with P.
 - A one-page job with heavy formulas takes 24–29 s with P at 4–12 GiB and cannot meet its 15 s deadline.
-- The ranking does not hinge on the 5 s per page. Recounting the runs at 12 GiB with other allowances (latencies as measured, although EDF would order differently), P against B1 has 9 against 4 jobs on time at 2.5 s, 12 against 7 at 5 s, 17 against 13 at 10 s and 19 against 14 at 20 s.
+- Why short jobs are still late with P at 8 GiB, over the three traces of E1 (nine of 39): five were held up by formula batches of 6–30 s, their own or another job's; three waited for a long job that was already past its deadline, which EDF goes on serving first (a one-page job waited 103 s, 86 of them for one of 43 pages); one arrived while the models were loaded for the first time. The preference for a resident model plays no part there, since nothing is evicted.
+- The ranking at 12 GiB does not hinge on the 5 s per page. Recounting the runs at 12 GiB with other allowances (latencies as measured, although EDF would order differently), P against B1 has 9 against 4 jobs on time at 2.5 s, 12 against 7 at 5 s, 17 against 13 at 10 s and 19 against 14 at 20 s.
 
 **Output.** The Markdown differs between systems, its quality does not.
 

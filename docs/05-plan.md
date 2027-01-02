@@ -48,6 +48,7 @@ Eight months from mid-December 2026, one GPU.
 - Formula quality by CDM (rendered formulas): only edit distance was scored (D-28).
 - Fixed batches without the recovery policy, all else as P: the E2 cell mixes the two effects (04-experiments §4.8).
 - A bound on the work the preference for a resident model may put first (03-design §3.15). It would remove the two limits that matter most in use, and it changes every P run of E1–E3.
+- Jobs already late giving way to jobs that can still be on time: three of the nine late short jobs of P at 8 GiB waited for a late long one (04-experiments §4.8). It also changes every P run.
 - More than one trace in E2 and E3, and more than one run per cell in E1. E1 has three traces, at two of its budgets (D-27).
 - The stock pipeline as a baseline: B0 and B1 already batch across pages.
 - Recovery from a dead worker under load: covered by tests only, no worker died in an experiment.
